@@ -1,81 +1,58 @@
-# 🎓 TrainerSync — AI Trainer Matching Platform
+﻿# TrainerSync
 
-Full-stack trainer matching platform with LangGraph AI agents, FastAPI backend, React frontend, Gmail automation, and MongoDB.
+TrainerSync is a monorepo containing a React web client and independently packaged FastAPI backend services.
 
-## 📁 Project Structure
+## Project layout
 
-```
-trainer-platform/
-├── frontend/          # React + Tailwind (Vite)
-├── backend/           # FastAPI + LangGraph
-└── README.md
-```
-
-## ⚡ Quick Start
-
-### 1. Backend
-```bash
-cd backend
-python -m venv venv
-source venv/bin/activate        # Windows: venv\Scripts\activate
-pip install -r requirements.txt
-cp .env.example .env            # Fill in your credentials
-uvicorn main:app --reload --port 8000
-```
-
-### 2. Frontend
-```bash
-cd frontend
-npm install
-npm run dev                     # Runs on http://localhost:5173
+```text
+frontend/                         React web client (Vite)
+  src/                            Pages, components, and browser utilities
+  Dockerfile                      Production frontend image
+  .env.example                    Frontend build and OAuth settings
+microservices/
+  gateway/                        API gateway and routing
+  services/                       Backend services, each with its own app, tests, dependencies, Dockerfile, and .env.example
+  shared/                         Shared Python modules
+  scripts/                        Maintained operations and migration scripts
+  tools/                          Developer utilities and manual scripts
+  docs/                           Architecture, workflow, and storage guides
+  artifacts/legacy/               Saved logs, API snapshots, and generated samples
+  docker-compose.yml              Backend service stack
+  .env.example                    Shared backend configuration template
+docs/                             Repository level documentation index
+artifacts/legacy/                 Older root-level reports and generated files
+tools/legacy/                     Older root-level one-off scripts
 ```
 
-## 🔑 Environment Variables (backend/.env)
-```
-MONGODB_URI=mongodb://127.0.0.1:27017
-MONGODB_DB=trainersync
-GMAIL_USER=your@gmail.com
-GMAIL_APP_PASSWORD=your_app_password
-OPENAI_API_KEY=your_openai_key     # Optional: for AI ranking
-OPENAI_API_BASE=https://bedrock-mantle.ap-south-1.api.aws/v1  # Set when using AWS Bedrock Mantle
-SECRET_KEY=your_secret_key
-```
+The frontend is a separate web application and container. It is not a backend microservice. The backend microservices are under `microservices/services/` and are routed through `microservices/gateway/`.
 
-## 🚀 Features
-- ✅ **Upload trainer Excel database** (.xlsx)
-- ✅ **AI-powered trainer matching** & scoring
-- ✅ **Automated Gmail outreach** emails
-- ✅ **Reply monitoring** & sentiment detection
-- ✅ **Auto follow-up scheduler**
-- ✅ **Real-time dashboard** analytics
-- ✨ **NEW: Resume Upload Module** - Auto-extract trainer data from PDFs
-  - Upload PDF resumes directly or via Gmail
-  - AI extracts name, email, skills, experience, certifications
-  - Human review & correction before saving
-  - Process 100 resumes in 5 minutes (vs 16 hours manual)
+## Run locally
 
-## 📖 Module: Resume Upload
+1. Copy `microservices/.env.example` to `microservices/.env` and set shared values.
+2. Copy each needed `microservices/services/<service>/.env.example` to that service's `.env` and set service-specific values.
+3. Start backend services from the repository root:
 
-The **Resume Upload** module automates trainer onboarding by processing PDF resumes:
+   ```powershell
+   docker compose -f microservices/docker-compose.yml up -d
+   ```
 
-```
-Resume PDF → Text Extraction → Claude AI → Structured Data → Database
-```
+4. Start the frontend from `frontend/`:
 
-**Speed:** 100 resumes in < 5 minutes (previously 16 hours manual work)
+   ```powershell
+   npm install
+   npm run dev
+   ```
 
-### Direct Upload
-1. Navigate to "Resume Upload" page
-2. Drag & drop PDF resume
-3. Review extracted data (name, email, skills, experience)
-4. Correct any fields if needed
-5. Save to trainer database
+   Configure frontend-specific settings in `frontend/.env` using `frontend/.env.example` as a template.
 
-### Gmail Integration
-1. Configure Gmail Pub/Sub
-2. Trainer sends resume via email
-3. Webhook triggers automatically
-4. Resume processed in < 3 seconds
-5. Trainer added to pending review
+## Storage
 
-**See [RESUME_UPLOAD_GUIDE.md](./RESUME_UPLOAD_GUIDE.md) for complete setup & API docs**
+TOC curriculum data is read from S3. New original resume uploads are also stored in S3; MongoDB keeps profile metadata and extracted text. See [microservices storage notes](microservices/docs/DATA_STORAGE.md).
+
+## Documentation
+
+See the repository [documentation index](docs/README.md) and [microservices documentation index](microservices/docs/README.md).
+
+## Separate working copies
+
+`alarm-release/`, `client-payment-hotfix/`, `github-main/`, `toc-fix-worktree/`, and folders under `tmp/` are separate Git worktrees or task checkouts. `mailautomation/` is an older project checkout. They stay separate because each can contain its own branch history and edits; the active application is the `frontend/` plus `microservices/` tree above.

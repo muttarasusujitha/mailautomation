@@ -121,10 +121,8 @@ scheduling (up to 30 seconds of polling delay). Trainer collection stays hourly.
 Trainer discovery reads people search across result pages, using plain keywords
 such as "DevOps trainer", then a short content fallback when more profiles are
 still needed. Matches already collected are kept if a later page slows down.
-A full trainer search keeps paging for about three minutes, until 60 qualified
-profiles are saved. A search for 20 or more profiles gets at least two minutes,
-so a slow people-results page is not reported as a time limit. It saves at most
-100 cards per domain within the requested total. Only one fetch uses the
+The account request allows about 110 seconds including browser startup and cleanup.
+It saves at most 50 cards per domain within the requested total. Only one fetch uses the
 profile at once. Login, checkpoints, rate limits and unrecognized result layouts
 produce explicit errors. The bot does not bypass them or switch to a paid API.
 
@@ -139,53 +137,3 @@ Those original samples were written to a local review file. Validate deployment
 with a live application fetch and confirm saved lead IDs in the database.
 
 Persistent profiles follow the [Playwright browser documentation](https://playwright.dev/python/docs/api/class-browsertype#browser-type-launch-persistent-context).
-
-## Self-hosted finder (web engines) for trainers and clients
-
-When the account search returns fewer trainer profiles than the target, for any
-reason (cooldown, sign-in needed, bot disabled, or not enough results), the
-`auto` search runs `app/clients/trainer_finder.py` for the rest. No API key is
-needed.
-
-- **Engines**: Bing, DuckDuckGo, DuckDuckGo Lite, Yahoo, Mojeek and Brave Search
-  run in parallel (`app/clients/serp_engines.py`). No search API or key is used.
-- **Queries**: about 30 per skill, starting with `site:linkedin.com/in` profile
-  queries (trainer, corporate trainer, instructor, consultant, and so on), then
-  plain and city queries.
-- **Paging**: each engine reads up to 3 result pages per query while new profile
-  links appear.
-- **Only result pages are requested.** LinkedIn profile links are read from the
-  result page and never opened.
-- **Blocks**: a captcha, consent page or HTTP 202/403/429/503 marks the engine
-  blocked. The page is first retried once in a plain headless Chromium (no
-  LinkedIn cookies). A blocked engine pauses 15 minutes, doubling on each repeat
-  up to 6 hours. The state is saved in `serp-engine-health.json` in the bot
-  profile volume; delete it to retry every engine immediately.
-- **Quality**: a profile counts only when its title or snippet names the skill
-  and uses trainer wording, and it passes the same `_normalize_result` check as
-  account results. Profiles already in `trainer_profile_leads` are skipped.
-  Profiles found by several engines rank first.
-- **Client posts**: the same engines also run for **Find Client Posts**. They
-  search `site:linkedin.com/posts` and `site:linkedin.com/feed/update` for
-  phrases such as "trainer required", "looking for a trainer", "need a trainer"
-  and "training requirement", plus city queries. Only posts from the past month
-  are requested on engines that support a date filter (`CLIENT_POST_MAX_AGE`).
-  A post counts only when it names the domain and asks for a trainer (the same
-  `_normalize_result` client check). Saved posts are skipped by activity ID.
-  Posts with an email or phone number rank first. The hourly client bot
-  (`scan_client_posts`) does not use the engines.
-- **Stronger search**: a query that returns 3 or more new leads on a page earns
-  two extra pages; an engine that returns no LinkedIn links for 6 queries in a
-  row stops early; common skill aliases (AWS / Amazon Web Services, K8s /
-  Kubernetes, and so on) add trainer queries and also count as a skill match.
-- **Report**: each domain outcome has `sources` (one entry per source with
-  `status`: ok, filtered, no_results, blocked, paused, error, not_configured or
-  not_needed, plus counts and a reason) and `limit_reason` when the target was
-  not reached. The LinkedIn Search page shows both.
-
-Settings: `TRAINER_FINDER_ENABLED`, `TRAINER_FINDER_BUDGET_SECONDS` (default 180),
-`TRAINER_FINDER_ENGINES`, `TRAINER_FINDER_BROWSER` and `CLIENT_POST_MAX_AGE`; see `.env.example`.
-
-To check the parser against live pages, set `TRAINER_FINDER_DEBUG_DIR=/tmp/finder`
-for a diagnostic run. Each engine's first results page is saved there as
-`<engine>.html`, with the query in `<engine>.query.txt`.
