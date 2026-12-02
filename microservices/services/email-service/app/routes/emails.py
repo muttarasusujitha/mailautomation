@@ -1,7 +1,7 @@
 """Outbound email log management — list, retry, send-one, check-replies, schedule interview, send-client-slots."""
 import logging
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, Query
@@ -156,17 +156,30 @@ async def retry_email(
     db: AsyncIOMotorDatabase = Depends(get_db),
 ):
     """Re-send a previously failed outbound email."""
+    from pymongo import ReturnDocument
+
     doc = await db["email_logs"].find_one({"email_id": email_id}, {"_id": 0})
     if not doc:
         raise HTTPException(404, "Email log not found")
     if doc.get("status") == "sent":
         return {"success": True, "message": "Already sent", "email_id": email_id}
+    if doc.get("status") != "failed":
+        raise HTTPException(409, "Only failed emails can be retried")
+
+    direction = str(doc.get("direction") or "").strip().lower()
+    recipient = str(doc.get("recipient") or doc.get("to_email") or "").strip()
+    subject = str(doc.get("subject") or "").strip()
+    body = doc.get("body")
+    if direction not in {"", "outbound"}:
+        raise HTTPException(409, "Only outbound emails can be retried")
+    if not recipient or not subject or not isinstance(body, str) or not body.strip():
+        raise HTTPException(422, "The failed log has no complete recipient, subject, and body; create a reviewed email instead")
 
     from app.recipient_guard import recipient_error
 
     recipient_block = await recipient_error(
         db,
-        doc.get("recipient") or doc.get("to_email") or "",
+        recipient,
         doc.get("requirement_id"),
         doc.get("trainer_id"),
         doc.get("mail_type"),
@@ -174,26 +187,65 @@ async def retry_email(
     if recipient_block:
         raise HTTPException(422, recipient_block)
 
-    message_id_header = generate_message_id()
-    success, error = await send_email_async(
-        to=doc.get("recipient", ""),
-        subject=doc.get("subject", ""),
-        body=doc.get("body") or doc.get("body_snippet", ""),
-        message_id_header=message_id_header,
-    )
-    now = datetime.utcnow()
-    await db["email_logs"].update_one(
-        {"email_id": email_id},
+    # Claim the failed record before sending so two UI retries cannot both send.
+    # Reuse the logical Message-ID when available to help downstream deduplication.
+    attempt_id = str(uuid.uuid4())
+    now = datetime.now(timezone.utc)
+    claimed = await db["email_logs"].find_one_and_update(
+        {
+            "email_id": email_id,
+            "status": "failed",
+            "$or": [
+                {"direction": "outbound"},
+                {"direction": {"$exists": False}},
+                {"direction": None},
+                {"direction": ""},
+            ],
+        },
         {"$set": {
-            "status": "sent" if success else "failed",
-            "gmail_message_id": message_id_header,
-            "message_id_header": message_id_header,
-            "sent_at": now if success else None,
-            "error_message": error or "",
-            "retry_count": (doc.get("retry_count") or 0) + 1,
+            "status": "retrying",
+            "retry_attempt_id": attempt_id,
+            "retry_started_at": now,
             "updated_at": now,
-        }},
+        }, "$inc": {"retry_count": 1}},
+        return_document=ReturnDocument.AFTER,
     )
+    if not claimed:
+        current = await db["email_logs"].find_one({"email_id": email_id}, {"_id": 0, "status": 1}) or {}
+        if current.get("status") == "sent":
+            return {"success": True, "message": "Already sent", "email_id": email_id}
+        raise HTTPException(409, "Email is no longer failed or another retry is already in progress")
+
+    message_id_header = str(doc.get("message_id_header") or doc.get("gmail_message_id") or generate_message_id())
+    try:
+        success, error = await send_email_async(
+            to=recipient,
+            subject=subject,
+            body=body,
+            message_id_header=message_id_header,
+        )
+    except Exception as exc:
+        logger.exception("Failed email retry raised for %s", email_id)
+        success, error = False, f"Retry raised {type(exc).__name__}"
+
+    finished_at = datetime.now(timezone.utc)
+    finalized = await db["email_logs"].update_one(
+        {"email_id": email_id, "status": "retrying", "retry_attempt_id": attempt_id},
+        {
+            "$set": {
+                "status": "sent" if success else "failed",
+                "gmail_message_id": message_id_header,
+                "message_id_header": message_id_header,
+                "sent_at": finished_at if success else None,
+                "error_message": error or "",
+                "updated_at": finished_at,
+            },
+            "$unset": {"retry_attempt_id": "", "retry_started_at": ""},
+        },
+    )
+    if getattr(finalized, "modified_count", 0) != 1:
+        logger.error("Retry outcome could not be recorded for email %s", email_id)
+        raise HTTPException(503, "Email retry outcome could not be recorded; inspect delivery before retrying again")
     if not success:
         raise HTTPException(502, detail={"message": "Retry failed", "error": error})
     if doc.get("mail_type") == "client_po_request" and doc.get("requirement_id"):
@@ -201,13 +253,13 @@ async def retry_email(
             {"requirement_id": doc["requirement_id"]},
             {"$set": {
                 "client_po_requested": True,
-                "client_po_requested_at": now,
+                "client_po_requested_at": finished_at,
                 "po_request_status": "requested",
-                "po_requested_at": now,
-                "updated_at": now,
+                "po_requested_at": finished_at,
+                "updated_at": finished_at,
             }},
         )
-    return {"success": True, "email_id": email_id, "sent_at": now.isoformat()}
+    return {"success": True, "email_id": email_id, "sent_at": finished_at.isoformat()}
 
 
 # ─── POST /emails/check-replies ───────────────────────────────────────────────

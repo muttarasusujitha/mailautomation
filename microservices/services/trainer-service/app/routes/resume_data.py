@@ -1,4 +1,5 @@
 """Resume data — query extracted trainer profiles by email, domain, summary."""
+import asyncio
 import logging
 import re
 from typing import Any, Dict, Optional
@@ -8,6 +9,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
 from shared.database.service import get_db
+from shared.object_storage import delete_object
+from app.config import get_settings
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -215,6 +218,25 @@ async def delete_resumes_by_domain(
     trainers = await db["trainers"].find(trainer_query, {"_id": 0, "trainer_id": 1, "email": 1}).to_list(1000)
     trainer_ids = [item.get("trainer_id") for item in trainers if item.get("trainer_id")]
     emails = [item.get("email") for item in trainers if item.get("email")]
+
+    uploads = await db["resume_uploads"].find(
+        upload_query,
+        {"_id": 0, "original_file_s3_bucket": 1, "original_file_s3_key": 1},
+    ).to_list(10000)
+    settings = get_settings()
+    for upload in uploads:
+        key = upload.get("original_file_s3_key")
+        if key:
+            try:
+                await asyncio.to_thread(
+                    delete_object,
+                    upload.get("original_file_s3_bucket") or settings.RESUME_S3_BUCKET,
+                    key,
+                    settings.S3_REGION,
+                )
+            except Exception as exc:
+                logger.exception("Could not delete resume object %s from S3", key)
+                raise HTTPException(503, "Resume storage is unavailable; no profiles were deleted") from exc
 
     trainer_result = await db["trainers"].delete_many(trainer_query)
     upload_result = await db["resume_uploads"].delete_many(upload_query)

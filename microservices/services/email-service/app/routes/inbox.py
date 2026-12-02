@@ -15516,6 +15516,21 @@ async def _process_client_requirement_email(
     elif reply and confidence < settings["threshold"]:
         auto_send_block_reason = "confidence_below_threshold"
 
+    # Enrich every final client draft after deterministic and AI routes converge.
+    # The same body is then persisted, archived, reviewed, and (when allowed) sent.
+    if reply and (
+        classification.get("person_type") == "corporate_client"
+        or bool(email_doc.get("requirement_id"))
+    ):
+        from app.routes.inbox_actions import _enrich_client_draft
+
+        reply = await _enrich_client_draft(
+            db,
+            {**email_doc, "email_classification": classification},
+            reply,
+            extracted=extracted,
+        )
+
     base_update = {
         "extracted": extracted,
         "email_classification": classification,
@@ -15533,8 +15548,10 @@ async def _process_client_requirement_email(
         "updated_at": now,
     }
     if reply:
+        from app.agents.client_reply_context import draft_storage_fields
+
         base_update.update({
-            "generated_reply": reply,
+            **draft_storage_fields(reply),
             "ai_reply": reply["body"],
             "draft_reply": reply["body"],
         })

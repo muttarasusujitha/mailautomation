@@ -10,9 +10,9 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from motor.motor_asyncio import AsyncIOMotorDatabase
-from bson.binary import Binary
 
 from shared.database.service import get_db
+from shared.object_storage import delete_object, upload_bytes
 from shared.trainer_experience import extract_domain_experience, extract_experience_years
 from app.config import get_settings
 
@@ -536,6 +536,20 @@ async def upload_resume(
     trainer_id = f"TR-{uuid.uuid4().hex[:8].upper()}"
     upload_id = f"RES-{uuid.uuid4().hex[:12].upper()}"
     now = datetime.utcnow()
+    safe_filename = re.sub(r"[^A-Za-z0-9._-]+", "_", (file.filename or "resume"))[:180]
+    object_key = f"{settings.RESUME_S3_PREFIX.strip('/')}/{upload_id}/{safe_filename}"
+    try:
+        await asyncio.to_thread(
+            upload_bytes,
+            settings.RESUME_S3_BUCKET,
+            object_key,
+            file_bytes,
+            file.content_type or "application/octet-stream",
+            settings.S3_REGION,
+        )
+    except Exception as exc:
+        logger.exception("Could not store resume upload %s in S3", upload_id)
+        raise HTTPException(503, "Resume storage is unavailable. Please retry the upload.") from exc
 
     # Check duplicate by email
     existing = None
@@ -551,12 +565,13 @@ async def upload_resume(
     else:
         action = "inserted"
 
-    await db.resume_uploads.insert_one({
+    upload_record = {
         "upload_id": upload_id,
         "trainer_id": trainer_id,
         "filename": file.filename,
         "content_type": file.content_type or "application/octet-stream",
-        "original_file": Binary(file_bytes),
+        "original_file_s3_bucket": settings.RESUME_S3_BUCKET,
+        "original_file_s3_key": object_key,
         "original_file_size": len(file_bytes),
         "original_file_preserved": True,
         "processing_status": "extracted",
@@ -565,7 +580,16 @@ async def upload_resume(
         "extracted_data": profile,
         "extracted_text": raw_text[:50000],
         "created_at": now,
-    })
+    }
+    try:
+        await db.resume_uploads.insert_one(upload_record)
+    except Exception as exc:
+        logger.exception("Could not persist metadata for resume upload %s", upload_id)
+        try:
+            await asyncio.to_thread(delete_object, settings.RESUME_S3_BUCKET, object_key, settings.S3_REGION)
+        except Exception:
+            logger.exception("Could not remove orphaned resume object %s", object_key)
+        raise HTTPException(503, "Resume upload could not be saved. Please retry.") from exc
 
     return {
         "success": True,
@@ -583,14 +607,20 @@ async def list_uploads(
     limit: int = 50,
     db: AsyncIOMotorDatabase = Depends(get_db),
 ):
-    cursor = db.resume_uploads.find({}, {"_id": 0, "extracted_text": 0}).limit(limit).sort("created_at", -1)
+    cursor = db.resume_uploads.find(
+        {}, {"_id": 0, "extracted_text": 0, "original_file": 0,
+             "original_file_s3_bucket": 0, "original_file_s3_key": 0},
+    ).limit(limit).sort("created_at", -1)
     items = [d async for d in cursor]
     return {"items": items, "count": len(items)}
 
 
 @router.get("/uploads/{upload_id}")
 async def get_upload(upload_id: str, db: AsyncIOMotorDatabase = Depends(get_db)):
-    doc = await db.resume_uploads.find_one({"upload_id": upload_id}, {"_id": 0, "extracted_text": 0})
+    doc = await db.resume_uploads.find_one(
+        {"upload_id": upload_id}, {"_id": 0, "extracted_text": 0, "original_file": 0,
+                                   "original_file_s3_bucket": 0, "original_file_s3_key": 0},
+    )
     if not doc:
         raise HTTPException(404, "Upload not found")
     return doc

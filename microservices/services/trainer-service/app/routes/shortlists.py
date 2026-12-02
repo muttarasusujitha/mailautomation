@@ -17,6 +17,7 @@ from motor.motor_asyncio import AsyncIOMotorDatabase
 from pydantic import BaseModel
 
 from shared.database.service import get_db
+from shared.object_storage import download_bytes
 from shared.generation_mode import application_ai_enabled
 from shared.trainer_identity import linkedin_profile_url
 from shared.trainer_documents import document_request_text, requested_documents, matching_document, requires_issuer_check
@@ -3107,11 +3108,27 @@ async def _select_client_profile(
         find_resumes = getattr(resume_collection, "find", None)
         if callable(find_resumes):
             cursor = find_resumes(
-                {"trainer_id": trainer_id, "original_file": {"$exists": True}},
-                {"_id": 0, "original_file": 1, "filename": 1, "original_filename": 1,
+                {"trainer_id": trainer_id, "$or": [
+                    {"original_file": {"$exists": True}},
+                    {"original_file_s3_key": {"$exists": True}},
+                ]},
+                {"_id": 0, "original_file": 1, "original_file_s3_bucket": 1,
+                 "original_file_s3_key": 1, "filename": 1, "original_filename": 1,
                  "content_type": 1, "extracted_text": 1, "parsed_text": 1, "resume_text": 1, "text": 1},
             ).sort("created_at", -1).limit(5)
             async for upload in cursor:
+                if upload.get("original_file_s3_key") and not upload.get("original_file"):
+                    try:
+                        upload = dict(upload)
+                        upload["original_file"] = await asyncio.to_thread(
+                            download_bytes,
+                            upload.get("original_file_s3_bucket") or settings.RESUME_S3_BUCKET,
+                            upload["original_file_s3_key"],
+                            settings.S3_REGION,
+                        )
+                    except Exception:
+                        logger.exception("Could not retrieve trainer resume %s for shortlist matching", upload.get("upload_id"))
+                        continue
                 candidate = _profile_candidate_from_attachment(upload, technology, source="trainer_upload")
                 if candidate:
                     candidates.append(candidate)

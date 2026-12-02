@@ -201,6 +201,22 @@ def _keyword_found(text: str, needle: str) -> bool:
     return needle in text
 
 
+def client_keyword_matches(text: str, keywords: Iterable[Any]) -> List[str]:
+    """Return bounded, de-duplicated requirement keywords present in client text."""
+    normalized_text = _text(text)
+    matches: List[str] = []
+    seen = set()
+    for value in keywords:
+        keyword = re.sub(r"\s+", " ", str(value or "")).strip()[:120]
+        identity = keyword.casefold()
+        if keyword and identity not in seen and _keyword_found(normalized_text, keyword):
+            matches.append(keyword)
+            seen.add(identity)
+        if len(matches) >= 30:
+            break
+    return matches
+
+
 def _contains_any(text: str, needles: Iterable[str]) -> bool:
     return any(_keyword_found(text, needle) for needle in needles)
 

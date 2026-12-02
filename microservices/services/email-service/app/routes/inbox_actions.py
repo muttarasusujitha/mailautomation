@@ -788,6 +788,8 @@ async def regenerate_reply(
     db: AsyncIOMotorDatabase = Depends(get_db),
 ):
     """Re-generate a reply. AI off still drafts from the pipeline and stored records."""
+    from app.agents.client_reply_context import draft_storage_fields
+
     # The Client Requests and Shortlist screens use this one persisted setting.
     # When it is off, the reply comes from the requirement or trainer record.
     setting = await db["automation_settings"].find_one({"key": "generation_mode"}, {"_id": 0}) or {}
@@ -812,12 +814,14 @@ async def regenerate_reply(
             ),
             "body": new_reply,
         }
+        generated_reply = await _enrich_client_draft(db, doc, generated_reply, extracted=doc.get("extracted") or {})
+        new_reply = generated_reply["body"]
         await db["client_emails"].update_one(
             {"email_id": email_id},
             {"$set": {
                 "ai_reply": new_reply,
                 "draft_reply": new_reply,
-                "generated_reply": generated_reply,
+                **draft_storage_fields(generated_reply),
                 "reply_template_key": generated.get("template_key") or doc.get("reply_template_key") or "",
                 "status": "pending_approval",
                 "reply_status": "pending_review",
@@ -892,12 +896,14 @@ async def regenerate_reply(
         "body": new_reply,
         "reply_analysis": reply_analysis,
     }
+    generated_reply = await _enrich_client_draft(db, doc, generated_reply, extracted=extracted)
+    new_reply = generated_reply["body"]
     await db["client_emails"].update_one(
         {"email_id": email_id},
         {"$set": {
             "ai_reply": new_reply,
             "draft_reply": new_reply,
-            "generated_reply": generated_reply,
+            **draft_storage_fields(generated_reply),
             "reply_analysis": reply_analysis,
             "status": "pending_approval",
             "reply_status": "pending_review",
@@ -906,11 +912,51 @@ async def regenerate_reply(
         }},
     )
     send_result = await _send_regenerated_reply_if_enabled(email_id, db)
-    return {"success": True, "email_id": email_id, "reply": new_reply, "generated_reply": generated_reply,
+    return {"success": True, "email_id": email_id, "reply": generated_reply["body"], "generated_reply": generated_reply,
             "reply_analysis": reply_analysis,
             "status": send_result.get("status"),
             "reply_status": send_result.get("reply_status"),
             "error": send_result.get("error", "")}
+
+
+async def _enrich_client_draft(
+    db: AsyncIOMotorDatabase,
+    doc: Dict[str, Any],
+    reply: Dict[str, Any],
+    *,
+    extracted: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Add grounded empathy and searchable Markdown metadata to a client draft."""
+    from app.agents.client_reply_context import (
+        client_reply_brief, reply_context_record, with_draft_markdown,
+    )
+    from shared.client_communication import acknowledge_client_signal
+
+    body = _clean_incoming_email(doc.get("clean_body") or doc.get("body") or doc.get("raw_body") or "")
+    classification = doc.get("email_classification") or classify_email(
+        subject=doc.get("subject") or "", body=body,
+        sender_email=doc.get("from_email") or doc.get("sender") or "",
+        sender_name=doc.get("from_name") or "",
+    )
+    is_client = classification.get("person_type") == "corporate_client" or bool(doc.get("requirement_id"))
+    if not is_client:
+        return reply
+
+    requirement_id = str(doc.get("requirement_id") or "").strip()
+    requirement = {}
+    if requirement_id:
+        requirement = await db["requirements"].find_one(
+            {"requirement_id": requirement_id}, {"_id": 0},
+        ) or {}
+    brief = client_reply_brief(body, extracted or {}, doc, requirement)
+    record = reply_context_record(brief)
+    reply = {
+        **reply,
+        "body": acknowledge_client_signal(reply.get("body", ""), brief["communication_signal"]),
+        **record,
+    }
+    reply = with_draft_markdown(reply)
+    return reply
 
 
 def _clean_incoming_email(value: Any) -> str:
@@ -1246,7 +1292,7 @@ async def _load_reply_workflow_context(
         from app.agents.reply_wording import recent_sent_replies
         current_topic = (
             extracted.get("technology_needed") or extracted.get("technology")
-            or extracted.get("domain") or subject
+            or extracted.get("domain") or doc.get("subject") or ""
         )
         sent_bodies = await recent_sent_replies(db, sender_email, topic=current_topic)
         recent_client_replies = list(dict.fromkeys(sent_bodies + recent_client_replies))[:10]
@@ -1259,6 +1305,8 @@ async def _load_reply_workflow_context(
                 "client_status", "commercial_status", "last_mail_type",
             ]))
 
+    from app.agents.client_reply_context import client_reply_brief, reply_context_record
+    client_context = reply_context_record(client_reply_brief(body, extracted, doc, requirement))
     return {
         "classification": _pick(classification, [
             "person_type", "scenario", "urgency", "sentiment", "requires_human", "auto_reply_allowed",
@@ -1362,6 +1410,12 @@ async def _load_reply_workflow_context(
         },
         "lab_cost": _lab_request_context(body, extracted),
         "recent_replies_to_this_sender": recent_client_replies,
+        "client_reply_context": client_context,
+        "client_reply_guidance": (
+            "Acknowledge an explicitly stated concern, delay, deadline, emergency, or bereavement briefly and naturally. "
+            "Do not infer emotions. Use matched keywords and verified requirement facts to answer the actual request. "
+            "Do not repeat known facts or ask for a requested deliverable as if the client must provide it."
+        ),
     }
 
 

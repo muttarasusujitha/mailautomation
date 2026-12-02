@@ -7,6 +7,7 @@ from typing import List
 
 class Settings(BaseSettings):
     SERVICE_NAME: str = "trainer-service"
+    ENVIRONMENT: str = "development"
     HOST: str = "0.0.0.0"
     PORT: int = 8004
     DEBUG: bool = False
@@ -19,6 +20,12 @@ class Settings(BaseSettings):
     NOTIFICATION_SERVICE_URL: str = "http://notification-service:8003"
     CORE_API_URL: str = "http://core-api:8001"
     INTERNAL_SERVICE_TOKEN: str = ""
+    CURRICULUM_S3_BUCKET: str = "trainersync-toc-datasets-856114195130-eu-north-1"
+    CURRICULUM_S3_KEY: str = "toc-datasets/current.zip"
+    RESUME_S3_BUCKET: str = "trainersync-toc-datasets-856114195130-eu-north-1"
+    RESUME_S3_PREFIX: str = "resumes"
+    AWS_REGION: str = "eu-north-1"
+    S3_REGION: str = "eu-north-1"
 
     # Live travel supplier. Keep these only in the service environment; never
     # expose them to the browser or store them in a booking task.

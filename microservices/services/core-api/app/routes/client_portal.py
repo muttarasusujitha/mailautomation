@@ -16,6 +16,7 @@ from pymongo.errors import DuplicateKeyError
 from shared.database.service import get_db
 from app.config import get_settings
 from app.routes.requirements import _build_shortlist_for_requirement, _normalise_requirement_payload
+from shared.client_communication import client_communication_signal
 
 router = APIRouter()
 webhook_router = APIRouter()
@@ -156,6 +157,7 @@ def parse_client_request_text(text):
         'participant_count': int(participants_match.group(1)) if participants_match else None,
         'training_approach': training_approach,
         'requested_deliverables': deliverables,
+        'client_communication_signal': client_communication_signal(normalized),
         'request_text': normalized,
     }
 
@@ -298,6 +300,7 @@ async def create_client_request(payload: ClientRequest, x_authenticated_user_id:
         'training_approach': payload.training_approach,
         'client_business_context': payload.business_context,
         'requested_deliverables': payload.requested_deliverables,
+        'client_communication_signal': client_communication_signal(payload.request_text),
         'priority': 'medium', 'status': 'active', 'send_emails': False,
         'client_subscription_paid': True, 'client_subscription_expires_at': user['client_subscription_expires_at'],
         'metadata': {'source': 'client_portal', 'client_user_id': user['user_id']},

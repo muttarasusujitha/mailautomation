@@ -74,7 +74,7 @@ export default function ClientLeads() {
   const [analysis, setAnalysis] = useState(null)
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
-  const [drafting, setDrafting] = useState('')
+  const [sendingLeadId, setSendingLeadId] = useState('')
   const [researchInputs, setResearchInputs] = useState({})
   const [serviceText, setServiceText] = useState('')
   const [savingServices, setSavingServices] = useState(false)
@@ -137,18 +137,6 @@ export default function ClientLeads() {
     finally { setSavingServices(false) }
   }
 
-  const generateDraft = async (lead) => {
-    setDrafting(lead.lead_id)
-    try {
-      const input = researchInputs[lead.lead_id]
-      if (input) await api.patch(`/client-leads/${lead.lead_id}`, input)
-      await api.post(`/client-leads/${lead.lead_id}/regenerate-draft`, {})
-      toast.success('Personalized draft ready to review')
-      refresh()
-    } catch (e) { toast.error(e.message) }
-    finally { setDrafting('') }
-  }
-
   const setRequirement = (leadId, key, value) => setResearchInputs(prev => ({
     ...prev,
     [leadId]: { ...prev[leadId], training_requirement: { ...(prev[leadId]?.training_requirement || {}), [key]: value } },
@@ -202,6 +190,8 @@ export default function ClientLeads() {
   }
 
   const sendLead = async (lead) => {
+    if (sendingLeadId) return
+    setSendingLeadId(lead.lead_id)
     try {
       const res = await api.post(`/client-leads/${lead.lead_id}/send-email`, {})
       if (res.data.success) toast.success('Approach mail sent from Clahan')
@@ -209,6 +199,8 @@ export default function ClientLeads() {
       refresh()
     } catch (e) {
       toast.error(e.message)
+    } finally {
+      setSendingLeadId('')
     }
   }
 
@@ -474,7 +466,7 @@ export default function ClientLeads() {
                   </a>
                 )}
                 {leadMode === 'client' && (
-                  <button onClick={() => sendLead(lead)} disabled={!!drafting || !(lead.contact_email || lead.email) || !(lead.draft_body || lead.draft?.body) || lead.status === 'contacted'} className="btn-primary text-sm disabled:opacity-50"><Send className="h-4 w-4" /> Send Mail</button>
+                  <button onClick={() => sendLead(lead)} disabled={!!sendingLeadId || !(lead.contact_email || lead.email) || !(lead.draft_body || lead.draft?.body) || lead.status === 'contacted'} className="btn-primary text-sm disabled:opacity-50"><Send className="h-4 w-4" /> {sendingLeadId === lead.lead_id ? 'Sending…' : 'Send Mail'}</button>
                 )}
                 <button onClick={() => patchLead(lead, { status: 'reviewed' })} className="btn-secondary text-sm"><CheckCircle2 className="h-4 w-4" /> Reviewed</button>
                 <button onClick={() => patchLead(lead, { status: 'converted' })} className="btn-secondary text-sm text-emerald-700"><Mail className="h-4 w-4" /> {leadMode === 'trainer' ? 'Added' : 'Converted'}</button>

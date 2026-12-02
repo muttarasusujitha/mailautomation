@@ -488,11 +488,6 @@ function trainerRecordId(trainer) {
   return displayText(trainer?.trainer_id || trainer?._id)
 }
 
-function dayRateText(value) {
-  const rate = numericValue(value)
-  return rate ? `INR ${rate.toLocaleString('en-IN')}` : 'Not available'
-}
-
 function trainerBreakdown(t) {
   const existing = t.score_breakdown && typeof t.score_breakdown === 'object' ? t.score_breakdown : {}
   const skills = allTrainerSkills(t)

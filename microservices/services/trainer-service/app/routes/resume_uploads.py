@@ -1,5 +1,6 @@
 """Resume uploads — list, get status, delete, confirm previews."""
 import logging
+import asyncio
 import re
 from datetime import datetime
 from typing import Any, Dict, List, Optional
@@ -10,6 +11,8 @@ from motor.motor_asyncio import AsyncIOMotorDatabase
 from pydantic import BaseModel
 
 from shared.database.service import get_db
+from shared.object_storage import delete_object
+from app.config import get_settings
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -106,7 +109,8 @@ async def list_resume_uploads(
     skip = (page - 1) * page_size
     cursor = (
         db["resume_uploads"]
-        .find(query, {"_id": 0, "extracted_text": 0})
+        .find(query, {"_id": 0, "extracted_text": 0, "original_file": 0,
+                      "original_file_s3_bucket": 0, "original_file_s3_key": 0})
         .sort("created_at", -1)
         .skip(skip)
         .limit(page_size)
@@ -124,7 +128,11 @@ async def list_resume_uploads(
 
 @router.get("/by-upload/{upload_id}")
 async def get_trainer_by_upload(upload_id: str, db: AsyncIOMotorDatabase = Depends(get_db)):
-    upload = await db["resume_uploads"].find_one({"upload_id": upload_id, "source_category": {"$ne": "trainer_registration"}}, {"_id": 0, "extracted_text": 0})
+    upload = await db["resume_uploads"].find_one(
+        {"upload_id": upload_id, "source_category": {"$ne": "trainer_registration"}},
+        {"_id": 0, "extracted_text": 0, "original_file": 0,
+         "original_file_s3_bucket": 0, "original_file_s3_key": 0},
+    )
     if not upload:
         raise HTTPException(404, "Upload not found")
     trainer_id = upload.get("trainer_id")
@@ -136,7 +144,11 @@ async def get_trainer_by_upload(upload_id: str, db: AsyncIOMotorDatabase = Depen
 
 @router.get("/{upload_id}")
 async def get_resume_upload(upload_id: str, db: AsyncIOMotorDatabase = Depends(get_db)):
-    doc = await db["resume_uploads"].find_one({"upload_id": upload_id, "source_category": {"$ne": "trainer_registration"}}, {"_id": 0, "extracted_text": 0})
+    doc = await db["resume_uploads"].find_one(
+        {"upload_id": upload_id, "source_category": {"$ne": "trainer_registration"}},
+        {"_id": 0, "extracted_text": 0, "original_file": 0,
+         "original_file_s3_bucket": 0, "original_file_s3_key": 0},
+    )
     if not doc:
         raise HTTPException(404, "Upload not found")
     return {"success": True, "upload": _json_safe(doc)}
@@ -209,8 +221,23 @@ async def confirm_resumes_bulk(
 
 @router.delete("/{upload_id}")
 async def delete_resume_upload(upload_id: str, db: AsyncIOMotorDatabase = Depends(get_db)):
-    doc = await db["resume_uploads"].find_one({"upload_id": upload_id}, {"_id": 0, "trainer_id": 1})
+    doc = await db["resume_uploads"].find_one(
+        {"upload_id": upload_id},
+        {"_id": 0, "trainer_id": 1, "original_file_s3_bucket": 1, "original_file_s3_key": 1},
+    )
     if not doc:
         raise HTTPException(404, "Upload not found")
+    if doc.get("original_file_s3_key"):
+        settings = get_settings()
+        try:
+            await asyncio.to_thread(
+                delete_object,
+                doc.get("original_file_s3_bucket") or settings.RESUME_S3_BUCKET,
+                doc["original_file_s3_key"],
+                settings.S3_REGION,
+            )
+        except Exception as exc:
+            logger.exception("Could not delete resume object %s from S3", upload_id)
+            raise HTTPException(503, "Resume storage is unavailable") from exc
     await db["resume_uploads"].delete_one({"upload_id": upload_id})
     return {"success": True, "deleted": upload_id, "trainer_id": doc.get("trainer_id")}

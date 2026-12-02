@@ -1,5 +1,6 @@
 """Self-service trainer registration profiles and the staff-facing directory."""
 import json
+import asyncio
 import re
 import secrets
 import logging
@@ -10,6 +11,7 @@ import httpx
 from fastapi import APIRouter, Body, Depends, File, Form, Header, HTTPException, Query, UploadFile
 from fastapi.responses import Response
 from shared.database.service import get_db
+from shared.object_storage import download_bytes
 from app.routes.trainers import _UploadPart, _post_to_document_service
 from app.config import get_settings
 
@@ -198,10 +200,24 @@ async def get_trainer_resume(profile_id: str, x_authenticated_user_id: str = Hea
         raise HTTPException(404, 'Resume not found')
     resume = await db['resume_uploads'].find_one({'upload_id': profile['resume_upload_id'],
                                                    'source_category': 'trainer_registration'})
-    if not resume or not resume.get('original_file'):
+    if not resume or not (resume.get('original_file_s3_key') or resume.get('original_file')):
         raise HTTPException(404, 'Resume file not found')
     filename = re.sub(r'[^A-Za-z0-9._ -]', '_', resume.get('filename') or 'trainer-resume')
-    return Response(content=bytes(resume['original_file']),
+    try:
+        content = (
+            await asyncio.to_thread(
+                download_bytes,
+                resume.get('original_file_s3_bucket') or get_settings().RESUME_S3_BUCKET,
+                resume['original_file_s3_key'],
+                get_settings().S3_REGION,
+            )
+            if resume.get('original_file_s3_key')
+            else bytes(resume['original_file'])
+        )
+    except Exception as exc:
+        logger.exception('Could not retrieve trainer resume %s from S3', profile_id)
+        raise HTTPException(503, 'Resume storage is unavailable') from exc
+    return Response(content=content,
                     media_type=resume.get('content_type') or 'application/octet-stream',
                     headers={'Content-Disposition': f'attachment; filename="{filename}"'})
 

@@ -1,0 +1,3 @@
+# TOC data is fetched from S3 at runtime; don't package local catalogue copies.
+microservices/services/trainer-service/app/datasets_compact/
+microservices/services/trainer-service/app/reference_curricula/

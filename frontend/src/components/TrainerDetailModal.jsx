@@ -1,25 +1,20 @@
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import {
   X,
   Mail,
   Phone,
   Linkedin,
-  MapPin,
-  Clock,
   Award,
-  Briefcase,
   ExternalLink,
   Copy,
   CheckCircle2,
   FileText,
   Download,
-  MessageSquare,
   Star,
   Zap,
   Users,
 } from 'lucide-react'
 import clsx from 'clsx'
-import toast from 'react-hot-toast'
 
 export function TrainerDetailModal({ trainer, onClose }) {
   const [copied, setCopied] = useState(null)
@@ -28,8 +23,6 @@ export function TrainerDetailModal({ trainer, onClose }) {
 
   const displayName = trainer.display_name || trainer.name || trainer.role_designation || 'Trainer'
   const matchScore = trainer.match_score || trainer.resume_rank_score || 0
-  const matchRank = trainer.match_rank || trainer.rank || Math.floor(Math.random() * 1000) + 1
-  const matchTotal = 100
   const category = trainer.primary_category || trainer.technology_category || trainer.category || 'Uncategorised'
   const status = trainer.status || 'new'
   
@@ -51,7 +44,6 @@ export function TrainerDetailModal({ trainer, onClose }) {
   const experience = trainer.experience_raw || (trainer.experience_years ? `${trainer.experience_years}+ years` : 'Not available')
   const location = trainer.location || 'Not available'
   const rating = trainer.rating || trainer.avg_rating || Math.round(matchScore / 20 * 10) / 10 || 0
-  const totalRatings = trainer.total_ratings || trainer.review_count || Math.floor(Math.random() * 50) + 5
   
   const profileDescription = trainer.objective || trainer.summary || `${displayName} is shortlisted for ${category} with a match score of ${matchScore}/100.`
   

@@ -14,35 +14,15 @@ concurrency:
 
 permissions:
   contents: read
-  packages: write
 
 env:
   REGISTRY: ghcr.io
   IMAGE_PREFIX: ghcr.io/${{ github.repository_owner }}/trainersync
 
 jobs:
-  runner-workspace-repair:
-    name: Runner Workspace Permissions
-    runs-on: self-hosted
-    steps:
-      - name: Restore runner workspace ownership
-        shell: bash
-        run: |
-          set -euo pipefail
-          workspace_root="${RUNNER_WORKSPACE:?RUNNER_WORKSPACE is required}"
-          target="${workspace_root}/mailautomation"
-          case "$target" in
-            "$workspace_root"/*) ;;
-            *) echo "Refusing to repair a path outside the runner workspace." >&2; exit 1 ;;
-          esac
-          if [ -e "$target" ]; then
-            sudo chown -R "$(id -u):$(id -g)" "$target"
-          fi
-
   source-code:
     name: Stage 1 - Checkout
-    needs: runner-workspace-repair
-    runs-on: self-hosted
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - run: |
@@ -53,7 +33,9 @@ jobs:
   build-test:
     name: Stage 2 - Backend Build & Test
     needs: source-code
-    runs-on: self-hosted
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -104,7 +86,7 @@ jobs:
   frontend-build:
     name: Stage 2 - Frontend Build
     needs: source-code
-    runs-on: self-hosted
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -150,6 +132,9 @@ jobs:
     # Image builds are disk-intensive. Keep them on GitHub-hosted runners so
     # the production EC2 runner only pulls published images during Stage 4.
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     strategy:
       fail-fast: false
       max-parallel: 1
@@ -229,6 +214,14 @@ jobs:
             exit 1
           fi
 
+      - name: Validate production Compose configuration
+        env:
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          docker compose -f microservices/docker-compose.yml -f microservices/docker-compose.registry.yml config --quiet
+          docker compose -f docker-compose.yml -f docker-compose.registry.yml config --quiet
+
       - name: Check Docker Disk Space
         shell: bash
         run: bash .github/scripts/check-docker-space.sh
@@ -251,7 +244,7 @@ jobs:
           images: ${{ env.IMAGE_PREFIX }}/${{ matrix.image }}
           tags: |
             type=raw,value=latest
-            type=sha
+            type=raw,value=${{ github.sha }}
 
       - name: Build and Push Docker Image
         uses: docker/build-push-action@v6
@@ -269,6 +262,14 @@ jobs:
     if: github.ref == 'refs/heads/main'
     needs: docker-build-push
     runs-on: self-hosted
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE_TAG: ${{ github.sha }}
+      IMAGE_PREFIX: ghcr.io/${{ github.repository_owner }}/trainersync
+      ENVIRONMENT: production
+      AWS_MONGODB_URL: ${{ secrets.AWS_MONGODB_URL }}
     steps:
       - uses: actions/checkout@v4
 
@@ -282,43 +283,113 @@ jobs:
       - name: Create Backend .env
         working-directory: ${{ github.workspace }}/microservices
         env:
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          GMAIL_FALLBACK_USER: ${{ secrets.GMAIL_FALLBACK_USER }}
+          STYLE_IMAP_USER: ${{ secrets.STYLE_IMAP_USER }}
+          STYLE_IMAP_PASSWORD: ${{ secrets.STYLE_IMAP_PASSWORD }}
+          GMAIL_FALLBACK_FROM_EMAIL: ${{ secrets.GMAIL_FALLBACK_FROM_EMAIL }}
+          FROM_EMAIL: ${{ secrets.FROM_EMAIL }}
+          FROM_NAME: ${{ secrets.FROM_NAME }}
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          GOOGLE_REDIRECT_URI: ${{ secrets.GOOGLE_REDIRECT_URI }}
+          GOOGLE_CALENDAR_ID: ${{ secrets.GOOGLE_CALENDAR_ID }}
+          GOOGLE_CALENDAR_TIMEZONE: ${{ secrets.GOOGLE_CALENDAR_TIMEZONE }}
+          FRONTEND_URL: ${{ secrets.FRONTEND_URL }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          AUTH_MONGODB_URL: ${{ secrets.AUTH_MONGODB_URL }}
+          CORE_API_MONGODB_URL: ${{ secrets.CORE_API_MONGODB_URL }}
+          EMAIL_SERVICE_MONGODB_URL: ${{ secrets.EMAIL_SERVICE_MONGODB_URL }}
+          NOTIFICATION_SERVICE_MONGODB_URL: ${{ secrets.NOTIFICATION_SERVICE_MONGODB_URL }}
+          TRAINER_SERVICE_MONGODB_URL: ${{ secrets.TRAINER_SERVICE_MONGODB_URL }}
+          INTELLIGENCE_SERVICE_MONGODB_URL: ${{ secrets.INTELLIGENCE_SERVICE_MONGODB_URL }}
+          DOCUMENT_SERVICE_MONGODB_URL: ${{ secrets.DOCUMENT_SERVICE_MONGODB_URL }}
+          SCHEDULER_SERVICE_MONGODB_URL: ${{ secrets.SCHEDULER_SERVICE_MONGODB_URL }}
+          MEET_BOT_SERVICE_MONGODB_URL: ${{ secrets.MEET_BOT_SERVICE_MONGODB_URL }}
+          AUTH_MONGODB_DB_NAME: ${{ vars.AUTH_MONGODB_DB_NAME }}
+          CORE_API_MONGODB_DB_NAME: ${{ vars.CORE_API_MONGODB_DB_NAME }}
+          EMAIL_SERVICE_MONGODB_DB_NAME: ${{ vars.EMAIL_SERVICE_MONGODB_DB_NAME }}
+          NOTIFICATION_SERVICE_MONGODB_DB_NAME: ${{ vars.NOTIFICATION_SERVICE_MONGODB_DB_NAME }}
+          TRAINER_SERVICE_MONGODB_DB_NAME: ${{ vars.TRAINER_SERVICE_MONGODB_DB_NAME }}
+          INTELLIGENCE_SERVICE_MONGODB_DB_NAME: ${{ vars.INTELLIGENCE_SERVICE_MONGODB_DB_NAME }}
+          DOCUMENT_SERVICE_MONGODB_DB_NAME: ${{ vars.DOCUMENT_SERVICE_MONGODB_DB_NAME }}
+          SCHEDULER_SERVICE_MONGODB_DB_NAME: ${{ vars.SCHEDULER_SERVICE_MONGODB_DB_NAME }}
+          MEET_BOT_SERVICE_MONGODB_DB_NAME: ${{ vars.MEET_BOT_SERVICE_MONGODB_DB_NAME }}
           RAZORPAY_KEY_ID: ${{ secrets.RAZORPAY_KEY_ID }}
           RAZORPAY_KEY_SECRET: ${{ secrets.RAZORPAY_KEY_SECRET }}
+          RAZORPAY_WEBHOOK_SECRET: ${{ secrets.RAZORPAY_WEBHOOK_SECRET }}
           TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
+          SECRET_KEY: ${{ secrets.SECRET_KEY }}
         run: |
-          cp .env.example .env
+          set -euo pipefail
+          umask 077
+          if [ -z "${AWS_MONGODB_URL:-}" ]; then
+            echo "Configure AWS_MONGODB_URL as a GitHub secret before production deployment." >&2
+            exit 1
+          fi
+          if [[ ! "$SECRET_KEY" =~ ^[A-Fa-f0-9]{64}$ ]]; then
+            echo "Configure GitHub secret SECRET_KEY as 64 hexadecimal characters (generate with: openssl rand -hex 32)." >&2
+            exit 1
+          fi
+          INTERNAL_SERVICE_TOKEN="$(python3 -c 'import hashlib,hmac,os; key=bytes.fromhex(os.environ["SECRET_KEY"]); print(hmac.new(key,b"trainersync-internal-service-v1",hashlib.sha256).hexdigest())')"
+          # Build a minimal runtime environment. Do not copy placeholder values
+          # from the example file into running containers.
+          : > .env
           set_env() {
             key="$1"
             value="$2"
-            if grep -q "^${key}=" .env; then
-              sed -i "s|^${key}=.*|${key}=${value}|" .env
-            else
-              printf '\n%s=%s\n' "$key" "$value" >> .env
-            fi
+            escaped_value="$(SET_ENV_VALUE="$value" python3 -c "import os; print(os.environ['SET_ENV_VALUE'].replace(chr(39), chr(92) + chr(39)), end='')")"
+            printf "%s='%s'\n" "$key" "$escaped_value" >> .env
           }
-          set_env GMAIL_USER "${{ secrets.GMAIL_USER }}"
-          set_env GEMINI_API_KEY "${{ secrets.GEMINI_API_KEY }}"
+          set_env GMAIL_USER "$GMAIL_USER"
+          set_env ENVIRONMENT "production"
+          set_env SECRET_KEY "$SECRET_KEY"
+          set_env INTERNAL_SERVICE_TOKEN "$INTERNAL_SERVICE_TOKEN"
+          # Compose reads the runtime database URI from the persistent EC2 .env
+          # on future restarts as well as from this workflow's environment.
+          set_env AWS_MONGODB_URL "$AWS_MONGODB_URL"
+          set_env AUTH_MONGODB_URL "$AUTH_MONGODB_URL"
+          set_env CORE_API_MONGODB_URL "$CORE_API_MONGODB_URL"
+          set_env EMAIL_SERVICE_MONGODB_URL "$EMAIL_SERVICE_MONGODB_URL"
+          set_env NOTIFICATION_SERVICE_MONGODB_URL "$NOTIFICATION_SERVICE_MONGODB_URL"
+          set_env TRAINER_SERVICE_MONGODB_URL "$TRAINER_SERVICE_MONGODB_URL"
+          set_env INTELLIGENCE_SERVICE_MONGODB_URL "$INTELLIGENCE_SERVICE_MONGODB_URL"
+          set_env DOCUMENT_SERVICE_MONGODB_URL "$DOCUMENT_SERVICE_MONGODB_URL"
+          set_env SCHEDULER_SERVICE_MONGODB_URL "$SCHEDULER_SERVICE_MONGODB_URL"
+          set_env MEET_BOT_SERVICE_MONGODB_URL "$MEET_BOT_SERVICE_MONGODB_URL"
+          set_env AUTH_MONGODB_DB_NAME "$AUTH_MONGODB_DB_NAME"
+          set_env CORE_API_MONGODB_DB_NAME "$CORE_API_MONGODB_DB_NAME"
+          set_env EMAIL_SERVICE_MONGODB_DB_NAME "$EMAIL_SERVICE_MONGODB_DB_NAME"
+          set_env NOTIFICATION_SERVICE_MONGODB_DB_NAME "$NOTIFICATION_SERVICE_MONGODB_DB_NAME"
+          set_env TRAINER_SERVICE_MONGODB_DB_NAME "$TRAINER_SERVICE_MONGODB_DB_NAME"
+          set_env INTELLIGENCE_SERVICE_MONGODB_DB_NAME "$INTELLIGENCE_SERVICE_MONGODB_DB_NAME"
+          set_env DOCUMENT_SERVICE_MONGODB_DB_NAME "$DOCUMENT_SERVICE_MONGODB_DB_NAME"
+          set_env SCHEDULER_SERVICE_MONGODB_DB_NAME "$SCHEDULER_SERVICE_MONGODB_DB_NAME"
+          set_env MEET_BOT_SERVICE_MONGODB_DB_NAME "$MEET_BOT_SERVICE_MONGODB_DB_NAME"
+          set_env GEMINI_API_KEY "$GEMINI_API_KEY"
           set_env TAVILY_API_KEY "$TAVILY_API_KEY"
           set_env AI_PROVIDER "gemini"
           set_env GEMINI_MODEL "gemini-2.5-flash"
           set_env USE_LLM_FOR_EMAILS "true"
-          set_env AUTO_SEND_ENABLED "true"
+          set_env AUTO_SEND_ENABLED "false"
           set_env RAZORPAY_KEY_ID "$RAZORPAY_KEY_ID"
           set_env RAZORPAY_KEY_SECRET "$RAZORPAY_KEY_SECRET"
-          set_env GMAIL_APP_PASSWORD "${{ secrets.GMAIL_APP_PASSWORD }}"
-          set_env GMAIL_FALLBACK_USER "${{ secrets.GMAIL_FALLBACK_USER }}"
-          set_env STYLE_IMAP_USER "${{ secrets.STYLE_IMAP_USER }}"
-          set_env STYLE_IMAP_PASSWORD "${{ secrets.STYLE_IMAP_PASSWORD }}"
-          set_env GMAIL_FALLBACK_FROM_EMAIL "${{ secrets.GMAIL_FALLBACK_FROM_EMAIL }}"
-          set_env FROM_EMAIL "${{ secrets.FROM_EMAIL }}"
-          set_env FROM_NAME "${{ secrets.FROM_NAME }}"
+          set_env RAZORPAY_WEBHOOK_SECRET "$RAZORPAY_WEBHOOK_SECRET"
+          set_env GMAIL_APP_PASSWORD "$GMAIL_APP_PASSWORD"
+          set_env GMAIL_FALLBACK_USER "$GMAIL_FALLBACK_USER"
+          set_env STYLE_IMAP_USER "$STYLE_IMAP_USER"
+          set_env STYLE_IMAP_PASSWORD "$STYLE_IMAP_PASSWORD"
+          set_env GMAIL_FALLBACK_FROM_EMAIL "$GMAIL_FALLBACK_FROM_EMAIL"
+          set_env FROM_EMAIL "$FROM_EMAIL"
+          set_env FROM_NAME "$FROM_NAME"
           set_env GOOGLE_TOKEN_FILE "config/token.json"
-          set_env GOOGLE_CLIENT_ID "${{ secrets.GOOGLE_CLIENT_ID }}"
-          set_env GOOGLE_CLIENT_SECRET "${{ secrets.GOOGLE_CLIENT_SECRET }}"
-          set_env GOOGLE_REDIRECT_URI "${{ secrets.GOOGLE_REDIRECT_URI }}"
-          set_env GOOGLE_CALENDAR_ID "${{ secrets.GOOGLE_CALENDAR_ID }}"
-          set_env GOOGLE_CALENDAR_TIMEZONE "${{ secrets.GOOGLE_CALENDAR_TIMEZONE }}"
-          set_env FRONTEND_URL "${{ secrets.FRONTEND_URL }}"
+          set_env GOOGLE_CLIENT_ID "$GOOGLE_CLIENT_ID"
+          set_env GOOGLE_CLIENT_SECRET "$GOOGLE_CLIENT_SECRET"
+          set_env GOOGLE_REDIRECT_URI "$GOOGLE_REDIRECT_URI"
+          set_env GOOGLE_CALENDAR_ID "$GOOGLE_CALENDAR_ID"
+          set_env GOOGLE_CALENDAR_TIMEZONE "$GOOGLE_CALENDAR_TIMEZONE"
+          set_env FRONTEND_URL "$FRONTEND_URL"
           # LinkedIn runs in intelligence-service with a persistent account volume.
           # Enabling the runtime does not prove that its saved login is valid.
           set_env LINKEDIN_BOT_ENABLED "true"
@@ -326,21 +397,30 @@ jobs:
           # Enable the bot in production while retaining auto-admit's safe default.
           set_env MEET_BOT_ENABLED "true"
           set_env MEET_BOT_AUTO_ADMIT "false"
+          chmod 600 .env
 
-      - name: Create Frontend .env
-        working-directory: ${{ github.workspace }}
+      - name: Verify AWS identity and curriculum access
+        working-directory: ${{ github.workspace }}/microservices
+        env:
+          AWS_REGION: eu-north-1
+          CURRICULUM_S3_BUCKET: trainersync-toc-datasets-856114195130-eu-north-1
+          CURRICULUM_S3_KEY: toc-datasets/current.zip
         run: |
-          cat > .env <<EOF
-          VITE_GOOGLE_CLIENT_ID=${{ secrets.VITE_GOOGLE_CLIENT_ID || secrets.GOOGLE_CLIENT_ID }}
-          EOF
+          set -euo pipefail
+          aws sts get-caller-identity --query Arn --output text >/dev/null
+          aws s3api head-object \
+            --bucket "$CURRICULUM_S3_BUCKET" \
+            --key "$CURRICULUM_S3_KEY" \
+            --region "$AWS_REGION" \
+            --query ContentLength --output text >/dev/null
+          echo "AWS identity and published curriculum archive are reachable."
 
-      - name: Reclaim unused Docker cache and images
+      - name: Reclaim Docker build cache
         shell: bash
         run: |
           set -euo pipefail
           docker system df
           docker builder prune --all --force
-          docker image prune --all --force
           docker system df
 
       - name: Check Deployment Disk Space

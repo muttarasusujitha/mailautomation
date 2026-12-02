@@ -17,6 +17,7 @@ celery_app = Celery(
         "app.tasks.meet_start_notices",
         "app.tasks.no_show_notices",
         "app.tasks.agent_orchestrator",
+        "app.tasks.requirement_archive",
     ],
 )
 
@@ -33,6 +34,14 @@ celery_app.conf.update(
 
 # ── Beat schedule ──────────────────────────────────────────────────────────────
 celery_app.conf.beat_schedule = {
+    "archive-client-markdown": {
+        "task": "app.tasks.requirement_archive.sync_markdown",
+        "schedule": crontab(minute="*/5"),
+    },
+    "archive-client-requirements": {
+        "task": "app.tasks.requirement_archive.sync_requirements",
+        "schedule": crontab(minute="*/5"),
+    },
     # Reconcile agent recommendations and execute only validated allowlisted
     # actions (currently due interview notices); decision records deduplicate runs.
     "agent-orchestrator-every-five-minutes": {

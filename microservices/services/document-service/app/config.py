@@ -12,6 +12,10 @@ class Settings(BaseSettings):
 
     MONGODB_URL: str = "mongodb://127.0.0.1:27017"
     MONGODB_DB_NAME: str = "trainersync"
+    RESUME_S3_BUCKET: str = "trainersync-toc-datasets-856114195130-eu-north-1"
+    RESUME_S3_PREFIX: str = "resumes"
+    AWS_REGION: str = "eu-north-1"
+    S3_REGION: str = "eu-north-1"
 
     GEMINI_API_KEY: str = ""
     GEMINI_MODEL: str = "gemini-3.5-flash-lite"

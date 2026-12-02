@@ -194,11 +194,23 @@ def prepare_records(document, source):
 @lru_cache(maxsize=1)
 def builtin_records():
     records = []
-    for path in sorted([*DATASETS.glob("*.json"), *(DATASETS.parent / "reference_curricula").glob("*.json")]):
+    from app.config import get_settings
+    if get_settings().ENVIRONMENT.strip().lower() == "production":
+        from app.s3_curriculum_catalog import load_curriculum_documents
+        documents = load_curriculum_documents()
+    else:
+        documents = [
+            (path.name, json.loads(path.read_text(encoding="utf-8-sig")))
+            for path in sorted([*DATASETS.glob("*.json"), *(DATASETS.parent / "reference_curricula").glob("*.json")])
+        ]
+        if not documents:
+            from app.s3_curriculum_catalog import load_curriculum_documents
+            documents = load_curriculum_documents()
+    for filename, payload in documents:
         try:
-            records.extend(prepare_records(json.loads(path.read_text(encoding="utf-8-sig")), path.name))
+            records.extend(prepare_records(payload, filename))
         except (ValueError, TypeError):
-            logger.warning("Skipping invalid curriculum source %s", path.name)
+            logger.warning("Skipping invalid curriculum source %s", filename)
     return records
 
 
