@@ -474,7 +474,14 @@ jobs:
       - name: Start Backend
         working-directory: ${{ github.workspace }}
         run: |
-          docker compose -f microservices/docker-compose.yml -f microservices/docker-compose.registry.yml up -d --no-build --pull never --wait --wait-timeout 180
+          compose_files=(-f microservices/docker-compose.yml -f microservices/docker-compose.registry.yml)
+          if ! docker compose "${compose_files[@]}" up -d --no-build --pull never --wait --wait-timeout 180; then
+            echo "Celery beat health state:"
+            docker inspect --format '{{json .State.Health}}' ts-celery-beat || true
+            echo "Celery beat processes (arguments only):"
+            docker top ts-celery-beat -eo pid,comm,args || true
+            exit 1
+          fi
 
       - name: Start Frontend
         working-directory: ${{ github.workspace }}
