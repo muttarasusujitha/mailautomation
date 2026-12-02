@@ -19,11 +19,14 @@ def run_agent_orchestrator(self, dry_run: bool = False):
         response.raise_for_status()
         result = response.json()
         logger.info(
-            "Agent orchestrator: dry_run=%s created=%s previewed=%s would_queue=%s",
+            "Agent orchestrator: dry_run=%s created=%s previewed=%s executed=%s failed=%s would_execute=%s payment_approval=%s",
             dry_run,
             result.get("created", 0),
             result.get("previewed", 0),
-            result.get("would_queue", 0),
+            result.get("executed", 0),
+            result.get("execution_failed", 0),
+            result.get("would_execute", 0),
+            result.get("pending_payment_approval", 0),
         )
         return result
     except Exception as exc:

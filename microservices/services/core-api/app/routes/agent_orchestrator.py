@@ -61,6 +61,42 @@ PAYMENT_APPROVAL_ACTIONS = {
 AGENTIC_LLM_ROLES = set(AGENT_ROLES)
 AGENTIC_WORDING_BATCH_SIZE = len(AGENTIC_LLM_ROLES)
 
+# Every automatically callable capability is explicitly listed here. A role
+# cannot invoke another role's tools, and the executor below accepts only the
+# action-to-tool bindings defined by this policy.
+AGENT_TOOLS = {
+    "client_requirement_agent": ["record_agent_decision", "persist_requirement_findings"],
+    "trainer_matching_agent": ["record_agent_decision", "refresh_trainer_matches", "rank_existing_matches"],
+    "outreach_agent": ["record_agent_decision", "prepare_contextual_outreach"],
+    "commercial_agent": ["record_agent_decision", "calculate_commercial_summary", "persist_commercial_findings"],
+    "interview_scheduling_agent": ["record_agent_decision", "queue_due_interview_notice"],
+    "exception_review_agent": ["record_agent_decision", "record_retryable_failure"],
+    "curriculum_toc_agent": ["record_agent_decision", "persist_toc_quality_audit"],
+    "resume_evidence_agent": ["record_agent_decision", "materialize_resume_evidence", "activate_valid_trainer_profile"],
+    "travel_logistics_agent": ["record_agent_decision", "persist_travel_options"],
+    "payment_control_agent": ["record_agent_decision", "create_payment_approval_gate"],
+}
+
+ACTION_TOOL = {
+    "recommend": "record_agent_decision",
+    "request_profile_completion": "record_agent_decision",
+    "retry_resume_extraction": "record_agent_decision",
+    "preserve_existing_exclusion": "record_agent_decision",
+    "payment": "create_payment_approval_gate",
+    "refresh_trainer_matches": "refresh_trainer_matches",
+    "rank_existing_matches": "rank_existing_matches",
+    "calculate_commercial_summary": "calculate_commercial_summary",
+    "record_requirement_findings": "persist_requirement_findings",
+    "prepare_contextual_outreach": "prepare_contextual_outreach",
+    "request_commercial_inputs": "persist_commercial_findings",
+    "record_retryable_failure": "record_retryable_failure",
+    "send_reminder": "queue_due_interview_notice",
+    "record_toc_quality": "persist_toc_quality_audit",
+    "profile_evidence_ready": "materialize_resume_evidence",
+    "activate_trainer_profile": "activate_valid_trainer_profile",
+    "prepare_travel_options": "persist_travel_options",
+}
+
 
 class AgentDecisionCreate(BaseModel):
     agent_role: str
@@ -114,6 +150,12 @@ async def _log_decision(db: AsyncIOMotorDatabase, payload: AgentDecisionCreate, 
         raise HTTPException(400, f"Unknown agent_role: {payload.agent_role}")
     now = _now()
     doc = payload.model_dump()
+    requested_status = _clean(doc.get("status")) or "planned"
+    doc["decision_status"] = requested_status
+    if _requires_human(payload.action, payload.confidence, payload.requires_human):
+        doc["status"] = "pending_payment_approval"
+    elif payload.action in ACTION_TOOL:
+        doc["status"] = "planned"
     if deduplicate:
         # MongoDB's built-in unique _id index arbitrates concurrent runs.
         # Include evidence so changed confidence or metadata creates a new decision.
@@ -165,8 +207,8 @@ def _matching_decision(requirement: Dict[str, Any], shortlist: Dict[str, Any]) -
     return AgentDecisionCreate(
         agent_role="trainer_matching_agent", entity_type="requirement", entity_id=req_id,
         observation=f"Found {len(ranked)} eligible trainers in the existing shortlist.",
-        decision="Review ranked shortlist before outreach." if ranked else "Generate or refresh trainer matches for this requirement.",
-        action="recommend", confidence=confidence,
+        decision="Rank the current shortlist for the next workflow step." if ranked else "Refresh eligible trainer matches for this requirement.",
+        action="rank_existing_matches" if ranked else "refresh_trainer_matches", confidence=confidence,
         reason="Uses existing matching scores; availability and commercial approval still need verification.",
         metadata={"ranked_trainers": ranked},
     )
@@ -181,20 +223,29 @@ def _outreach_decision(email: Dict[str, Any]) -> Optional[AgentDecisionCreate]:
         agent_role="outreach_agent", entity_type="client_email", entity_id=requirement.entity_id,
         observation=requirement.observation,
         decision="Prepare a clarification request for missing fields." if missing else "Review trainer shortlist and outreach eligibility before preparing emails.",
-        action="recommend", confidence=requirement.confidence,
+        action="prepare_contextual_outreach", confidence=requirement.confidence,
         reason="Outreach uses stored recipients and prior correspondence; automation handles routine follow-up.",
         metadata={"missing_fields": missing, "requirement_id": email.get("requirement_id")},
     )
 
 
-def _exception_decision(candidate: AgentDecisionCreate) -> Optional[AgentDecisionCreate]:
-    if candidate.action == "payment" or not _requires_human(candidate.action, candidate.confidence, candidate.requires_human):
+def _exception_decision(candidate: Any) -> Optional[AgentDecisionCreate]:
+    if isinstance(candidate, AgentDecisionCreate):
         return None
+    if not isinstance(candidate, dict) or _clean(candidate.get("status")) != "execution_failed":
+        return None
+    source_id = _clean(candidate.get("decision_id"))
+    if not source_id or _clean(candidate.get("agent_role")) == "exception_review_agent":
+        return None
+    execution = candidate.get("action_execution") or {}
     return AgentDecisionCreate(
-        agent_role="exception_review_agent", entity_type=candidate.entity_type, entity_id=candidate.entity_id,
-        observation=candidate.observation, decision="Review the source decision before automation proceeds.",
-        action="recommend", confidence=candidate.confidence, requires_human=True,
-        reason=candidate.reason, metadata={"source_role": candidate.agent_role, "source_decision": candidate.decision},
+        agent_role="exception_review_agent", entity_type="agent_decision", entity_id=source_id,
+        observation=f"Tool execution failed for role {_clean(candidate.get('agent_role')) or 'unknown'}.",
+        decision="Record the failure and allow the scheduler to retry the original action automatically.",
+        action="record_retryable_failure", confidence=0.99,
+        reason="Operational failures use bounded automatic retries; this action does not create a human approval gate.",
+        metadata={"source_decision_id": source_id, "source_role": _clean(candidate.get("agent_role")),
+                  "tool": _clean(execution.get("tool")), "failure_status": _clean(execution.get("status"))},
     )
 
 
@@ -222,7 +273,7 @@ def _client_decision(email: Dict[str, Any]) -> Optional[AgentDecisionCreate]:
             entity_id=email_id,
             observation=f"Client request is missing: {', '.join(missing)}.",
             decision="Ask client for missing requirement details before trainer outreach.",
-            action="recommend",
+            action="record_requirement_findings",
             confidence=min(confidence, 0.75),
             reason="Requirement is incomplete.",
             metadata={"missing_fields": missing, "subject": email.get("subject")},
@@ -233,10 +284,10 @@ def _client_decision(email: Dict[str, Any]) -> Optional[AgentDecisionCreate]:
         entity_id=email_id,
         observation="Client request has core requirement fields.",
         decision="Proceed with trainer matching and commercial analysis.",
-        action="recommend",
+        action="record_requirement_findings",
         confidence=confidence,
         reason="Technology, duration, and budget are present.",
-        metadata={"subject": email.get("subject"), "requirement_id": email.get("requirement_id")},
+        metadata={"subject": email.get("subject"), "requirement_id": email.get("requirement_id"), "missing_fields": []},
     )
 
 
@@ -253,7 +304,7 @@ def _commercial_decision(requirement: Dict[str, Any]) -> Optional[AgentDecisionC
             entity_id=req_id,
             observation=f"Requirement has budget {budget} and date range {dates}.",
             decision="Compare one-time and day-wise commercial models with TDS shown separately.",
-            action="recommend",
+            action="calculate_commercial_summary",
             confidence=0.86,
             reason="Budget and dates are enough for deterministic 30/70/TDS calculation.",
             metadata={"budget": budget, "dates": dates},
@@ -264,7 +315,7 @@ def _commercial_decision(requirement: Dict[str, Any]) -> Optional[AgentDecisionC
         entity_id=req_id,
         observation="Commercial inputs are incomplete.",
         decision="Request missing budget/date/rate details before final commercial recommendation.",
-        action="recommend",
+        action="request_commercial_inputs",
         confidence=0.62,
         reason="Commercial calculation needs budget and duration/date basis.",
         metadata={"budget": budget, "dates": dates},
@@ -377,57 +428,7 @@ async def _resume_evidence_decision(db: AsyncIOMotorDatabase, upload: Dict[str, 
         existing = await db["trainers"].find_one(
             {"trainer_id": trainer_id}, {"_id": 0, "status": 1},
         ) or {}
-        if _clean(existing.get("status")).lower() not in {"rejected", "declined"}:
-            profile = {
-                "trainer_id": trainer_id,
-                "upload_id": upload_id,
-                "source_sheet": "resume_upload",
-                "source": "resume_upload",
-                "needs_review": False,
-                "resume_evidence_status": "auto_extracted",
-                "resume_evidence_updated_at": _now(),
-                "updated_at": _now(),
-            }
-            field_map = {
-                "name": "name",
-                "email": "email",
-                "phone": "phone",
-                "location": "location",
-                "linkedin": "linkedin",
-                "role_designation": "role_designation",
-                "experience_years": "experience_years",
-                "experience_raw": "experience_raw",
-                "skills": "skills",
-                "technology_category": "technology_category",
-                "secondary_categories": "secondary_categories",
-                "domain": "domain",
-                "summary": "summary",
-                "certifications": "certifications",
-                "training_count": "training_count",
-                "past_clients": "past_clients",
-                "day_rate": "day_rate",
-                "hourly_rate": "hourly_rate",
-            }
-            for source, target in field_map.items():
-                value = extracted.get(source)
-                if value not in (None, "", []):
-                    profile[target] = value
-            await db["trainers"].update_one(
-                {"trainer_id": trainer_id},
-                {"$set": profile, "$setOnInsert": {"status": "new", "created_at": _now()}},
-                upsert=True,
-            )
-            await db["resume_uploads"].update_one(
-                {"upload_id": upload_id},
-                {"$set": {
-                    "processing_status": "auto_profiled",
-                    "needs_review": False,
-                    "auto_profiled_at": _now(),
-                    "updated_at": _now(),
-                }},
-            )
-            profile_status = "auto_profiled"
-        else:
+        if _clean(existing.get("status")).lower() in {"rejected", "declined"}:
             profile_status = "existing_trainer_rejected"
     return AgentDecisionCreate(
         agent_role="resume_evidence_agent",
@@ -435,7 +436,7 @@ async def _resume_evidence_decision(db: AsyncIOMotorDatabase, upload: Dict[str, 
         entity_id=upload_id,
         observation=f"Parsed resume profile has {len(skills)} skill(s), {len(certifications)} certification(s), and {bool(extracted.get('experience_years'))} explicit experience data.",
         decision="Use extracted, source-backed skills and experience in trainer matching." if parsed else "Keep the upload out of trainer matching until automatic extraction succeeds.",
-        action="profile_evidence_ready" if parsed else "retry_resume_extraction",
+        action="profile_evidence_ready" if parsed and profile_status != "existing_trainer_rejected" else "retry_resume_extraction",
         confidence=0.9 if parsed and skills else 0.55,
         reason="Resume facts are summarized without copying contact details or full resume text into the agent log.",
         status=profile_status if parsed else "extraction_retry_required",
@@ -497,40 +498,17 @@ async def _trainer_application_decision(db: AsyncIOMotorDatabase, profile: Dict[
             skills.append(_clean(item))
     skills = list(dict.fromkeys(value for value in skills if value))
     domains = profile.get("domains") or []
-    now = _now()
     try:
         experience_years = float(profile.get("experience_years") or 0)
     except (TypeError, ValueError):
         experience_years = 0.0
     if not math.isfinite(experience_years) or not 0 <= experience_years <= 70:
         experience_years = 0.0
-    trainer = {
-        "trainer_id": trainer_id, "name": _clean(profile.get("profile_name")), "email": email,
-        "experience_years": experience_years,
-        "linkedin": _clean(profile.get("linkedin_url")), "skills": skills,
-        "technology_category": domains[0] if domains else "Multi-Skillset",
-        "secondary_categories": domains[1:], "certifications": profile.get("certifications") or [],
-        "availability": _clean(profile.get("availability")), "timezone": _clean(profile.get("timezone")),
-        "preferred_delivery_modes": profile.get("preferred_delivery_modes") or [],
-        "day_rate": profile.get("expected_day_rate"), "bio": _clean(profile.get("summary"))[:2000],
-        "upload_id": upload_id, "resume_upload_id": upload_id, "source_sheet": "trainer_registration",
-        "source": "trainer_registration", "category": "trainer_registration", "needs_review": False,
-        "resume_evidence_status": "trainer_submitted", "status": _clean((prior or {}).get("status")) or "new",
-        "updated_at": now,
-    }
-    if not prior:
-        trainer["created_at"] = now
-    await db["trainers"].update_one({"trainer_id": trainer_id}, {"$set": trainer}, upsert=True)
-    await db["resume_uploads"].update_one({"upload_id": upload_id}, {"$set": {"trainer_id": trainer_id}})
-    await db["trainer_profiles"].update_one({"owner_user_id": owner_id}, {"$set": {
-        "status": "active", "trainer_id": trainer_id, "activation_source": "scheduled_automation",
-        "auto_activated_at": now, "updated_at": now,
-    }})
     return AgentDecisionCreate(
         agent_role="resume_evidence_agent", entity_type="trainer_application", entity_id=profile_id,
         observation="Application fields passed validation and a resume is stored.",
         decision="Create the trainer matching profile and activate the submitted application automatically.",
-        action="activate_trainer_profile", confidence=0.99, status="auto_activated",
+        action="activate_trainer_profile", confidence=0.99, status="planned",
         reason="Identity is bound to the signed-in trainer account; required profile fields and resume storage are present.",
         metadata={"trainer_id": trainer_id, "domain_count": len(domains), "skill_count": len(skills), "resume_upload_id": upload_id},
     )
@@ -616,9 +594,332 @@ def _payment_control_decision(task: Dict[str, Any]) -> Optional[AgentDecisionCre
     )
 
 
+async def _execute_toc_quality_audit(db: AsyncIOMotorDatabase, decision: AgentDecisionCreate) -> Dict[str, Any]:
+    findings = decision.metadata
+    result = await db["toc_generations"].update_one(
+        {"toc_id": decision.entity_id},
+        {"$set": {
+            "agent_quality_audit": findings,
+            "agent_quality_audit_at": _now(),
+            "updated_at": _now(),
+        }},
+    )
+    return {"success": bool(getattr(result, "matched_count", 0)), "tool": "persist_toc_quality_audit",
+            "status": "audit_saved" if getattr(result, "matched_count", 0) else "source_not_found"}
+
+
+async def _execute_resume_evidence(db: AsyncIOMotorDatabase, decision: AgentDecisionCreate) -> Dict[str, Any]:
+    upload = await db["resume_uploads"].find_one(
+        {"upload_id": decision.entity_id, "source_category": {"$ne": "trainer_registration"}},
+        {"_id": 0},
+    )
+    if not upload:
+        return {"success": False, "tool": "materialize_resume_evidence", "status": "source_not_found"}
+    extracted = upload.get("extracted_data") or {}
+    if not isinstance(extracted, dict) or not (extracted.get("name") or extracted.get("email") or extracted.get("skills")):
+        return {"success": False, "tool": "materialize_resume_evidence", "status": "extraction_missing"}
+    trainer_id = _clean(upload.get("trainer_id"))
+    if not trainer_id:
+        trainer_id = f"TR-{uuid.uuid4().hex[:8].upper()}"
+    existing = await db["trainers"].find_one({"trainer_id": trainer_id}, {"_id": 0, "status": 1}) or {}
+    if _clean(existing.get("status")).lower() in {"rejected", "declined"}:
+        return {"success": True, "tool": "materialize_resume_evidence", "status": "existing_exclusion_preserved"}
+    skills = extracted.get("skills") or extracted.get("technologies") or []
+    if isinstance(skills, str):
+        skills = [part.strip() for part in re.split(r"[,;\n]", skills) if part.strip()]
+    now = _now()
+    trainer = {
+        "trainer_id": trainer_id, "upload_id": decision.entity_id, "resume_upload_id": decision.entity_id,
+        "source_sheet": "resume_upload", "source": "resume_upload", "needs_review": False,
+        "resume_evidence_status": "auto_extracted", "resume_evidence_updated_at": now, "updated_at": now,
+    }
+    for field in (
+        "name", "email", "phone", "location", "linkedin", "role_designation", "experience_years",
+        "experience_raw", "technology_category", "secondary_categories", "domain", "summary",
+        "certifications", "training_count", "past_clients", "day_rate", "hourly_rate",
+    ):
+        value = extracted.get(field)
+        if value not in (None, "", []):
+            trainer[field] = value
+    if skills:
+        trainer["skills"] = skills
+    await db["trainers"].update_one(
+        {"trainer_id": trainer_id},
+        {"$set": trainer, "$setOnInsert": {"status": "new", "created_at": now}}, upsert=True,
+    )
+    await db["resume_uploads"].update_one({"upload_id": decision.entity_id}, {"$set": {
+        "processing_status": "auto_profiled", "needs_review": False,
+        "trainer_id": trainer_id, "auto_profiled_at": now, "updated_at": now,
+    }})
+    return {"success": True, "tool": "materialize_resume_evidence", "status": "profile_updated",
+            "trainer_id": trainer_id, "skill_count": len(skills)}
+
+
+async def _execute_trainer_activation(db: AsyncIOMotorDatabase, decision: AgentDecisionCreate) -> Dict[str, Any]:
+    profile = await db["trainer_profiles"].find_one(
+        {"owner_user_id": decision.entity_id, "source_category": "trainer_registration"}, {"_id": 0},
+    )
+    if not profile:
+        return {"success": False, "tool": "activate_valid_trainer_profile", "status": "source_not_found"}
+    upload_id = _clean(profile.get("resume_upload_id"))
+    upload = await db["resume_uploads"].find_one(
+        {"upload_id": upload_id, "source_category": "trainer_registration"},
+        {"_id": 0, "upload_id": 1, "trainer_id": 1},
+    ) if upload_id else None
+    email = _clean(profile.get("email")).lower()
+    if not (email and _clean(profile.get("profile_name")) and profile.get("domains") and profile.get("skills") and upload):
+        return {"success": False, "tool": "activate_valid_trainer_profile", "status": "required_evidence_missing"}
+    prior = await db["trainers"].find_one(
+        {"email": {"$regex": "^" + re.escape(email) + "$", "$options": "i"}},
+        {"_id": 0, "trainer_id": 1, "status": 1},
+    )
+    if _clean((prior or {}).get("status")).lower() in {"rejected", "declined"}:
+        return {"success": True, "tool": "activate_valid_trainer_profile", "status": "existing_exclusion_preserved"}
+    trainer_id = _clean((prior or {}).get("trainer_id") or upload.get("trainer_id")) or f"TR-{uuid.uuid4().hex[:8].upper()}"
+    skills = []
+    for item in profile.get("skills") or []:
+        if isinstance(item, dict):
+            skills.extend([_clean(item.get("name")), *[_clean(value) for value in item.get("subskills") or []]])
+        elif item:
+            skills.append(_clean(item))
+    skills = list(dict.fromkeys(value for value in skills if value))
+    domains = profile.get("domains") or []
+    try:
+        experience = float(profile.get("experience_years") or 0)
+    except (TypeError, ValueError):
+        experience = 0.0
+    if not math.isfinite(experience) or not 0 <= experience <= 70:
+        experience = 0.0
+    now = _now()
+    trainer = {
+        "trainer_id": trainer_id, "name": _clean(profile.get("profile_name")), "email": email,
+        "experience_years": experience, "linkedin": _clean(profile.get("linkedin_url")), "skills": skills,
+        "technology_category": domains[0], "secondary_categories": domains[1:],
+        "certifications": profile.get("certifications") or [], "availability": _clean(profile.get("availability")),
+        "timezone": _clean(profile.get("timezone")),
+        "preferred_delivery_modes": profile.get("preferred_delivery_modes") or [],
+        "day_rate": profile.get("expected_day_rate"), "bio": _clean(profile.get("summary"))[:2000],
+        "upload_id": upload_id, "resume_upload_id": upload_id, "source_sheet": "trainer_registration",
+        "source": "trainer_registration", "category": "trainer_registration", "needs_review": False,
+        "resume_evidence_status": "trainer_submitted", "status": _clean((prior or {}).get("status")) or "new",
+        "updated_at": now,
+    }
+    if not prior:
+        trainer["created_at"] = now
+    await db["trainers"].update_one({"trainer_id": trainer_id}, {"$set": trainer}, upsert=True)
+    await db["resume_uploads"].update_one({"upload_id": upload_id}, {"$set": {"trainer_id": trainer_id}})
+    await db["trainer_profiles"].update_one({"owner_user_id": decision.entity_id}, {"$set": {
+        "status": "active", "trainer_id": trainer_id, "activation_source": "scheduled_automation",
+        "auto_activated_at": now, "updated_at": now,
+    }})
+    return {"success": True, "tool": "activate_valid_trainer_profile", "status": "profile_activated",
+            "trainer_id": trainer_id}
+
+
+async def _execute_travel_options(db: AsyncIOMotorDatabase, decision: AgentDecisionCreate) -> Dict[str, Any]:
+    task = await db["travel_booking_tasks"].find_one({"booking_task_id": decision.entity_id}, {"_id": 0})
+    if not task:
+        return {"success": False, "tool": "persist_travel_options", "status": "source_not_found"}
+    quotes = ((task.get("live_flight_search") or {}).get("quotes") or [])
+    audit = {
+        "required_items": decision.metadata.get("required_items", []),
+        "missing_details": decision.metadata.get("missing_details", []),
+        "quote_count": len(quotes),
+        "currency": "INR",
+        "purchase_status": _clean(task.get("status")),
+        "purchase_executed": False,
+        "updated_at": _now(),
+    }
+    await db["travel_booking_tasks"].update_one(
+        {"booking_task_id": decision.entity_id}, {"$set": {"agent_logistics": audit, "updated_at": _now()}},
+    )
+    return {"success": True, "tool": "persist_travel_options", "status": "options_recorded",
+            "quote_count": len(quotes), "purchase_executed": False}
+
+
+async def _execute_matching_tool(
+    db: AsyncIOMotorDatabase, decision: AgentDecisionCreate,
+) -> Dict[str, Any]:
+    if decision.action == "rank_existing_matches":
+        ranked = decision.metadata.get("ranked_trainers") or []
+        return {"success": True, "tool": "rank_existing_matches", "status": "matches_ranked",
+                "candidate_count": len(ranked), "top_trainer_id": ranked[0].get("trainer_id") if ranked else ""}
+    requirement = await db["requirements"].find_one(
+        {"requirement_id": decision.entity_id}, {"_id": 0},
+    )
+    if not requirement:
+        return {"success": False, "tool": "refresh_trainer_matches", "status": "requirement_not_found"}
+    from app.routes.requirements import _build_shortlist_for_requirement
+    shortlist = await _build_shortlist_for_requirement(db, requirement)
+    return {"success": True, "tool": "refresh_trainer_matches", "status": "matches_refreshed",
+            "candidate_count": len(shortlist.get("top_trainers") or []),
+            "total_matched": shortlist.get("total_matched", 0)}
+
+
+async def _execute_commercial_summary(
+    db: AsyncIOMotorDatabase, decision: AgentDecisionCreate,
+) -> Dict[str, Any]:
+    requirement = await db["requirements"].find_one(
+        {"requirement_id": decision.entity_id}, {"_id": 0},
+    )
+    if not requirement:
+        return {"success": False, "tool": "calculate_commercial_summary", "status": "requirement_not_found"}
+    from shared.commercial_policy import commercial_breakdown
+    summary = commercial_breakdown(requirement)
+    return {"success": not bool(summary.get("invalid")), "tool": "calculate_commercial_summary",
+            "status": "calculated" if not summary.get("invalid") else "inputs_invalid",
+            "summary": summary}
+
+
+async def _execute_requirement_or_outreach_context(
+    db: AsyncIOMotorDatabase, decision: AgentDecisionCreate,
+) -> Dict[str, Any]:
+    now = _now()
+    if decision.agent_role == "client_requirement_agent":
+        field = "agent_requirement_assessment"
+        tool = "persist_requirement_findings"
+        payload = {
+            "missing_fields": decision.metadata.get("missing_fields", []),
+            "requirement_id": _clean(decision.metadata.get("requirement_id")),
+            "decision": decision.decision,
+            "confidence": decision.confidence,
+            "updated_at": now,
+        }
+        collection = db["client_emails"]
+        query = {"email_id": decision.entity_id}
+    else:
+        field = "agent_outreach_plan"
+        tool = "prepare_contextual_outreach"
+        payload = {
+            "plan": "clarify_missing_requirement_details" if decision.metadata.get("missing_fields") else "continue_existing_outreach_workflow",
+            "missing_fields": decision.metadata.get("missing_fields", []),
+            "requirement_id": _clean(decision.metadata.get("requirement_id")),
+            "recipient_source": "stored_thread", "updated_at": now,
+        }
+        collection = db["client_emails"]
+        query = {"email_id": decision.entity_id}
+    result = await collection.update_one(query, {"$set": {field: payload, "updated_at": now}})
+    matched = getattr(result, "matched_count", 0)
+    return {"success": bool(matched), "tool": tool,
+            "status": "context_persisted" if matched else "source_not_found"}
+
+
+async def _execute_commercial_findings(
+    db: AsyncIOMotorDatabase, decision: AgentDecisionCreate,
+) -> Dict[str, Any]:
+    now = _now()
+    result = await db["requirements"].update_one(
+        {"requirement_id": decision.entity_id},
+        {"$set": {
+            "agent_commercial_findings": {
+                "missing_inputs": [key for key in ("budget", "dates") if not decision.metadata.get(key)],
+                "decision": decision.decision,
+                "updated_at": now,
+            },
+            "updated_at": now,
+        }},
+    )
+    matched = getattr(result, "matched_count", 0)
+    return {"success": bool(matched), "tool": "persist_commercial_findings",
+            "status": "findings_persisted" if matched else "requirement_not_found"}
+
+
+async def _execute_exception_record(
+    db: AsyncIOMotorDatabase, decision: AgentDecisionCreate,
+) -> Dict[str, Any]:
+    source_id = _clean(decision.metadata.get("source_decision_id"))
+    now = _now()
+    result = await db["agent_decisions"].update_one(
+        {"decision_id": source_id, "status": "execution_failed"},
+        {"$set": {
+            "exception_agent": {
+                "status": "retry_scheduled",
+                "source_role": _clean(decision.metadata.get("source_role")),
+                "failed_tool": _clean(decision.metadata.get("tool")),
+                "failure_status": _clean(decision.metadata.get("failure_status")),
+                "updated_at": now,
+            },
+            "retry_after": now,
+            "updated_at": now,
+        }},
+    )
+    matched = getattr(result, "matched_count", 0)
+    return {"success": bool(matched), "tool": "record_retryable_failure",
+            "status": "retry_scheduled" if matched else "source_failure_resolved"}
+
+
+async def _execute_agent_action(
+    db: AsyncIOMotorDatabase,
+    candidate: AgentDecisionCreate,
+    decision: Dict[str, Any],
+    *,
+    dry_run: bool = False,
+) -> Dict[str, Any]:
+    """Execute one allowlisted domain tool with an atomic durable claim."""
+    if _requires_human(candidate.action, candidate.confidence, candidate.requires_human):
+        return {"success": True, "status": "pending_payment_approval", "approval_required": True,
+                "tool": "create_payment_approval_gate"}
+    tool = ACTION_TOOL.get(candidate.action)
+    if not tool:
+        return {"success": False, "status": "action_not_allowlisted", "tool": ""}
+    if tool not in AGENT_TOOLS.get(candidate.agent_role, []):
+        return {"success": False, "status": "role_tool_not_allowlisted", "tool": tool}
+    if dry_run:
+        return {"success": True, "dry_run": True, "status": "would_execute", "tool": tool}
+    decision_id = _clean(decision.get("decision_id"))
+    claimed = await db["agent_decisions"].update_one(
+        {"decision_id": decision_id, "status": {"$in": ["planned", "execution_failed"]}},
+        {"$set": {"status": "executing", "execution_started_at": _now(), "updated_at": _now()}},
+    )
+    if not getattr(claimed, "modified_count", 0):
+        return {"success": True, "status": "already_claimed_or_complete", "tool": tool}
+    try:
+        if candidate.action == "send_reminder":
+            result = await _queue_interview_notice(candidate)
+        elif candidate.action == "record_toc_quality":
+            result = await _execute_toc_quality_audit(db, candidate)
+        elif candidate.action == "profile_evidence_ready":
+            result = await _execute_resume_evidence(db, candidate)
+        elif candidate.action == "activate_trainer_profile":
+            result = await _execute_trainer_activation(db, candidate)
+        elif candidate.action == "prepare_travel_options":
+            result = await _execute_travel_options(db, candidate)
+        elif candidate.action in {"refresh_trainer_matches", "rank_existing_matches"}:
+            result = await _execute_matching_tool(db, candidate)
+        elif candidate.action == "calculate_commercial_summary":
+            result = await _execute_commercial_summary(db, candidate)
+        elif candidate.action in {"record_requirement_findings", "prepare_contextual_outreach"}:
+            result = await _execute_requirement_or_outreach_context(db, candidate)
+        elif candidate.action == "request_commercial_inputs":
+            result = await _execute_commercial_findings(db, candidate)
+        elif candidate.action == "record_retryable_failure":
+            result = await _execute_exception_record(db, candidate)
+        else:
+            result = {"success": True, "tool": tool, "status": "decision_recorded"}
+        status = "completed" if result.get("success") else "execution_failed"
+    except Exception as exc:
+        logger.exception("Agent tool %s failed for decision %s", tool, decision_id)
+        result = {"success": False, "tool": tool, "status": "execution_failed", "error": str(exc)[:500]}
+        status = "execution_failed"
+    await db["agent_decisions"].update_one(
+        {"decision_id": decision_id},
+        {"$set": {"status": status, "action_execution": result, "execution_finished_at": _now(), "updated_at": _now()}},
+    )
+    return result
+
+
 @router.get("/roles")
 async def list_agent_roles():
     return {"success": True, "roles": [{"role": key, "description": value} for key, value in AGENT_ROLES.items()]}
+
+
+@router.get("/tools")
+async def list_agent_tools():
+    return {"success": True, "tools": [
+        {"agent_role": role, "tools": [{"name": name, "actions": [action for action, tool in ACTION_TOOL.items() if tool == name]}
+                                         for name in names]}
+        for role, names in AGENT_TOOLS.items()
+    ], "payment_approval_actions": sorted(PAYMENT_APPROVAL_ACTIONS)}
 
 
 @router.post("/decisions")
@@ -669,7 +970,8 @@ async def run_agent_orchestrator(
         {"_id": 0, "toc_id": 1, "domain": 1, "duration_days": 1, "toc": 1, "created_at": 1},
     ).sort("created_at", -1).limit(limit).to_list(limit)
     resume_uploads_query = db["resume_uploads"].find(
-        {"processing_status": {"$nin": ["auto_profiled", "confirmed", "deleted"]}},
+        {"processing_status": {"$nin": ["auto_profiled", "confirmed", "deleted"]},
+         "source_category": {"$ne": "trainer_registration"}},
         {"_id": 0, "upload_id": 1, "trainer_id": 1, "processing_status": 1, "extracted_data": 1,
          "source_category": 1, "created_at": 1},
     ).sort("created_at", -1).limit(limit).to_list(limit)
@@ -684,9 +986,14 @@ async def run_agent_orchestrator(
         {"status": {"$nin": ["completed", "cancelled", "canceled"]}},
         {"_id": 0},
     ).sort("updated_at", -1).limit(limit).to_list(limit)
-    client_emails, requirements, interviews, toc_records, resume_uploads, trainer_applications, travel_tasks = await asyncio.gather(
+    failed_decisions_query = db["agent_decisions"].find(
+        {"status": "execution_failed", "agent_role": {"$ne": "exception_review_agent"}},
+        {"_id": 0, "decision_id": 1, "agent_role": 1, "entity_type": 1, "entity_id": 1,
+         "status": 1, "action_execution": 1},
+    ).sort("updated_at", 1).limit(limit).to_list(limit)
+    client_emails, requirements, interviews, toc_records, resume_uploads, trainer_applications, travel_tasks, failed_decisions = await asyncio.gather(
         client_emails_query, requirements_query, interviews_query,
-        tocs_query, resume_uploads_query, trainer_applications_query, travel_tasks_query,
+        tocs_query, resume_uploads_query, trainer_applications_query, travel_tasks_query, failed_decisions_query,
     )
     requirement_ids = [item["requirement_id"] for item in requirements if item.get("requirement_id")]
     shortlists = await db["shortlists"].find(
@@ -706,7 +1013,7 @@ async def run_agent_orchestrator(
     candidates.extend(await asyncio.gather(*(_trainer_application_decision(db, item) for item in trainer_applications)))
     candidates.extend(_travel_logistics_decision(item) for item in travel_tasks)
     candidates.extend(_payment_control_decision(item) for item in travel_tasks)
-    candidates.extend([_exception_decision(item) for item in candidates if item])
+    candidates.extend(_exception_decision(item) for item in failed_decisions)
 
     for candidate in candidates:
         if not candidate:
@@ -715,24 +1022,17 @@ async def run_agent_orchestrator(
             decision = candidate.model_dump()
             decision["requires_human"] = _requires_human(candidate.action, candidate.confidence, candidate.requires_human)
             decision["status"] = "planned"
-            if candidate.action == "send_reminder" and not decision["requires_human"]:
-                decision["action_execution"] = {"success": True, "dry_run": True, "status": "would_queue"}
+            decision["action_execution"] = await _execute_agent_action(db, candidate, decision, dry_run=True)
             decisions.append(decision)
             continue
         decision = await _log_decision(db, candidate, deduplicate=True)
         if decision:
-            if candidate.action == "send_reminder" and not decision.get("requires_human"):
-                decision["action_execution"] = await _queue_interview_notice(candidate)
-                decision["status"] = "queued" if decision["action_execution"].get("success") else "execution_failed"
-                decision["updated_at"] = _now()
-                await db["agent_decisions"].update_one(
-                    {"decision_id": decision["decision_id"]},
-                    {"$set": {
-                        "status": decision["status"],
-                        "action_execution": decision["action_execution"],
-                        "updated_at": decision["updated_at"],
-                    }},
-                )
+            decision["action_execution"] = await _execute_agent_action(db, candidate, decision)
+            decision["status"] = (
+                "pending_payment_approval" if decision["action_execution"].get("approval_required")
+                else "completed" if decision["action_execution"].get("success")
+                else "execution_failed"
+            )
             decisions.append(decision)
 
     await _attach_agentic_wording(db, decisions, dry_run)
@@ -743,10 +1043,23 @@ async def run_agent_orchestrator(
         "generation_mode": await _generation_mode(db),
         "created": len(decisions) if not dry_run else 0,
         "previewed": len(decisions) if dry_run else 0,
-        "would_queue": sum(
-            decision.get("action_execution", {}).get("status") == "would_queue"
+        "would_execute": sum(
+            decision.get("action_execution", {}).get("status") == "would_execute"
             for decision in decisions
         ) if dry_run else 0,
+        "executed": sum(
+            decision.get("action_execution", {}).get("success") is True
+            and decision.get("action_execution", {}).get("approval_required") is not True
+            for decision in decisions
+        ) if not dry_run else 0,
+        "execution_failed": sum(
+            decision.get("action_execution", {}).get("success") is False
+            for decision in decisions
+        ) if not dry_run else 0,
+        "pending_payment_approval": sum(
+            decision.get("action_execution", {}).get("approval_required") is True
+            for decision in decisions
+        ),
         "decisions": decisions,
     }
 
