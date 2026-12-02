@@ -38,6 +38,46 @@ x-service-defaults: &service-defaults
     redis:
       condition: service_healthy
 
+x-agent-worker: &agent-worker
+  image: trainersync-agent-worker:local
+  build:
+    context: ..
+    dockerfile: microservices/services/agent-worker-service/Dockerfile
+  restart: unless-stopped
+  init: true
+  logging: *default-logging
+  networks:
+    - trainersync
+  depends_on:
+    mongo:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+    core-api:
+      condition: service_healthy
+    intelligence-service:
+      condition: service_healthy
+    scheduler-service:
+      condition: service_healthy
+  expose:
+    - "8010"
+  healthcheck:
+    test: ["CMD", "curl", "-f", "http://localhost:8010/health"]
+    interval: 30s
+    timeout: 10s
+    retries: 3
+    start_period: 15s
+
+x-agent-worker-environment: &agent-worker-environment
+  <<: *common-env
+  PORT: "8010"
+  MONGODB_URL: ${AGENT_WORKER_MONGODB_URL:-${AWS_MONGODB_URL:-${MONGODB_URL:-mongodb://mongo:27017}}}
+  MONGODB_DB_NAME: ${AGENT_WORKER_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}
+  INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
+  INTELLIGENCE_SERVICE_URL: http://intelligence-service:8005
+  SCHEDULER_SERVICE_URL: http://scheduler-service:8007
+  CORE_API_URL: http://core-api:8001
+
 services:
   mongo:
     image: mongo:7.0
@@ -391,6 +431,16 @@ services:
       CLAHAN_NOTIFICATION_EMAIL: ${CLAHAN_NOTIFICATION_EMAIL:-sujithaofficial784@gmail.com}
       INTERVIEW_NO_SHOW_MINUTES_AFTER: ${INTERVIEW_NO_SHOW_MINUTES_AFTER:-10}
       INTERVIEW_REMINDER_HOURS_BEFORE: ${INTERVIEW_REMINDER_HOURS_BEFORE:-1}
+      AGENT_CLIENT_REQUIREMENT_URL: http://client-requirement-agent:8010
+      AGENT_TRAINER_MATCHING_URL: http://trainer-matching-agent:8010
+      AGENT_OUTREACH_URL: http://outreach-agent:8010
+      AGENT_COMMERCIAL_URL: http://commercial-agent:8010
+      AGENT_INTERVIEW_SCHEDULING_URL: http://interview-scheduling-agent:8010
+      AGENT_EXCEPTION_REVIEW_URL: http://exception-review-agent:8010
+      AGENT_CURRICULUM_TOC_URL: http://curriculum-toc-agent:8010
+      AGENT_RESUME_EVIDENCE_URL: http://resume-evidence-agent:8010
+      AGENT_TRAVEL_LOGISTICS_URL: http://travel-logistics-agent:8010
+      AGENT_PAYMENT_CONTROL_URL: http://payment-control-agent:8010
     expose:
       - "8007"
     healthcheck:
@@ -399,6 +449,76 @@ services:
       timeout: 10s
       retries: 3
       start_period: 10s
+
+  client-requirement-agent:
+    <<: *agent-worker
+    environment:
+      <<: *agent-worker-environment
+      SERVICE_NAME: client-requirement-agent
+      AGENT_ROLE: client_requirement_agent
+
+  trainer-matching-agent:
+    <<: *agent-worker
+    environment:
+      <<: *agent-worker-environment
+      SERVICE_NAME: trainer-matching-agent
+      AGENT_ROLE: trainer_matching_agent
+
+  outreach-agent:
+    <<: *agent-worker
+    environment:
+      <<: *agent-worker-environment
+      SERVICE_NAME: outreach-agent
+      AGENT_ROLE: outreach_agent
+
+  commercial-agent:
+    <<: *agent-worker
+    environment:
+      <<: *agent-worker-environment
+      SERVICE_NAME: commercial-agent
+      AGENT_ROLE: commercial_agent
+
+  interview-scheduling-agent:
+    <<: *agent-worker
+    environment:
+      <<: *agent-worker-environment
+      SERVICE_NAME: interview-scheduling-agent
+      AGENT_ROLE: interview_scheduling_agent
+
+  exception-review-agent:
+    <<: *agent-worker
+    environment:
+      <<: *agent-worker-environment
+      SERVICE_NAME: exception-review-agent
+      AGENT_ROLE: exception_review_agent
+
+  curriculum-toc-agent:
+    <<: *agent-worker
+    environment:
+      <<: *agent-worker-environment
+      SERVICE_NAME: curriculum-toc-agent
+      AGENT_ROLE: curriculum_toc_agent
+
+  resume-evidence-agent:
+    <<: *agent-worker
+    environment:
+      <<: *agent-worker-environment
+      SERVICE_NAME: resume-evidence-agent
+      AGENT_ROLE: resume_evidence_agent
+
+  travel-logistics-agent:
+    <<: *agent-worker
+    environment:
+      <<: *agent-worker-environment
+      SERVICE_NAME: travel-logistics-agent
+      AGENT_ROLE: travel_logistics_agent
+
+  payment-control-agent:
+    <<: *agent-worker
+    environment:
+      <<: *agent-worker-environment
+      SERVICE_NAME: payment-control-agent
+      AGENT_ROLE: payment_control_agent
 
   celery-worker:
     container_name: ts-celery-worker
@@ -414,6 +534,16 @@ services:
       EMAIL_SERVICE_URL: http://email-service:8002
       TRAINER_SERVICE_URL: http://trainer-service:8004
       NOTIFICATION_SERVICE_URL: http://notification-service:8003
+      AGENT_CLIENT_REQUIREMENT_URL: http://client-requirement-agent:8010
+      AGENT_TRAINER_MATCHING_URL: http://trainer-matching-agent:8010
+      AGENT_OUTREACH_URL: http://outreach-agent:8010
+      AGENT_COMMERCIAL_URL: http://commercial-agent:8010
+      AGENT_INTERVIEW_SCHEDULING_URL: http://interview-scheduling-agent:8010
+      AGENT_EXCEPTION_REVIEW_URL: http://exception-review-agent:8010
+      AGENT_CURRICULUM_TOC_URL: http://curriculum-toc-agent:8010
+      AGENT_RESUME_EVIDENCE_URL: http://resume-evidence-agent:8010
+      AGENT_TRAVEL_LOGISTICS_URL: http://travel-logistics-agent:8010
+      AGENT_PAYMENT_CONTROL_URL: http://payment-control-agent:8010
       CORE_API_URL: http://core-api:8001
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
       CLAHAN_NOTIFICATION_EMAIL: ${CLAHAN_NOTIFICATION_EMAIL:-sujithaofficial784@gmail.com}
@@ -436,6 +566,26 @@ services:
         condition: service_healthy
       notification-service:
         condition: service_healthy
+      client-requirement-agent:
+        condition: service_healthy
+      trainer-matching-agent:
+        condition: service_healthy
+      outreach-agent:
+        condition: service_healthy
+      commercial-agent:
+        condition: service_healthy
+      interview-scheduling-agent:
+        condition: service_healthy
+      exception-review-agent:
+        condition: service_healthy
+      curriculum-toc-agent:
+        condition: service_healthy
+      resume-evidence-agent:
+        condition: service_healthy
+      travel-logistics-agent:
+        condition: service_healthy
+      payment-control-agent:
+        condition: service_healthy
 
   celery-beat:
     container_name: ts-celery-beat
@@ -450,6 +600,16 @@ services:
       CELERY_RESULT_BACKEND: redis://redis:6379/1
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
       CORE_API_URL: http://core-api:8001
+      AGENT_CLIENT_REQUIREMENT_URL: http://client-requirement-agent:8010
+      AGENT_TRAINER_MATCHING_URL: http://trainer-matching-agent:8010
+      AGENT_OUTREACH_URL: http://outreach-agent:8010
+      AGENT_COMMERCIAL_URL: http://commercial-agent:8010
+      AGENT_INTERVIEW_SCHEDULING_URL: http://interview-scheduling-agent:8010
+      AGENT_EXCEPTION_REVIEW_URL: http://exception-review-agent:8010
+      AGENT_CURRICULUM_TOC_URL: http://curriculum-toc-agent:8010
+      AGENT_RESUME_EVIDENCE_URL: http://resume-evidence-agent:8010
+      AGENT_TRAVEL_LOGISTICS_URL: http://travel-logistics-agent:8010
+      AGENT_PAYMENT_CONTROL_URL: http://payment-control-agent:8010
     volumes:
       - celery_beat_data:/app/celerybeat-schedule
     healthcheck:

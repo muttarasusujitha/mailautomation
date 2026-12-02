@@ -28,6 +28,8 @@ class Settings(BaseSettings):
     EMAIL_SERVICE_URL: str = "http://email-service:8002"
     INTELLIGENCE_SERVICE_URL: str = "http://intelligence-service:8005"
     INTERNAL_SERVICE_TOKEN: str = ""
+    AGENT_ROLE: str = ""
+    CORE_API_URL: str = "http://core-api:8001"
     SECRET_KEY: str = "change-me-in-production"
     RAZORPAY_KEY_ID: str = ""
     RAZORPAY_KEY_SECRET: str = ""

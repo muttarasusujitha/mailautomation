@@ -4,6 +4,26 @@ services:
     image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/auth-service:${IMAGE_TAG:-latest}
   core-api:
     image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/core-api:${IMAGE_TAG:-latest}
+  client-requirement-agent:
+    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/agent-worker-service:${IMAGE_TAG:-latest}
+  trainer-matching-agent:
+    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/agent-worker-service:${IMAGE_TAG:-latest}
+  outreach-agent:
+    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/agent-worker-service:${IMAGE_TAG:-latest}
+  commercial-agent:
+    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/agent-worker-service:${IMAGE_TAG:-latest}
+  interview-scheduling-agent:
+    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/agent-worker-service:${IMAGE_TAG:-latest}
+  exception-review-agent:
+    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/agent-worker-service:${IMAGE_TAG:-latest}
+  curriculum-toc-agent:
+    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/agent-worker-service:${IMAGE_TAG:-latest}
+  resume-evidence-agent:
+    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/agent-worker-service:${IMAGE_TAG:-latest}
+  travel-logistics-agent:
+    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/agent-worker-service:${IMAGE_TAG:-latest}
+  payment-control-agent:
+    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/agent-worker-service:${IMAGE_TAG:-latest}
   email-service:
     image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/email-service:${IMAGE_TAG:-latest}
   notification-service:

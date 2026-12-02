@@ -1,14 +1,22 @@
 # Agent runtime
 
-Core API runs the role workflows from the scheduler every five minutes. Each
-workflow observes stored application records, creates a structured decision,
-and may call only a tool listed for that role by
+The scheduler dispatches each role to its own independently deployable worker
+service every five minutes. Each worker observes only its role's source records,
+creates a structured decision, and may call only a tool listed for that role by
 `GET /api/v1/agent-orchestrator/tools`.
 
-Run every enabled role with `POST /api/v1/agent-orchestrator/run`, or run one
-role independently with `POST /api/v1/agent-orchestrator/agents/{agent_role}/run`.
-The single-role route validates the role name and executes only that role's
-decisions; both routes support the same `limit` and `dry_run` query parameters.
+The stack deploys ten role-specific worker containers from the shared
+`agent-worker-service` image. Each container receives one `AGENT_ROLE`, has its
+own health check and service URL, and rejects execution requests for another
+role. Scale or deploy a role service separately in Compose or the deployment
+environment. The scheduler uses the internal service token when dispatching.
+Workers share the decision schema and guarded action runtime; trainer matching
+calls the Core API requirements capability for shortlist refreshes.
+The shared runtime source is `shared/agent_runtime.py`; Core API keeps a thin
+compatibility router for agent administration.
+
+Core API retains the role and decision administration endpoints. Run endpoints
+are exposed only by the role-specific worker services.
 
 ## Runtime guarantees
 
@@ -18,7 +26,7 @@ decisions; both routes support the same `limit` and `dry_run` query parameters.
   in `agent_decisions.action_execution`; failed actions can be retried by a
   later scheduler run without duplicate claims.
 - The tool/action map is explicit in `agent_orchestrator.py`. A role cannot
-  execute another role's tool.
+  execute another role's tool, and each worker is locked to its configured role.
 - Payment, payout, refund, and fund-transfer actions stop at
   `pending_payment_approval`. No payment tool executes a money movement.
 - Travel coordination stores requirements and quote summaries. It does not

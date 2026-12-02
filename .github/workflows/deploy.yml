@@ -146,6 +146,9 @@ jobs:
           - image: core-api
             dockerfile: microservices/services/core-api/Dockerfile
             context: .
+          - image: agent-worker-service
+            dockerfile: microservices/services/agent-worker-service/Dockerfile
+            context: .
           - image: email-service
             dockerfile: microservices/services/email-service/Dockerfile
             context: .
