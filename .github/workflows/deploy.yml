@@ -398,6 +398,19 @@ jobs:
           set_env MEET_BOT_AUTO_ADMIT "false"
           chmod 600 .env
 
+      - name: Install AWS CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v aws >/dev/null 2>&1; then
+            installer_dir="$(mktemp -d)"
+            curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "$installer_dir/awscliv2.zip"
+            unzip -q "$installer_dir/awscliv2.zip" -d "$installer_dir"
+            sudo "$installer_dir/aws/install" --update
+            rm -rf "$installer_dir"
+          fi
+          aws --version
+
       - name: Verify AWS identity and curriculum access
         working-directory: ${{ github.workspace }}/microservices
         env:
