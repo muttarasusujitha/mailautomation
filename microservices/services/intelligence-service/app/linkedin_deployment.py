@@ -84,8 +84,12 @@ def main():
               'The stored cooldown must expire before retrying. No search was attempted.')
         return
     if account != 'saved_unverified':
-        raise SystemExit('LinkedIn runtime is deployed, but its account needs manual '
-                         'sign-in/verification on EC2: ' + account)
+        # Account authentication is an external integration state, not a failed
+        # application deployment. Keep the deployment green while surfacing that
+        # LinkedIn collection stays unavailable until the account is reconnected.
+        print('::warning::LinkedIn runtime is deployed, but account collection is '
+              'unavailable until the account is signed in/verified on EC2: ' + account)
+        return
     print('LinkedIn browser runtime is deployed. Saved session is present; '
           'live LinkedIn search access has not been verified by this check.')
 
