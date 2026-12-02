@@ -325,8 +325,7 @@ jobs:
           set -euo pipefail
           umask 077
           if [ -z "${AWS_MONGODB_URL:-}" ]; then
-            echo "Configure AWS_MONGODB_URL as a GitHub secret before production deployment." >&2
-            exit 1
+            echo "AWS_MONGODB_URL is unset; services will use the persistent MongoDB service and mongo_data volume."
           fi
           if [[ ! "$SECRET_KEY" =~ ^[A-Fa-f0-9]{64}$ ]]; then
             echo "Configure GitHub secret SECRET_KEY as 64 hexadecimal characters (generate with: openssl rand -hex 32)." >&2
