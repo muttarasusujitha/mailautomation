@@ -59,6 +59,7 @@ PAYMENT_APPROVAL_ACTIONS = {
 }
 
 AGENTIC_LLM_ROLES = set(AGENT_ROLES)
+AGENTIC_WORDING_BATCH_SIZE = len(AGENTIC_LLM_ROLES)
 
 
 class AgentDecisionCreate(BaseModel):
@@ -165,7 +166,7 @@ def _matching_decision(requirement: Dict[str, Any], shortlist: Dict[str, Any]) -
         agent_role="trainer_matching_agent", entity_type="requirement", entity_id=req_id,
         observation=f"Found {len(ranked)} eligible trainers in the existing shortlist.",
         decision="Review ranked shortlist before outreach." if ranked else "Generate or refresh trainer matches for this requirement.",
-        action="recommend", confidence=confidence, requires_human=confidence < 0.7,
+        action="recommend", confidence=confidence,
         reason="Uses existing matching scores; availability and commercial approval still need verification.",
         metadata={"ranked_trainers": ranked},
     )
@@ -181,7 +182,7 @@ def _outreach_decision(email: Dict[str, Any]) -> Optional[AgentDecisionCreate]:
         observation=requirement.observation,
         decision="Prepare a clarification request for missing fields." if missing else "Review trainer shortlist and outreach eligibility before preparing emails.",
         action="recommend", confidence=requirement.confidence,
-        requires_human=True, reason="Outreach plans require review of recipients and prior correspondence.",
+        reason="Outreach uses stored recipients and prior correspondence; automation handles routine follow-up.",
         metadata={"missing_fields": missing, "requirement_id": email.get("requirement_id")},
     )
 
@@ -224,7 +225,6 @@ def _client_decision(email: Dict[str, Any]) -> Optional[AgentDecisionCreate]:
             action="recommend",
             confidence=min(confidence, 0.75),
             reason="Requirement is incomplete.",
-            requires_human=confidence < 0.7,
             metadata={"missing_fields": missing, "subject": email.get("subject")},
         )
     return AgentDecisionCreate(
@@ -235,7 +235,6 @@ def _client_decision(email: Dict[str, Any]) -> Optional[AgentDecisionCreate]:
         decision="Proceed with trainer matching and commercial analysis.",
         action="recommend",
         confidence=confidence,
-        requires_human=confidence < 0.7,
         reason="Technology, duration, and budget are present.",
         metadata={"subject": email.get("subject"), "requirement_id": email.get("requirement_id")},
     )
@@ -268,7 +267,6 @@ def _commercial_decision(requirement: Dict[str, Any]) -> Optional[AgentDecisionC
         action="recommend",
         confidence=0.62,
         reason="Commercial calculation needs budget and duration/date basis.",
-        requires_human=True,
         metadata={"budget": budget, "dates": dates},
     )
 
@@ -767,8 +765,8 @@ async def _pending_llm_decisions(db: AsyncIOMotorDatabase) -> List[Dict[str, Any
         cursor = db["agent_decisions"].find(
             {"agent_role": {"$in": list(AGENTIC_LLM_ROLES)}, "metadata.llm": {"$exists": False}},
             {"_id": 0},
-        ).sort("created_at", -1).limit(8)
-        return await cursor.to_list(8)
+        ).sort("created_at", -1).limit(AGENTIC_WORDING_BATCH_SIZE)
+        return await cursor.to_list(AGENTIC_WORDING_BATCH_SIZE)
     except Exception:
         logger.warning("Could not load agent decisions that still need AI wording")
         return []
@@ -777,7 +775,7 @@ async def _pending_llm_decisions(db: AsyncIOMotorDatabase) -> List[Dict[str, Any
 async def _fetch_agentic_wording(decisions: List[Dict[str, Any]]) -> Dict[tuple, Dict[str, str]]:
     """Ask the application LLM for client, shortlist, and TOC notes."""
     compact = []
-    for item in decisions[:8]:
+    for item in decisions[:AGENTIC_WORDING_BATCH_SIZE]:
         compact.append({
             "agent_role": item.get("agent_role"),
             "entity_id": item.get("entity_id"),
@@ -849,7 +847,7 @@ async def _attach_agentic_wording(db: AsyncIOMotorDatabase, decisions: List[Dict
             if key not in seen and not (item.get("metadata") or {}).get("llm"):
                 targets.append(item)
                 seen.add(key)
-    targets = targets[:8]
+    targets = targets[:AGENTIC_WORDING_BATCH_SIZE]
     if not targets:
         return
     wording = await _fetch_agentic_wording(targets)

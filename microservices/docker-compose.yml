@@ -192,7 +192,7 @@ services:
       USE_LLM_FOR_EMAILS: ${USE_LLM_FOR_EMAILS:-false}
       AUTO_SEND_ENABLED: ${AUTO_SEND_ENABLED:-false}
       AUTO_SEND_CONFIDENCE_THRESHOLD: ${AUTO_SEND_CONFIDENCE_THRESHOLD:-0.85}
-      AUTO_SEND_RISK_KEYWORDS: ${AUTO_SEND_RISK_KEYWORDS:-price,pricing,payment,invoice,discount,quote,quotation,contract,agreement,legal,complaint,refund,cancel,cancellation,terminate,termination}
+      AUTO_SEND_RISK_KEYWORDS: ${AUTO_SEND_RISK_KEYWORDS:-payment,payout,refund,charge,transfer,wire,upi,bank account}
       INBOX_PROCESS_AFTER: ${INBOX_PROCESS_AFTER:-}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-https://meetclahan.shop}
     extra_hosts:

@@ -853,10 +853,10 @@ def _should_attempt_auto_reply(
 
 
 def _auto_send_risk_reason(email_doc: Dict[str, Any]) -> str:
-    """Return a deterministic reason when an inbound email needs a human.
+    """Return a deterministic reason when an inbound email requires payment approval.
 
     This gate intentionally runs independently of LLM classification so a model
-    can never override commercial, legal, or complaint-related safeguards.
+    can never override the payment-only approval gate.
     """
     runtime_settings = get_settings()
     keywords = [

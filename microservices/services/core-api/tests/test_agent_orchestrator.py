@@ -6,7 +6,9 @@ import pytest
 
 from app.routes import agent_orchestrator
 from app.routes.agent_orchestrator import _client_decision, agent_summary
-from app.routes.agent_orchestrator import _matching_decision, _outreach_decision, _exception_decision, _log_decision
+from app.routes.agent_orchestrator import (
+    _matching_decision, _outreach_decision, _exception_decision, _log_decision, _requires_human,
+)
 from pymongo.errors import DuplicateKeyError
 
 
@@ -19,23 +21,33 @@ def client_email(**overrides):
 
 
 @pytest.mark.parametrize("score", [0, 0.2, 0.69])
-def test_complete_requirements_do_not_override_low_confidence(score):
+def test_low_confidence_is_recorded_without_human_review_gate(score):
     decision = _client_decision(client_email(auto_send_confidence=score, confidence=0.95))
     assert decision.confidence == score
-    assert decision.requires_human
+    assert not decision.requires_human
 
 
 @pytest.mark.parametrize("score", ["invalid", "NaN", float("inf"), -1, 2, {}])
-def test_invalid_confidence_requires_review_instead_of_crashing(score):
+def test_invalid_confidence_is_recorded_without_review_instead_of_crashing(score):
     decision = _client_decision(client_email(confidence=score))
     assert decision.confidence == 0
-    assert decision.requires_human
+    assert not decision.requires_human
 
 
 def test_missing_confidence_uses_uncertain_default():
     decision = _client_decision(client_email())
     assert decision.confidence == 0.65
-    assert decision.requires_human
+    assert not decision.requires_human
+
+
+@pytest.mark.parametrize("action", ["payment", "make_payment", "refund", "payout", "transfer_funds"])
+def test_payment_actions_are_the_only_human_approval_gate(action):
+    assert _requires_human(action, confidence=0.1)
+
+
+@pytest.mark.parametrize("action", ["recommend", "send_reminder", "send_email", "book_interview"])
+def test_nonpayment_actions_do_not_require_human_approval_even_when_flagged(action):
+    assert not _requires_human(action, confidence=0.0, explicit=True)
 
 
 def test_valid_confidence_and_malformed_extraction():
@@ -55,20 +67,19 @@ def test_matching_ranks_eligible_trainers_and_excludes_rejections():
     assert decision.confidence == 0.9
 
 
-def test_missing_matches_require_review():
+def test_missing_matches_are_recorded_without_human_review():
     decision = _matching_decision({"requirement_id": "R1"}, {})
-    assert decision.requires_human
+    assert not decision.requires_human
     assert decision.metadata["ranked_trainers"] == []
 
 
-def test_outreach_and_exception_do_not_send_emails():
+def test_outreach_and_exception_never_create_a_nonpayment_review_gate():
     decision = _outreach_decision(client_email(extracted={}))
     assert decision.action == "recommend"
-    assert decision.requires_human
+    assert not _requires_human(decision.action, decision.confidence, decision.requires_human)
     assert "clarification" in decision.decision
     exception = _exception_decision(decision)
-    assert exception.agent_role == "exception_review_agent"
-    assert exception.metadata["source_role"] == "outreach_agent"
+    assert exception is None
     assert _exception_decision(_client_decision(client_email(confidence=0.9))) is None
 
 
@@ -92,7 +103,7 @@ def test_concurrent_identical_decisions_are_saved_once_and_changes_are_retained(
         assert len(collection.docs) == 1
         candidate.confidence = 0.2
         changed = await _log_decision(db, candidate, True)
-        assert changed["requires_human"]
+        assert not changed["requires_human"]
         assert len(collection.docs) == 2
     asyncio.run(run())
 
