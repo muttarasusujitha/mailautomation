@@ -454,6 +454,9 @@ jobs:
           set -euo pipefail
           docker system df
           docker builder prune --all --force
+          # Keep every image referenced by a container; clear only unused images
+          # so the runner can download the new release without touching data volumes.
+          docker image prune --all --force
           docker system df
 
       - name: Check Deployment Disk Space
