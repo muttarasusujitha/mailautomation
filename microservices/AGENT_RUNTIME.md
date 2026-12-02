@@ -5,6 +5,11 @@ workflow observes stored application records, creates a structured decision,
 and may call only a tool listed for that role by
 `GET /api/v1/agent-orchestrator/tools`.
 
+Run every enabled role with `POST /api/v1/agent-orchestrator/run`, or run one
+role independently with `POST /api/v1/agent-orchestrator/agents/{agent_role}/run`.
+The single-role route validates the role name and executes only that role's
+decisions; both routes support the same `limit` and `dry_run` query parameters.
+
 ## Runtime guarantees
 
 - `POST /api/v1/agent-orchestrator/run?dry_run=true` previews candidate actions

@@ -3,6 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from fastapi import HTTPException
 
 from app.routes import agent_orchestrator
 from app.routes.agent_orchestrator import _client_decision, agent_summary
@@ -269,6 +270,19 @@ def test_tool_registry_only_advertises_executable_domain_tools():
     assert "activate_valid_trainer_profile" in tools["resume_evidence_agent"]
     assert "persist_travel_options" in tools["travel_logistics_agent"]
     assert result["payment_approval_actions"] == sorted(agent_orchestrator.PAYMENT_APPROVAL_ACTIONS)
+
+
+def test_agents_can_be_selected_and_run_independently():
+    requirement = _client_decision(client_email(extracted={}))
+    match = _matching_decision({"requirement_id": "REQ-1"}, {})
+    selected = agent_orchestrator._select_agent_candidates(
+        [requirement, match], "client_requirement_agent",
+    )
+    assert [item.agent_role for item in selected] == ["client_requirement_agent"]
+    assert len(agent_orchestrator._select_agent_candidates([requirement, match], None)) == 2
+    with pytest.raises(HTTPException) as exc:
+        agent_orchestrator._select_agent_candidates([requirement], "unknown_agent")
+    assert exc.value.status_code == 404
 
 
 def test_dry_run_previews_tool_without_database_mutations():

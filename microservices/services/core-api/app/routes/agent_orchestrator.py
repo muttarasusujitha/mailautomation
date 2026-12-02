@@ -145,6 +145,16 @@ def _requires_human(action: str, confidence: float, explicit: bool = False) -> b
     return normalized_action in PAYMENT_APPROVAL_ACTIONS
 
 
+def _select_agent_candidates(
+    candidates: List[Optional[AgentDecisionCreate]], agent_role: Optional[str],
+) -> List[Optional[AgentDecisionCreate]]:
+    if not agent_role:
+        return candidates
+    if agent_role not in AGENT_ROLES:
+        raise HTTPException(404, f"Unknown agent role: {agent_role}")
+    return [candidate for candidate in candidates if candidate and candidate.agent_role == agent_role]
+
+
 async def _log_decision(db: AsyncIOMotorDatabase, payload: AgentDecisionCreate, deduplicate: bool = False) -> Optional[Dict[str, Any]]:
     if payload.agent_role not in AGENT_ROLES:
         raise HTTPException(400, f"Unknown agent_role: {payload.agent_role}")
@@ -950,11 +960,15 @@ async def list_agent_decisions(
 
 
 @router.post("/run")
+@router.post("/agents/{agent_role}/run")
 async def run_agent_orchestrator(
     limit: int = Query(25, ge=1, le=100),
     dry_run: bool = Query(False),
+    agent_role: Optional[str] = None,
     db: AsyncIOMotorDatabase = Depends(get_db),
 ):
+    if agent_role and agent_role not in AGENT_ROLES:
+        raise HTTPException(404, f"Unknown agent role: {agent_role}")
     decisions: List[Dict[str, Any]] = []
     client_emails_query = db["client_emails"].find(
         {"deleted": {"$ne": True}},
@@ -1014,6 +1028,7 @@ async def run_agent_orchestrator(
     candidates.extend(_travel_logistics_decision(item) for item in travel_tasks)
     candidates.extend(_payment_control_decision(item) for item in travel_tasks)
     candidates.extend(_exception_decision(item) for item in failed_decisions)
+    candidates = _select_agent_candidates(candidates, agent_role)
 
     for candidate in candidates:
         if not candidate:
@@ -1040,6 +1055,7 @@ async def run_agent_orchestrator(
     return {
         "success": True,
         "dry_run": dry_run,
+        "agent_role": agent_role or "all",
         "generation_mode": await _generation_mode(db),
         "created": len(decisions) if not dry_run else 0,
         "previewed": len(decisions) if dry_run else 0,
