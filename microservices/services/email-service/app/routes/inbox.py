@@ -10650,10 +10650,11 @@ async def _handle_client_selection_reply(
         commercials = commercial_breakdown(requirement)
         client_training_amount = commercials["training_client_amount"]
         if client_training_amount and not commercials["needs_lab_price"] and not commercials["invalid"]:
+            trainer_po_finance_id = f"trainer-po:{requirement_id}:{trainer_id}"
             await db["finance_approvals"].update_one(
-                {"finance_id": f"trainer-po:{requirement_id}:{trainer_id}"},
+                {"finance_id": trainer_po_finance_id},
                 {"$setOnInsert": {
-                    "finance_id": f"trainer-po:{requirement_id}:{trainer_id}",
+                    "finance_id": trainer_po_finance_id,
                     "request_type": "trainer_po",
                     "status": "pending_human_approval",
                     "requirement_id": requirement_id,
@@ -10674,6 +10675,26 @@ async def _handle_client_selection_reply(
                 }},
                 upsert=True,
             )
+            trainer_po_approval = await db["finance_approvals"].find_one(
+                {"finance_id": trainer_po_finance_id}, {"_id": 0, "status": 1},
+            ) or {}
+            if trainer_po_approval.get("status") in {"pending_human_approval", "trainer_po_send_failed"}:
+                try:
+                    async with httpx.AsyncClient(timeout=90) as client:
+                        po_response = await client.post(
+                            f"{TRAINER_SERVICE_URL}/api/v1/finance/approvals/{trainer_po_finance_id}/approve-trainer-po"
+                        )
+                    po_response.raise_for_status()
+                except Exception as exc:
+                    logger.exception("Automatic trainer PO processing failed for %s", trainer_po_finance_id)
+                    await db["finance_approvals"].update_one(
+                        {"finance_id": trainer_po_finance_id, "status": {"$ne": "trainer_po_sent"}},
+                        {"$set": {
+                            "status": "trainer_po_send_failed",
+                            "automation_error": str(exc)[:500],
+                            "updated_at": _now(),
+                        }},
+                    )
         elif commercials["needs_lab_price"] or commercials["invalid"]:
             await db["requirements"].update_one(
                 {"requirement_id": requirement_id},
@@ -10690,11 +10711,15 @@ async def _handle_client_selection_reply(
             )
         await db["requirements"].update_one(
             # Only when this task starts: a replay must not undo a trainer PO that was already sent.
-            {"requirement_id": requirement_id, "offline_coordination_task_id": {"$ne": coord_id}},
+            {
+                "requirement_id": requirement_id,
+                "offline_coordination_task_id": {"$ne": coord_id},
+                "trainer_po_approval_status": {"$ne": "sent"},
+            },
             {"$set": {
                 "offline_coordination_status": "pending_trainer_po_approval",
                 "offline_coordination_task_id": coord_id,
-                "trainer_po_approval_status": "pending_human_approval",
+                "trainer_po_approval_status": "pending_automation",
                 "updated_at": now,
             }},
         )
@@ -13776,31 +13801,15 @@ async def _process_client_requirement_email(
                     await db["lab_cost_requests"].update_one(
                         {"source_email_id": email_doc.get("email_id") or lab_request_id},
                         {"$set": {
-                            "status": "awaiting_review",
-                            "pricing_review_required": True,
+                            "status": "auto_repriced",
+                            "pricing_review_required": False,
+                            "auto_accepted_rate_change": True,
                             "rate_change_summary": attachment.get("pricing_review_reasons") or ["Provider rate moved beyond the review threshold"],
                             "workbook_filename": attachment.get("filename"),
-                            "pending_reply": {"subject": reply.get("subject") or subject, "body": reply.get("body") or ""},
-                            "pending_attachments": delivery_files,
                             "quote_toc": source_agenda["toc"],
                             "updated_at": now,
                         }},
                     )
-                    await db["client_emails"].update_one(
-                        {"email_id": email_doc.get("email_id")},
-                        {"$set": {
-                            "processed": True, "status": "pending_approval", "reply_status": "pending_review",
-                            "classification_reason": "lab_cost_rate_change_review_required",
-                            "reply_template_key": reply.get("template_key") or "",
-                            "ai_reply": reply.get("body") or "", "draft_reply": reply.get("body") or "",
-                            "lab_cost_context": lab_context, "updated_at": now,
-                        }},
-                    )
-                    return {
-                        "processed": True, "email_id": email_doc.get("email_id"),
-                        "status": "pending_approval", "reason": "lab_cost_rate_change_review_required",
-                        "review_required": True,
-                    }
                 send_result = await _send_client_auto_reply(
                     db, {**email_doc, "from_email": sender_email, "email_classification": lab_classification,
                          "office_mail_category": scenario}, reply,
@@ -15101,15 +15110,25 @@ async def _process_client_requirement_email(
                     await db["finance_approvals"].update_one(
                         {"finance_id": finance_id, "status": {"$ne": "invoice_sent"}},
                         {"$set": {
-                            "status": "pending_human_approval",
-                            "automation_status": "review_required",
+                            "status": "automation_failed",
+                            "automation_status": "retry_required",
                             "auto_processing_eligible": False,
                             "auto_processing_error": str(exc)[:500],
                             "updated_at": _now(),
                         }},
                     )
-        await db["client_emails"].update_one({"email_id": email_doc.get("email_id")}, {"$set": {"processed": True, "status": "pending_approval", "reply_status": "pending_review", "office_mail_category": "finance_approval_required", "classification_reason": "po_invoice_human_approval", "finance_approval_id": finance_id, "purchase_order_extraction": po_extraction if is_client_po else {}, "updated_at": now}})
-        return {"processed": True, "email_id": email_doc.get("email_id"), "status": "pending_approval", "reason": "finance_human_approval_required", "finance_id": finance_id, "invoice_generated": bool(is_client_po and extracted_po.get("po_number") and (extracted_po.get("total_amount") or 0) > 0), "purchase_order_extraction": po_extraction if is_client_po else {}}
+        fallback_status = "automation_failed" if auto_eligible else "automation_blocked"
+        if not auto_eligible:
+            await db["finance_approvals"].update_one(
+                {"finance_id": finance_id, "status": {"$ne": "invoice_sent"}},
+                {"$set": {
+                    "status": "automation_blocked",
+                    "automation_status": "blocked_by_missing_or_invalid_data",
+                    "updated_at": now,
+                }},
+            )
+        await db["client_emails"].update_one({"email_id": email_doc.get("email_id")}, {"$set": {"processed": True, "status": fallback_status, "reply_status": fallback_status, "office_mail_category": "finance_automation", "classification_reason": "po_invoice_automation_blocked" if not auto_eligible else "po_invoice_automation_failed", "finance_approval_id": finance_id, "purchase_order_extraction": po_extraction if is_client_po else {}, "updated_at": now}})
+        return {"processed": True, "email_id": email_doc.get("email_id"), "status": fallback_status, "reason": "po_invoice_automation_blocked" if not auto_eligible else "po_invoice_automation_failed", "finance_id": finance_id, "invoice_generated": bool(is_client_po and extracted_po.get("po_number") and (extracted_po.get("total_amount") or 0) > 0), "purchase_order_extraction": po_extraction if is_client_po else {}}
     extracted_client_requirement = bool(
         not extracted.get("is_non_client_email")
         and extracted.get("direct_request_language")
@@ -15481,11 +15500,8 @@ async def _process_client_requirement_email(
                 initial_offline_logistics_fields,
             ),
         }
-    classifier_blocked_auto_send = bool(
-        classification.get("requires_human")
-        or not classification.get("auto_reply_allowed", True)
-        or not template_reply.get("auto_send_safe", True)
-    )
+    payment_approval_reason = _auto_send_risk_reason(email_doc)
+    classifier_blocked_auto_send = bool(payment_approval_reason)
     classified_auto_reply_candidate = bool(
         template_reply.get("auto_send_safe")
         and classification.get("scenario") != "general_enquiry"
@@ -15967,21 +15983,21 @@ async def _process_client_requirement_email(
             "extracted": extracted,
         }
 
-    if classification.get("requires_human"):
+    if payment_approval_reason:
         set_update: Dict[str, Any] = {
             **base_update,
-            "status": "needs_manual_review",
-            "reply_status": "needs_manual_review",
+            "status": "pending_approval",
+            "reply_status": "pending_approval",
             "processed": True,
             "processed_at": now,
-            "classification_reason": "requires_human_review",
+            "classification_reason": "payment_approval_required",
             "mail_automation": {
                 "auto_send_enabled": settings["enabled"],
                 "auto_send_threshold": settings["threshold"],
                 "auto_send_candidate": False,
                 "auto_send_eligible": False,
                 "auto_send_ready": False,
-                "auto_send_block_reason": auto_send_block_reason or "requires_human_review",
+                "auto_send_block_reason": payment_approval_reason,
                 "client_authorized_search": False,
                 "pending_client_reply": bool(reply),
                 "sent": 0,
@@ -15991,20 +16007,20 @@ async def _process_client_requirement_email(
         await db["client_emails"].update_one({"email_id": email_doc.get("email_id")}, {"$set": set_update})
         return {
             "processed": True,
-            "reason": "requires_human_review",
-            "status": "needs_manual_review",
+            "reason": "payment_approval_required",
+            "status": "pending_approval",
             "mail_automation": set_update.get("mail_automation"),
             "extracted": extracted,
             "classification": classification,
         }
 
     if not extracted.get("is_training_request"):
-        status = "pending_approval" if reply else "spam"
-        reason = "needs_requirement_clarification" if reply else "ignored_non_client_email"
+        status = "auto_ignored" if reply else "spam"
+        reason = "automatically_ignored_non_training_email"
         set_update: Dict[str, Any] = {
             **base_update,
             "status": status,
-            "reply_status": "pending_review" if reply else "spam",
+            "reply_status": "auto_ignored" if reply else "spam",
             "processed": True,
             "processed_at": now,
             "classification_reason": reason,
@@ -16086,8 +16102,8 @@ async def _process_client_requirement_email(
     status_update: Dict[str, Any] = {
         **base_update,
         "auto_send_eligible": auto_send_eligible,
-        "status": "pending_approval",
-        "reply_status": "pending_review",
+        "status": "automation_pending",
+        "reply_status": "automation_pending",
     }
     await db["client_emails"].update_one({"email_id": email_doc.get("email_id")}, {"$set": status_update})
 

@@ -112,8 +112,7 @@ class Settings(BaseSettings):
     AUTO_SEND_ENABLED: bool = False
     AUTO_SEND_CONFIDENCE_THRESHOLD: float = 0.85
     AUTO_SEND_RISK_KEYWORDS: str = (
-        "price,pricing,payment,invoice,discount,quote,quotation,contract,"
-        "agreement,legal,complaint,refund,cancel,cancellation,terminate,termination"
+        "payment,payout,refund,charge,transfer,wire,upi,bank account"
     )
     # Optional ISO-8601 boundary used after an inbox reset. Messages received
     # before this moment are ignored and cannot recreate old requirements.

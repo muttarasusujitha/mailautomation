@@ -160,12 +160,51 @@ async def save_my_profile(
         'resume_filename': resume_filename, 'source_category': 'trainer_registration',
         'trainer_membership_status': user.get('trainer_membership_status') or 'free',
         'trainer_priority': user.get('trainer_membership_status') == 'active',
-        'status': 'pending_review', 'updated_at': now,
+        'status': 'active', 'updated_at': now,
     }
     if not existing:
         doc['created_at'] = now
-    await db['trainer_profiles'].update_one({'owner_user_id': user['user_id']},
-        {'$set': doc, '$unset': {'review_note': ''}}, upsert=True)
+    prior_trainer = await db['trainers'].find_one(
+        {'email': {'$regex': '^' + re.escape(str(user.get('email') or '')) + '$', '$options': 'i'}},
+        {'_id': 0, 'trainer_id': 1, 'status': 1},
+    ) if user.get('email') else None
+    trainer_id = (prior_trainer or {}).get('trainer_id') or 'TR-' + secrets.token_hex(4).upper()
+    skills_for_matching = list(dict.fromkeys(
+        skill for item in skills for skill in [item['name'], *item['subskills']] if skill
+    ))
+    if (prior_trainer or {}).get('status') not in {'rejected', 'declined'}:
+        trainer_doc = {
+            'trainer_id': trainer_id, 'name': profile_name, 'email': user.get('email', ''),
+            'experience_years': experience_years, 'linkedin': linkedin_url,
+            'skills': skills_for_matching, 'technology_category': domains[0],
+            'secondary_categories': domains[1:], 'certifications': certifications,
+            'availability': availability.strip(), 'timezone': timezone.strip(),
+            'preferred_delivery_modes': delivery_modes, 'day_rate': day_rate,
+            'bio': summary.strip()[:2000], 'upload_id': upload_id,
+            'resume_upload_id': upload_id, 'source_sheet': 'trainer_registration',
+            'source': 'trainer_registration', 'category': 'trainer_registration',
+            'needs_review': False, 'resume_evidence_status': 'trainer_submitted',
+            'trainer_membership_status': user.get('trainer_membership_status') or 'free',
+            'trainer_priority': user.get('trainer_membership_status') == 'active',
+            'status': (prior_trainer or {}).get('status') or 'new', 'updated_at': now,
+        }
+        if not prior_trainer:
+            trainer_doc['created_at'] = now
+        await db['trainers'].update_one(
+            {'trainer_id': trainer_id}, {'$set': trainer_doc}, upsert=True,
+        )
+        doc.update({'trainer_id': trainer_id, 'auto_activated_at': now,
+                    'activation_source': 'validated_trainer_portal_submission'})
+        await db['resume_uploads'].update_one(
+            {'upload_id': upload_id}, {'$set': {'trainer_id': trainer_id}},
+        )
+    else:
+        # Preserve an existing explicit rejection rather than silently restoring it.
+        doc['status'] = 'rejected'
+    await db['trainer_profiles'].update_one(
+        {'owner_user_id': user['user_id']},
+        {'$set': doc, '$unset': {'review_note': ''}}, upsert=True,
+    )
     return {'success': True, 'profile': {**doc, 'created_at': (existing or {}).get('created_at', now)}}
 
 

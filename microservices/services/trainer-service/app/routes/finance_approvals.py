@@ -124,11 +124,6 @@ async def _mark_batch_confirmed_and_pipeline_complete(db, approval: Dict[str, An
 @router.get("/approvals")
 async def list_finance_approvals(db: AsyncIOMotorDatabase = Depends(get_db)):
     rows = await db["finance_approvals"].find({}, {"_id": 0}).sort("created_at", -1).to_list(200)
-    coordination_tasks = await db["offline_coordination_tasks"].find(
-        {"status": "pending_completion"}, {"_id": 0},
-    ).sort("created_at", -1).to_list(100)
-    for task in coordination_tasks:
-        rows.append({**task, "finance_id": task.get("task_id"), "request_type": "offline_coordination", "status": "pending_human_approval"})
     travel_booking_tasks = await db["travel_booking_tasks"].find(
         {"status": {"$in": ["awaiting_finance_approval", "ready_to_book", "booked_pending_cost_review"]}}, {"_id": 0},
     ).sort("created_at", -1).to_list(100)
@@ -235,7 +230,8 @@ async def reject_finance_approval(finance_id: str, payload: FinanceRejectRequest
 
 @router.post("/approvals/{finance_id}/approve-trainer-po")
 async def approve_and_send_trainer_po(finance_id: str, db: AsyncIOMotorDatabase = Depends(get_db)):
-    approval = await db["finance_approvals"].find_one({"finance_id": finance_id, "request_type": "trainer_po", "status": "pending_human_approval"}, {"_id": 0})
+    processable_statuses = ["pending_human_approval", "trainer_po_send_failed"]
+    approval = await db["finance_approvals"].find_one({"finance_id": finance_id, "request_type": "trainer_po", "status": {"$in": processable_statuses}}, {"_id": 0})
     if not approval:
         raise HTTPException(404, "Pending trainer PO approval not found")
     requirement = await db["requirements"].find_one(
@@ -250,7 +246,7 @@ async def approve_and_send_trainer_po(finance_id: str, db: AsyncIOMotorDatabase 
     if trainer_amount <= 0:
         raise HTTPException(400, "Training commercial amount is required before sending the trainer PO")
     claimed = await db["finance_approvals"].update_one(
-        {"finance_id": finance_id, "request_type": "trainer_po", "status": "pending_human_approval"},
+        {"finance_id": finance_id, "request_type": "trainer_po", "status": {"$in": processable_statuses}},
         {"$set": {"status": "sending_trainer_po", "updated_at": datetime.utcnow()}},
     )
     if not claimed.modified_count:

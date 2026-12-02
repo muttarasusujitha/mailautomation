@@ -144,8 +144,8 @@ async def match_trainers(
     budget_limit, budget_basis = _budget_per_day(payload, req)
     budget_basis_unresolved = budget_basis in {"total_missing_duration", "invalid_budget"}
 
-    # AI-extracted profiles stay out of matching until a reviewer confirms them.
-    query: Dict[str, Any] = {"status": {"$ne": "rejected"}, "needs_review": {"$ne": True}}
+    # Parsed profiles enter matching automatically. Rejected profiles remain excluded.
+    query: Dict[str, Any] = {"status": {"$nin": ["rejected", "declined"]}}
 
     cursor = db.trainers.find(query, {"resume": 0, "combined_text": 0})
     trainers = [d async for d in cursor]

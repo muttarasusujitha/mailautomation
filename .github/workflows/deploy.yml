@@ -371,7 +371,7 @@ jobs:
           set_env AI_PROVIDER "gemini"
           set_env GEMINI_MODEL "gemini-2.5-flash"
           set_env USE_LLM_FOR_EMAILS "true"
-          set_env AUTO_SEND_ENABLED "false"
+          set_env AUTO_SEND_ENABLED "true"
           set_env RAZORPAY_KEY_ID "$RAZORPAY_KEY_ID"
           set_env RAZORPAY_KEY_SECRET "$RAZORPAY_KEY_SECRET"
           set_env RAZORPAY_WEBHOOK_SECRET "$RAZORPAY_WEBHOOK_SECRET"

@@ -550,10 +550,8 @@ def _term_matches(terms: List[str], text: str) -> List[str]:
 
 
 def _score_trainer(trainer: Dict[str, Any], requirement: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    # A pending profile review must remain visible to the administrator; it is
-    # not evidence that the trainer is unsuitable for a new requirement.
-    # Keep the flag on the matched profile so the shortlist can show it.
-    profile_review_required = bool(trainer.get("profile_review_required", False))
+    # Profile extraction is automated; matching does not wait on a review queue.
+    profile_review_required = False
     if requirement.get("must_have_linkedin") and not trainer.get("linkedin"):
         return None
     if requirement.get("must_have_resume") and not _has_resume(trainer):
@@ -885,9 +883,7 @@ async def _build_shortlist_for_requirement(
         old = old_by_id.get(_clean(trainer.get("trainer_id")))
         if old:
             trainer.update(_merge_pipeline_state(trainer, old))
-        if trainer.get("profile_review_required"):
-            trainer["pipeline_status"] = "profile_review"
-        elif _clean(trainer.get("pipeline_status")).lower() == "profile_review":
+        if _clean(trainer.get("pipeline_status")).lower() == "profile_review":
             trainer["pipeline_status"] = "shortlisted"
         else:
             trainer["pipeline_status"] = trainer.get("pipeline_status") or "shortlisted"
