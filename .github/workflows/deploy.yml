@@ -268,6 +268,7 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write
     env:
       IMAGE_TAG: ${{ github.sha }}
       IMAGE_PREFIX: ghcr.io/${{ github.repository_owner }}/trainersync
@@ -414,6 +415,16 @@ jobs:
           fi
           aws --version
 
+      - name: Configure AWS credentials with GitHub OIDC
+        if: ${{ vars.AWS_DEPLOY_ROLE_ARN != '' }}
+        uses: aws-actions/configure-aws-credentials@v6.3.2
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: eu-north-1
+          role-session-name: trainersync-deploy-${{ github.run_id }}
+          allowed-account-ids: '856114195130'
+          unset-current-credentials: true
+
       - name: Verify AWS identity and curriculum access
         working-directory: ${{ github.workspace }}/microservices
         env:
@@ -422,7 +433,14 @@ jobs:
           CURRICULUM_S3_KEY: toc-datasets/current.zip
         run: |
           set -euo pipefail
-          aws sts get-caller-identity --query Arn --output text >/dev/null
+          if ! account_id="$(aws sts get-caller-identity --query Account --output text 2>/dev/null)"; then
+            echo "AWS credentials are unavailable. Set the AWS_DEPLOY_ROLE_ARN repository variable and configure its GitHub OIDC trust, or attach an IAM instance profile to the self-hosted EC2 runner." >&2
+            exit 1
+          fi
+          if [[ "$account_id" != "856114195130" ]]; then
+            echo "AWS credentials resolved to an unexpected account; expected 856114195130." >&2
+            exit 1
+          fi
           aws s3api head-object \
             --bucket "$CURRICULUM_S3_BUCKET" \
             --key "$CURRICULUM_S3_KEY" \
