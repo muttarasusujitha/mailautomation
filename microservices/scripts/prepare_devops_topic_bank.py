@@ -98,7 +98,7 @@ def main() -> None:
     encoded = (json.dumps(bank, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
     counts = {level: sum(topic["level"] == level for topic in bank["topic_bank"]) for level in LEVELS}
     if args.check:
-        if not TARGET.exists() or TARGET.read_bytes() != encoded:
+        if not TARGET.exists() or TARGET.read_bytes().replace(b"\r\n", b"\n") != encoded:
             raise SystemExit("DevOps topic bank is missing or stale; run with --write")
     elif args.write:
         TARGET.parent.mkdir(parents=True, exist_ok=True)
