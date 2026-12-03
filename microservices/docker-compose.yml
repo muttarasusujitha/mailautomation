@@ -84,6 +84,10 @@ services:
     container_name: ts-mongo
     restart: unless-stopped
     init: true
+    # Keep WiredTiger from consuming most of the EC2 host's RAM. The named
+    # volume stays intact; this only bounds MongoDB's cache and container use.
+    command: ["mongod", "--wiredTigerCacheSizeGB", "1"]
+    mem_limit: 2g
     logging: *default-logging
     networks:
       - trainersync
