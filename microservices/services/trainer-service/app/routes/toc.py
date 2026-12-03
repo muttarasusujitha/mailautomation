@@ -295,7 +295,10 @@ def _ai_level_contract(level: str) -> str:
     if normalized == "beginner":
         return (
             "BEGINNER: assume no prior product experience. Establish terminology and prerequisites, then use guided "
-            "configuration and small labs. Stay with foundation topics. Avoid production-scale architecture until the final integrated exercise."
+            "configuration and small labs. Use one sample project throughout. Give each day one practical outcome, "
+            "one achievable lab and up to three short summary points. Use extra time for guided practice and then "
+            "independent repetition. Include advanced tools only when the client explicitly requests them. "
+            "Finish with a demonstration learners can perform independently."
         )
     if normalized == "advanced":
         return (

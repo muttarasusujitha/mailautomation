@@ -22,10 +22,17 @@ GROUP_RULES = [
 
 
 CONTENT_LEVELS = {"beginner", "intermediate", "advanced", "mixed"}
+_STARTING_FROM_ZERO = re.compile(
+    r"\b(?:zero|0)[\s-]+to[\s-]+hero\b|\b(?:learners?|beginners?) starting from scratch\b|"
+    r"\b(?:no|zero|without) (?:prior |previous )?(?:(?:devops|technical|programming) )?(?:experience|knowledge)\b",
+    re.I,
+)
 
 
 def _normalize_level(level: str) -> str:
     value = str(level or "").strip().lower()
+    if _STARTING_FROM_ZERO.fullmatch(value):
+        return "beginner"
     aliases = {
         "basic": "beginner",
         "foundation": "beginner",
@@ -67,6 +74,8 @@ def _content_band(value: str) -> str:
                   " ", text)
     if re.search(r"\bmix(ed)?\b", text):
         return "mixed"
+    if _STARTING_FROM_ZERO.search(text):
+        return "beginner"
     named = [band for band, pattern in _LEVEL_WORDS.items() if re.search(pattern, text)]
     if "beginner" in named and len(named) > 1 and not re.search(r"\b(beginners?|novices?|entry[- ]level|freshers?)\b", text):
         # "Mid-level engineers with basic Python": "basic" describes a skill, not the group.
@@ -761,6 +770,8 @@ def _day_entry(domain: dict, item: dict, day_number: int, total_days: int, notes
     )
     subtopics = list(source_subtopics)
     trainer_facing_subtopics = subtopics[:5] if "devops" in str(domain.get("name") or "").lower() else None
+    if trainer_facing_subtopics and item.get("course_level") == "beginner":
+        trainer_facing_subtopics = trainer_facing_subtopics[:3]
     fallback_topics = [
         f"{topic_name} hands-on implementation",
         f"{topic_name} troubleshooting scenarios",

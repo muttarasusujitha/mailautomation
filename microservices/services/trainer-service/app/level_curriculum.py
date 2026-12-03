@@ -361,6 +361,36 @@ def select_level_days(course, level, duration):
     tracks = {name: _split(course["levels"][name]) for name in LEVELS}
     with_capstone = duration >= 5
     slots = duration - 1 if with_capstone else duration
+    if level == "beginner" and _key(course.get("domain")) == "devops":
+        body, capstone = tracks["beginner"]
+        if capstone and len(body) < slots <= sum(len(d.get("modules") or [d]) for d in body):
+            # Give the busiest lessons more sessions while retaining their source order.
+            groups = [[day.get("modules") or []] for day in body]
+            for _ in range(slots - len(body)):
+                candidates = ((batches, j) for batches in groups for j, batch in enumerate(batches) if len(batch) > 1)
+                batches, part = max(candidates, key=lambda pair: sum(m["minutes"] for m in pair[0][pair[1]]))
+                batch = batches[part]
+                cut = len(batch) // 2
+                batches[part:part + 1] = [batch[:cut], batch[cut:]]
+            picked = []
+            for day, batches in zip(body, groups):
+                for batch in batches:
+                    if len(batches) == 1:
+                        picked.append(day)
+                        continue
+                    last = batch[-1]
+                    picked.append({
+                        **{k: day[k] for k in ("course_level", "difficulty", "content_quality_stage", "review_status", "tools")},
+                        "topic": batch[0]["title"], "modules": batch,
+                        "subtopics": list(dict.fromkeys(t for m in batch for t in m["subtopics"])),
+                        "minutes": sum(m["minutes"] for m in batch),
+                        "lab_task": last["lab"], "deliverable": last["deliverable"], "assessment": last["assessment"],
+                        "learning_objectives": [obj for m in batch for obj in m["learning_objectives"]],
+                        "acceptance_checks": last["acceptance_checks"], "prerequisites": batch[0]["prerequisites"],
+                        "delivery_steps": [step for m in batch for step in m["delivery_steps"]],
+                        "preparation_requirements": [p for m in batch for p in m["preparation_requirements"]],
+                    })
+            return deepcopy([*picked, capstone]), ["beginner"]
     if level == "mixed":
         shares = [slots // 3 + (1 if i < slots % 3 else 0) for i in range(3)]
         picked, used = [], []
