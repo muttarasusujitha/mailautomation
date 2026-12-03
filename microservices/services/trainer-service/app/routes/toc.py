@@ -587,12 +587,20 @@ async def _enrich_manual_toc_if_available(toc: dict) -> bool:
     """Apply the same daily enrichment to Manual/Template TOCs when AI is configured."""
     settings = get_settings()
     try:
-        if str(getattr(settings, "AI_PROVIDER", "openai")).strip().lower() == "ollama":
+        provider = str(getattr(settings, "AI_PROVIDER", "openai")).strip().lower()
+        if provider == "ollama":
             from app.ollama_client import OllamaClient
             client = OllamaClient(settings.OLLAMA_URL)
             model = settings.OLLAMA_MODEL
             enriched = await _enrich_toc_days_with_ai(client, model, toc)
             return bool(enriched)
+        if provider == "bedrock":
+            from shared.bedrock_client import async_llm_client
+            async with async_llm_client(settings) as client:
+                enriched = await _enrich_toc_days_with_ai(
+                    client, settings.BEDROCK_MODEL_ID, toc,
+                )
+                return bool(enriched)
         api_key = str(getattr(settings, "OPENAI_API_KEY", "") or "").strip()
         if api_key:
             from openai import AsyncOpenAI
@@ -621,6 +629,12 @@ async def _generate_ai_toc(payload: TocRequest) -> Optional[dict]:
         provider = str(getattr(settings, "AI_PROVIDER", "openai")).strip().lower()
         if provider == "ollama":
             return await _generate_ollama_toc(payload, settings)
+        if provider == "bedrock":
+            from shared.bedrock_client import async_llm_client
+            async with async_llm_client(settings, timeout=240, max_retries=1) as client:
+                return await asyncio.wait_for(
+                    generate_reasoned_toc(payload, client, settings, payload._knowledge_db), timeout=420,
+                )
         if provider == "gemini":
             api_key = str(getattr(settings, "GEMINI_API_KEY", "") or "").strip()
             if not api_key:

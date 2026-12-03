@@ -17130,7 +17130,8 @@ async def _contextual_profile_review_agent(
             })
     if not snippets:
         return {"status": "not_run", "reason": "no_readable_profile_text", "advisory": True}
-    if not settings.OPENAI_API_KEY or not await _global_ai_wording_enabled(db):
+    ai_provider = str(getattr(settings, "AI_PROVIDER", "openai") or "openai").strip().lower()
+    if (ai_provider != "bedrock" and not settings.OPENAI_API_KEY) or not await _global_ai_wording_enabled(db):
         return {"status": "not_run", "reason": "ai_mode_disabled", "advisory": True}
     requirement_context = {
         "requirement_id": validation.get("requirement_id"),
@@ -17140,10 +17141,16 @@ async def _contextual_profile_review_agent(
         "client_scope": _redact_profile_review_text(requirement.get("requirement_source_text")),
     }
     try:
-        from openai import AsyncOpenAI
-
-        response = await AsyncOpenAI(api_key=settings.OPENAI_API_KEY).responses.create(
-            model=settings.OPENAI_MODEL or "gpt-5.5",
+        if ai_provider == "bedrock":
+            from shared.bedrock_client import async_llm_client
+            client = async_llm_client(settings)
+            model_name = settings.BEDROCK_MODEL_ID
+        else:
+            from openai import AsyncOpenAI
+            client = AsyncOpenAI(api_key=settings.OPENAI_API_KEY)
+            model_name = settings.OPENAI_MODEL or "gpt-5.5"
+        response = await client.responses.create(
+            model=model_name,
             reasoning={"effort": "low"},
             text={"verbosity": "low"},
             instructions=(
@@ -17167,7 +17174,7 @@ async def _contextual_profile_review_agent(
         result["status"] = result.get("status") if result.get("status") in allowed_statuses else "needs_review"
         result["advisory_score"] = max(0, min(100, _safe_float(result.get("advisory_score"), 0)))
         result["advisory"] = True
-        result["model"] = settings.OPENAI_MODEL or "gpt-5.5"
+        result["model"] = model_name
         result["reviewed_at"] = _now().isoformat()
         return result
     except Exception as exc:

@@ -101,6 +101,8 @@ class Settings(BaseSettings):
     OPENAI_MODEL: str = "gpt-5.5"
     GEMINI_API_KEY: str = ""
     GEMINI_MODEL: str = "gemini-3.5-flash-lite"
+    BEDROCK_REGION: str = "eu-north-1"
+    BEDROCK_MODEL_ID: str = "eu.amazon.nova-2-lite-v1:0"
     AI_PROVIDER: str = "openai"
     OLLAMA_URL: str = "http://localhost:11434/api/generate"
     OLLAMA_MODEL: str = "qwen3:8b"

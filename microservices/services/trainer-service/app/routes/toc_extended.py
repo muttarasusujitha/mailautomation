@@ -1148,6 +1148,11 @@ async def generate_toc_lab_cost(payload: LabCostRequest, db: AsyncIOMotorDatabas
                     resource_mapping = await plan_resources(
                         'ai', costing_toc, payload.model_dump(), planner, settings.OLLAMA_MODEL,
                         native_schema=True)
+                elif str(getattr(settings, 'AI_PROVIDER', 'openai')).strip().lower() == 'bedrock':
+                    from shared.bedrock_client import async_llm_client
+                    async with async_llm_client(settings) as planner:
+                        resource_mapping = await plan_resources(
+                            'ai', costing_toc, payload.model_dump(), planner, settings.BEDROCK_MODEL_ID)
                 else:
                     from openai import AsyncOpenAI
                     async with AsyncOpenAI(api_key=settings.OPENAI_API_KEY) as planner:

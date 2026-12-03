@@ -470,6 +470,23 @@ def _profile_prompt(text: str) -> str:
 
 
 async def _openai_profile(text: str) -> Dict[str, Any]:
+    provider = str(getattr(settings, "AI_PROVIDER", "openai") or "openai").strip().lower()
+    if provider == "bedrock":
+        try:
+            from shared.bedrock_client import async_llm_client
+            async with async_llm_client(settings) as client:
+                response = await client.responses.create(
+                    model=settings.BEDROCK_MODEL_ID,
+                    input=_profile_prompt(text),
+                    text={"format": {"type": "json_object"}},
+                    max_output_tokens=1600,
+                    temperature=0,
+                )
+            return json.loads((response.output_text or "").strip())
+        except Exception as exc:
+            logger.warning("Bedrock resume extraction failed: %s", exc)
+            return {}
+
     key = settings.OPENAI_API_KEY.strip()
     if not key:
         return {}
@@ -522,7 +539,8 @@ async def upload_resume(
 
     raw_text = extract_text(file_bytes, file.filename or "resume")
     profile = await _openai_profile(raw_text)
-    extraction_method = "openai" if profile.get("name") else ""
+    provider = str(getattr(settings, "AI_PROVIDER", "openai") or "openai").strip().lower()
+    extraction_method = ("bedrock" if provider == "bedrock" else "openai") if profile.get("name") else ""
     if not profile.get("name"):
         profile = await _gemini_profile(raw_text)
         extraction_method = "gemini" if profile.get("name") else ""

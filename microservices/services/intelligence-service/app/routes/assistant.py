@@ -79,16 +79,18 @@ async def _call_gemini(messages: List[Dict], system: str, settings, max_tokens: 
 
 
 async def _call_openai(messages: List[Dict], system: str, settings, max_tokens: int) -> str:
-    from openai import AsyncOpenAI
-    client = AsyncOpenAI(api_key=settings.OPENAI_API_KEY.strip())
-    response = await client.responses.create(
-        model=settings.OPENAI_MODEL or "gpt-5.5",
-        instructions=system or "You are TrainerSync AI, a helpful training coordination assistant.",
-        input=messages,
-        reasoning={"effort": "low"},
-        text={"verbosity": "low"},
-        max_output_tokens=max_tokens,
-    )
+    from shared.bedrock_client import async_llm_client
+    provider = str(getattr(settings, "AI_PROVIDER", "openai") or "openai").strip().lower()
+    async with async_llm_client(settings) as client:
+        response = await client.responses.create(
+            model=(settings.BEDROCK_MODEL_ID if provider == "bedrock" else settings.OPENAI_MODEL or "gpt-5.5"),
+            instructions=system or "You are TrainerSync AI, a helpful training coordination assistant.",
+            input=messages,
+            reasoning={"effort": "low"},
+            text={"verbosity": "low"},
+            max_output_tokens=max_tokens,
+            temperature=0.3,
+        )
     return (response.output_text or "").strip()
 
 
@@ -172,11 +174,12 @@ async def assistant_chat(payload: ChatRequest, db: AsyncIOMotorDatabase = Depend
             logger.warning("Gemini failed, trying configured fallbacks: %s", exc)
             error = str(exc)
 
-    if not reply and not ollama_only and settings.OPENAI_API_KEY.strip():
+    provider = str(getattr(settings, "AI_PROVIDER", "openai") or "openai").strip().lower()
+    if not reply and not ollama_only and (provider == "bedrock" or settings.OPENAI_API_KEY.strip()):
         try:
             reply = await _call_openai(messages, system, settings, payload.max_tokens)
         except Exception as exc:
-            logger.warning("OpenAI failed, trying Anthropic/Gemini: %s", exc)
+            logger.warning("Configured AI provider failed, trying Anthropic/Gemini: %s", exc)
             error = str(exc)
 
     if not reply and not ollama_only and settings.ANTHROPIC_API_KEY.strip():

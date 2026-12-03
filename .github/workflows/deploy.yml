@@ -474,6 +474,38 @@ jobs:
           python3 scripts/prepare_devops_topic_bank.py --check
           python3 scripts/publish_curriculum_s3.py
 
+      - name: Verify Bedrock inference from the application runtime
+        run: |
+          set -euo pipefail
+          docker exec ts-document-service python -c 'import boto3; c=boto3.client("bedrock-runtime", region_name="eu-north-1"); r=c.converse(modelId="eu.amazon.nova-2-lite-v1:0", messages=[{"role":"user","content":[{"text":"Reply with the single word READY."}]}], inferenceConfig={"maxTokens":8,"temperature":0}); t="".join(x.get("text","") for x in r.get("output",{}).get("message",{}).get("content",[]) if isinstance(x,dict)); assert t.strip(), "Bedrock returned an empty response"; print("Bedrock inference succeeded; generated text length:", len(t.strip()))'
+
+      - name: Enable Bedrock after successful preflight
+        working-directory: ${{ github.workspace }}/microservices
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+
+          path = Path(".env")
+          updates = {
+              "AI_PROVIDER": "bedrock",
+              "BEDROCK_REGION": "eu-north-1",
+              "BEDROCK_MODEL_ID": "eu.amazon.nova-2-lite-v1:0",
+          }
+          lines = path.read_text().splitlines()
+          found = set()
+          for index, line in enumerate(lines):
+              key, separator, _value = line.partition("=")
+              if separator and key in updates:
+                  lines[index] = f"{key}='{updates[key]}'"
+                  found.add(key)
+          for key, value in updates.items():
+              if key not in found:
+                  lines.append(f"{key}='{value}'")
+          path.write_text("\n".join(lines) + "\n")
+          PY
+          chmod 600 .env
+
       - name: Reclaim Docker build cache
         shell: bash
         run: |

@@ -35,6 +35,8 @@ class Settings(BaseSettings):
 
     GEMINI_API_KEY: str = ""
     GEMINI_MODEL: str = "gemini-3.5-flash-lite"
+    BEDROCK_REGION: str = "eu-north-1"
+    BEDROCK_MODEL_ID: str = "eu.amazon.nova-2-lite-v1:0"
     ANTHROPIC_API_KEY: str = ""
     OPENAI_API_KEY: str = ""
     OPENAI_MODEL: str = "gpt-5.5"

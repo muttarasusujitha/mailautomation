@@ -1672,6 +1672,19 @@ async def _llm_json(system: str, prompt: str, schema: Dict[str, Any]) -> Tuple[s
     provider = str(getattr(cfg, "AI_PROVIDER", "openai") or "openai").strip().lower()
     schema_text = json.dumps(schema, separators=(",", ":"))
 
+    if provider == "bedrock":
+        from shared.bedrock_client import async_llm_client
+        async with async_llm_client(cfg) as client:
+            response = await client.responses.create(
+                model=cfg.BEDROCK_MODEL_ID,
+                instructions=f"{system}\n\nJSON schema:\n{schema_text}",
+                input=prompt,
+                max_output_tokens=2000,
+                temperature=0,
+                text={"format": {"type": "json_object"}},
+            )
+        return str(getattr(response, "output_text", "") or ""), "bedrock"
+
     if provider == "ollama":
         endpoint = str(getattr(cfg, "OLLAMA_URL", "") or "").strip().rstrip("/")
         if not endpoint:
@@ -1923,28 +1936,30 @@ async def _ai_draft_reply(
         return ""
 
     openai_key = str(getattr(cfg, "OPENAI_API_KEY", "") or "").strip()
-    openai_selected = provider == "openai" and bool(openai_key) and (
-        bool(require_openai) or bool(getattr(cfg, "USE_OPENAI_FOR_EMAILS", False))
+    bedrock_selected = provider == "bedrock" and (
+        bool(require_openai) or bool(getattr(cfg, "USE_LLM_FOR_EMAILS", False))
     )
+    openai_selected = (provider == "openai" and bool(openai_key) and (
+        bool(require_openai) or bool(getattr(cfg, "USE_OPENAI_FOR_EMAILS", False))
+    )) or bedrock_selected
     if require_openai and not openai_selected:
         if provider == "openai" and not openai_key:
             failure = "AI mode is selected, but the email service has no OpenAI API key configured."
-        elif provider != "openai":
+        elif provider not in {"openai", "bedrock"}:
             failure = f"AI mode is selected, but the configured provider '{provider}' is unsupported for this request."
         else:
-            failure = "AI mode is selected, but OpenAI email drafting is disabled in the service configuration."
+            failure = "AI mode is selected, but email drafting is disabled in the service configuration."
         logger.error("%s", failure)
         if workflow_context is not None:
             workflow_context["generation_failure"] = failure
     if openai_selected:
         try:
-            from openai import AsyncOpenAI
-
-            client = AsyncOpenAI(api_key=openai_key)
-            response = await client.responses.create(
-                model=cfg.OPENAI_MODEL or "gpt-5.5",
-                reasoning={"effort": "low"},
-                text={"verbosity": "low"},
+            from shared.bedrock_client import async_llm_client
+            async with async_llm_client(cfg) as client:
+                response = await client.responses.create(
+                    model=(cfg.BEDROCK_MODEL_ID if provider == "bedrock" else cfg.OPENAI_MODEL or "gpt-5.5"),
+                    reasoning={"effort": "low"},
+                    text={"verbosity": "low"},
                 instructions=(
                     f"You are a professional training coordinator at {cfg.FROM_NAME or 'Clahan Technologies'}. "
                     + guidance +
@@ -1976,9 +1991,9 @@ async def _ai_draft_reply(
                     "write only a cautious acknowledgement for manual review. "
                     "Return only the email body with no subject line."
                 ),
-                input=prompt,
-                max_output_tokens=600,
-            )
+                    input=prompt,
+                    max_output_tokens=600,
+                )
             generated = await finish(response.output_text)
             if generated:
                 return generated
@@ -1986,12 +2001,12 @@ async def _ai_draft_reply(
                 workflow_context["generation_failure"] = "OpenAI returned an empty draft."
             logger.warning("OpenAI returned an empty mail draft; trying fallback provider")
         except Exception as exc:
-            logger.warning("OpenAI mail generation failed: %s", exc)
+            logger.warning("Configured AI mail generation failed: %s", exc)
             if workflow_context is not None:
-                workflow_context["generation_failure"] = f"OpenAI draft generation failed ({type(exc).__name__})."
+                workflow_context["generation_failure"] = f"Configured AI draft generation failed ({type(exc).__name__})."
 
     if require_openai:
-        logger.warning("OpenAI generation required but no usable OpenAI output was produced")
+        logger.warning("Configured AI generation required but no usable output was produced")
         return ""
 
     key = cfg.ANTHROPIC_API_KEY.strip() if hasattr(cfg, "ANTHROPIC_API_KEY") else ""
