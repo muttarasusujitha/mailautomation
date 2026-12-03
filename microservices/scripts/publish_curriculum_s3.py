@@ -27,6 +27,9 @@ CURRICULUM_ROOT = REPO_ROOT / "microservices" / "services" / "trainer-service" /
 DEFAULT_BUCKET = "trainersync-toc-datasets-856114195130-eu-north-1"
 DEFAULT_KEY = "toc-datasets/current.zip"
 DEFAULT_REGION = "eu-north-1"
+DEVOPS_DATASET_KEY = "datasets_compact/devops_30.json"
+DEVOPS_PATH_KEY = "intermediate_10"
+DEVOPS_PATH_SOURCE = REPO_ROOT / "microservices" / "curriculum" / "devops_intermediate_10.json"
 
 
 def local_documents() -> dict[str, bytes]:
@@ -119,6 +122,22 @@ def build_archive(documents: dict[str, bytes]) -> tuple[bytes, dict]:
     return archive_bytes, manifest
 
 
+def merge_confirmed_devops_path(documents: dict[str, bytes]) -> bool:
+    """Update only the confirmed 10-day intermediate path in the active DevOps file."""
+    if DEVOPS_DATASET_KEY not in documents:
+        raise RuntimeError(f"Required DevOps curriculum is missing: {DEVOPS_DATASET_KEY}")
+    path = json.loads(DEVOPS_PATH_SOURCE.read_text(encoding="utf-8"))
+    if len(path) != 10 or [day.get("day") for day in path] != list(range(1, 11)):
+        raise ValueError("The confirmed intermediate DevOps path must contain ten ordered days")
+    course = json.loads(documents[DEVOPS_DATASET_KEY].decode("utf-8-sig"))
+    paths = course.setdefault("learning_paths", {})
+    if paths.get(DEVOPS_PATH_KEY) == path:
+        return False
+    paths[DEVOPS_PATH_KEY] = path
+    documents[DEVOPS_DATASET_KEY] = json.dumps(course, ensure_ascii=False, indent=2).encode("utf-8")
+    return True
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bucket", default=os.getenv("CURRICULUM_S3_BUCKET", DEFAULT_BUCKET))
@@ -156,6 +175,7 @@ def main() -> None:
 
     merged = dict(current)
     merged.update(additions)
+    devops_path_updated = merge_confirmed_devops_path(merged)
 
     archive_bytes, manifest = build_archive(merged)
     result = {
@@ -174,6 +194,7 @@ def main() -> None:
     result["s3_file_count_before"] = len(current)
     result["missing_files"] = missing_files
     result["different_content_preserved_in_active_s3"] = conflicts
+    result["confirmed_devops_intermediate_10_updated"] = devops_path_updated
 
     if args.dry_run:
         print(json.dumps(result, ensure_ascii=False, indent=2))

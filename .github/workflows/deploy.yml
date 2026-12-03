@@ -448,6 +448,14 @@ jobs:
             --query ContentLength --output text >/dev/null
           echo "AWS identity and published curriculum archive are reachable."
 
+      - name: Publish curriculum datasets to S3
+        working-directory: ${{ github.workspace }}/microservices
+        env:
+          AWS_REGION: eu-north-1
+          CURRICULUM_S3_BUCKET: trainersync-toc-datasets-856114195130-eu-north-1
+          CURRICULUM_S3_KEY: toc-datasets/current.zip
+        run: python scripts/publish_curriculum_s3.py
+
       - name: Reclaim Docker build cache
         shell: bash
         run: |
