@@ -15,6 +15,7 @@ HEALTHCHECK --interval=15s --timeout=5s --start-period=120s --retries=5 \
 # The Playwright base image's xvfb-run waits indefinitely for a readiness
 # signal that its bundled Xvfb does not emit. Start Xvfb directly, then exec
 # the health server / bot process so the container can become healthy.
-# Docker can retain a stale X lock after an unclean stop.  This container owns
-# display :99, so clear only that display's lock/socket before starting Xvfb.
-CMD ["sh", "-c", "rm -f /tmp/.X99-lock /tmp/.X11-unix/X99 && Xvfb :99 -screen 0 1280x1024x24 -nolisten tcp & exec python -m app.main"]
+# Docker can retain stale X and Chromium singleton locks after recreating this
+# single-owner service. Remove only those runtime markers; preserve the saved
+# Google profile data and cookies across deployments.
+CMD ["sh", "-c", "rm -f /tmp/.X99-lock /tmp/.X11-unix/X99 /data/chrome-profile/SingletonLock /data/chrome-profile/SingletonCookie /data/chrome-profile/SingletonSocket && Xvfb :99 -screen 0 1280x1024x24 -nolisten tcp & exec python -m app.main"]
