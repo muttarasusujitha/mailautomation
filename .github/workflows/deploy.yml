@@ -30,6 +30,19 @@ jobs:
           pwd
           ls -la
 
+  curriculum-data-quality:
+    name: Automatic curriculum data quality
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Cross-check DevOps levels, modules, labs, and duration
+        run: python microservices/scripts/prepare_devops_topic_bank.py --write
+      - name: Ensure generated topic bank is reproducible
+        run: python microservices/scripts/prepare_devops_topic_bank.py --check
+
   build-test:
     name: Stage 2 - Backend Build & Test
     needs: source-code
@@ -129,6 +142,7 @@ jobs:
     needs:
       - build-test
       - frontend-build
+      - curriculum-data-quality
     # Image builds are disk-intensive. Keep them on GitHub-hosted runners so
     # the production EC2 runner only pulls published images during Stage 4.
     runs-on: ubuntu-latest
@@ -454,7 +468,11 @@ jobs:
           AWS_REGION: eu-north-1
           CURRICULUM_S3_BUCKET: trainersync-toc-datasets-856114195130-eu-north-1
           CURRICULUM_S3_KEY: toc-datasets/current.zip
-        run: python3 scripts/publish_curriculum_s3.py
+        run: |
+          set -euo pipefail
+          python3 scripts/prepare_devops_topic_bank.py --write
+          python3 scripts/prepare_devops_topic_bank.py --check
+          python3 scripts/publish_curriculum_s3.py
 
       - name: Reclaim Docker build cache
         shell: bash

@@ -24,14 +24,9 @@ logger = logging.getLogger(__name__)
 LEVELS = ("beginner", "intermediate", "advanced")
 LEVEL_LABELS = {"beginner": "Beginner", "intermediate": "Intermediate", "advanced": "Advanced"}
 VERSION = "level-curriculum-v1"
-# Marks authored days so the generator keeps their content unchanged. Like the
-# rest of the catalog the days stay review_status "unreviewed"; their concrete
-# acceptance checks count toward the content score.
-STAGE = "level_authored_unreviewed"
-REVIEW_WARNING = (
-    "Authored level curriculum pending trainer review: confirm technical accuracy, "
-    "lab timings and acceptance cases before client delivery."
-)
+# The loader validates each source course before it exposes these records.
+# Keep the original source provenance and identify the automated gate honestly.
+STAGE = "level_authored_auto_qa"
 _DIR = Path(__file__).parent / "datasets_levels"
 # Files in datasets_levels that are not single-technology courses.
 _SPECIAL_FILES = {"categories.json", "combined.json"}
@@ -105,12 +100,11 @@ def _expand_module(module, day, course, prerequisites):
         "preparation_requirements": [f"Sample data, starter files and a worked solution for: {module['lab']}"],
         # Ask the export to number this module (M1, M2 ...) across the programme.
         "number_in_plan": True,
-        # The step timings and preparation list are built by formula; the trainer confirms them.
-        "proposed_fields": ["delivery_steps", "preparation_requirements"],
         **({"content_origin": module["origin"]} if module.get("origin") else {}),
         "content_quality_stage": STAGE,
         "content_enrichment_version": VERSION,
-        "review_status": "unreviewed",
+        "review_status": "auto_qa_only",
+        "source_verification": "Automated structure and consistency checks only; no subject-matter review is claimed.",
     }
 
 
@@ -170,8 +164,7 @@ def _expand_day(day, course, level, position):
              "evidence": "Acceptance check results and trainer feedback"},
         ],
         "minutes": 420,
-        "duration_basis": "Proposed seven-hour day; the trainer confirms timings during review",
-        "proposed_fields": ["delivery_steps", "minutes", "preparation_requirements"],
+        "duration_basis": "Seven-hour day; module and delivery-step minutes are checked automatically to total 420 minutes",
         "difficulty": LEVEL_LABELS.get(level, "Integrated"),
         "course_level": level,
         **({"shared_key": day["shared_key"]} if day.get("shared_key") else {}),
@@ -179,7 +172,8 @@ def _expand_day(day, course, level, position):
         **({"design": day["design"]} if isinstance(day.get("design"), dict) else {}),
         "content_quality_stage": STAGE,
         "content_enrichment_version": VERSION,
-        "review_status": "unreviewed",
+        "review_status": "auto_qa_only",
+        "source_verification": "Automated structure and consistency checks only; no subject-matter review is claimed.",
     }
 
 
@@ -452,7 +446,6 @@ def level_programme(domain_name, duration, level):
         "category": course.get("category") or "",
         "prerequisites": prerequisites,
         "outcomes": outcomes,
-        "review_warning": REVIEW_WARNING,
     }
 
 

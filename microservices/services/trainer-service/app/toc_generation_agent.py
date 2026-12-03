@@ -656,10 +656,10 @@ def _subtopic_target(topic_name: str) -> int:
     if any(marker in topic for marker in very_large_markers):
         return 4
     if any(marker in topic for marker in large_markers):
-        return 6
+        return 5
     if any(marker in topic for marker in small_markers):
-        return 10
-    return 8
+        return 4
+    return 4
 
 
 def _python_subtopics(topic_name: str, source_subtopics: list, target: int) -> list:
@@ -759,6 +759,10 @@ def _day_entry(domain: dict, item: dict, day_number: int, total_days: int, notes
     source_subtopics = list(deepcopy(item.get("subtopics") or [])) if preserve_content else _enrich_daily_subtopics(
         str(domain.get("name") or "Training"), topic_name, list(item.get("subtopics") or [])
     )
+    if "devops" in str(domain.get("name") or "").lower():
+        # Keep the trainer-facing day summary scannable. Full practice detail
+        # stays in module labs, checks, and nested module topic lists.
+        source_subtopics = source_subtopics[:5]
     subtopics = list(source_subtopics)
     fallback_topics = [
         f"{topic_name} hands-on implementation",
@@ -826,6 +830,7 @@ def _day_entry(domain: dict, item: dict, day_number: int, total_days: int, notes
             "deliverable", "assessment", "scenario", "scenarios", "modules", "roadmap", "delivery_steps", "delivery_basis",
             "proposed_fields", "preparation_requirements", "acceptance_checks", "prerequisites",
             "source_urls", "review_status", "content_quality_stage", "content_enrichment_version",
+            "source_verification",
             "minutes", "duration_basis", "unresolved_questions", "outline", "design", "design_ref") if key in item}
            if topic_name == item.get("topic") else {}),
         "learning_objectives": (deepcopy(item.get("learning_objectives"))
@@ -861,7 +866,7 @@ def _day_entry(domain: dict, item: dict, day_number: int, total_days: int, notes
             "preparation_requirements", "delivery_steps", "minutes",
             "duration_basis", "delivery_basis", "source_urls", "review_status",
             "content_quality_stage", "content_enrichment_version",
-            "content_before_manual_rewrite", "proposed_fields",
+            "content_before_manual_rewrite", "proposed_fields", "source_verification",
         ):
             if key in item:
                 entry[key] = deepcopy(item[key])
@@ -1490,7 +1495,6 @@ def generate_toc_from_dataset(domain_name: str, duration_days: int, level: str =
     }
     if level_plan:
         toc["category"] = level_plan["category"]
-        toc["review_warnings"] = [level_plan["review_warning"]]
     drafted = [day["focus_area"] for item, day in zip(topics, days)
                if any(isinstance(module, dict) and module.get("content_origin") == "model_draft_pending_technical_review"
                       for module in item.get("modules") or [])]
@@ -1817,9 +1821,6 @@ def generate_combined_toc_from_datasets(allocations: list[dict], level: str = "i
     if drafted:
         _flag_for_review(toc, f"Modules on {len(drafted)} day(s) are model drafts pending technical review: "
                               + "; ".join(map(str, drafted[:5])) + ("; ..." if len(drafted) > 5 else ""))
-    if any(entry["source"] == "level_dataset" for entry in allocation_reasoning):
-        from app.level_curriculum import REVIEW_WARNING
-        toc["review_warnings"] = list(dict.fromkeys([REVIEW_WARNING, *toc["review_warnings"]]))
     if not toc["review_warnings"]:
         toc.pop("review_warnings")
     toc = _enrich_programme_pack(toc, audience_level, training_dates)

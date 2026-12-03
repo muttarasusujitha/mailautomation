@@ -30,6 +30,7 @@ DEFAULT_REGION = "eu-north-1"
 DEVOPS_DATASET_KEY = "datasets_compact/devops_30.json"
 DEVOPS_PATH_KEY = "intermediate_10"
 DEVOPS_PATH_SOURCE = REPO_ROOT / "microservices" / "curriculum" / "devops_intermediate_10.json"
+DEVOPS_TOPIC_BANK_KEY = "datasets_compact/devops_topic_bank.json"
 
 
 def local_documents() -> dict[str, bytes]:
@@ -138,6 +139,19 @@ def merge_confirmed_devops_path(documents: dict[str, bytes]) -> bool:
     return True
 
 
+def update_generated_devops_topic_bank(documents: dict[str, bytes], local: dict[str, bytes]) -> bool:
+    """Replace the deterministic generated DevOps bank; archive backup happens before upload."""
+    if DEVOPS_TOPIC_BANK_KEY not in local:
+        raise RuntimeError(f"Generated DevOps topic bank is missing: {DEVOPS_TOPIC_BANK_KEY}")
+    content = local[DEVOPS_TOPIC_BANK_KEY]
+    payload = json.loads(content.decode("utf-8-sig"))
+    if payload.get("content_kind") != "modular_topic_bank" or payload.get("review_status") != "auto_qa_only":
+        raise ValueError("Refusing to publish a DevOps topic bank without the expected machine-generated contract")
+    changed = documents.get(DEVOPS_TOPIC_BANK_KEY) != content
+    documents[DEVOPS_TOPIC_BANK_KEY] = content
+    return changed
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bucket", default=os.getenv("CURRICULUM_S3_BUCKET", DEFAULT_BUCKET))
@@ -169,13 +183,15 @@ def main() -> None:
         download_s3_file(active_uri, current_path, args.region)
         current_archive_bytes = current_path.read_bytes()
         current = read_archive_documents(current_archive_bytes)
-    conflicts = sorted(name for name, content in local.items() if name in current and current[name] != content)
+    conflicts = sorted(name for name, content in local.items()
+                       if name in current and current[name] != content and name != DEVOPS_TOPIC_BANK_KEY)
     additions = {name: content for name, content in local.items() if name not in current}
     missing_files = sorted(additions)
 
     merged = dict(current)
     merged.update(additions)
     devops_path_updated = merge_confirmed_devops_path(merged)
+    devops_topic_bank_updated = update_generated_devops_topic_bank(merged, local)
 
     archive_bytes, manifest = build_archive(merged)
     result = {
@@ -195,6 +211,7 @@ def main() -> None:
     result["missing_files"] = missing_files
     result["different_content_preserved_in_active_s3"] = conflicts
     result["confirmed_devops_intermediate_10_updated"] = devops_path_updated
+    result["generated_devops_topic_bank_updated"] = devops_topic_bank_updated
 
     if args.dry_run:
         print(json.dumps(result, ensure_ascii=False, indent=2))

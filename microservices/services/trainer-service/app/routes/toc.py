@@ -615,8 +615,18 @@ async def _generate_ai_toc(payload: TocRequest) -> Optional[dict]:
     settings = get_settings()
     try:
         from app.curriculum_reasoning import generate_reasoned_toc
-        if str(getattr(settings, "AI_PROVIDER", "openai")).strip().lower() == "ollama":
+        provider = str(getattr(settings, "AI_PROVIDER", "openai")).strip().lower()
+        if provider == "ollama":
             return await _generate_ollama_toc(payload, settings)
+        if provider == "gemini":
+            api_key = str(getattr(settings, "GEMINI_API_KEY", "") or "").strip()
+            if not api_key:
+                return None
+            from google import genai
+            client = genai.Client(api_key=api_key)
+            return await asyncio.wait_for(
+                generate_reasoned_toc(payload, client, settings, payload._knowledge_db), timeout=420,
+            )
         if not str(settings.OPENAI_API_KEY or "").strip():
             return None
         from openai import AsyncOpenAI
