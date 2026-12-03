@@ -295,30 +295,39 @@ def _load_courses():
     if _COURSES is not None:
         return _COURSES
     courses = {}
-    if _DIR.exists():
-        for path in sorted(_DIR.glob("*.json")):
-            if path.name in _SPECIAL_FILES:
-                continue
-            try:
-                course = _load_json(path)
-                problems = validate_course(course)
-                if problems:
-                    raise ValueError("; ".join(problems[:5]))
-                course["category"] = course.get("category") or next(
-                    (c.get("name") for c in categories() if course["domain"] in c.get("domains", [])), "")
-                for level in LEVELS:
-                    track = course["levels"][level]
-                    track["days"] = [_expand_day(day, course, level, index) for index, day in enumerate(track["days"])]
-                    for day in track["days"]:
-                        # Detailed designs live in module_designs/ and are read only when a ToC uses this day.
-                        day["design_ref"] = {"file": path.stem, "level": level, "topic": day["topic"]}
-            except (ValueError, KeyError, TypeError, AttributeError, OSError) as exc:
-                # A broken file must not stop TOC generation; that domain keeps the old dataset.
-                logger.warning("Skipping level dataset %s: %s", path.name, exc)
-                continue
-            for name in (course["domain"], course.get("name"), *(course.get("aliases") or [])):
-                if name:
-                    courses[_key(name)] = course
+    from app.config import get_settings
+    if get_settings().ENVIRONMENT.strip().lower() == "production":
+        from app.s3_curriculum_catalog import load_level_curriculum_documents
+        source_documents = [
+            (Path(name).name, course)
+            for name, course in load_level_curriculum_documents()
+            if Path(name).name not in _SPECIAL_FILES
+        ]
+    else:
+        source_documents = [(path.name, None) for path in sorted(_DIR.glob("*.json"))] if _DIR.exists() else []
+    for filename, remote_course in source_documents:
+        if filename in _SPECIAL_FILES:
+            continue
+        try:
+            course = remote_course if remote_course is not None else _load_json(_DIR / filename)
+            problems = validate_course(course)
+            if problems:
+                raise ValueError("; ".join(problems[:5]))
+            course["category"] = course.get("category") or next(
+                (c.get("name") for c in categories() if course["domain"] in c.get("domains", [])), "")
+            for level in LEVELS:
+                track = course["levels"][level]
+                track["days"] = [_expand_day(day, course, level, index) for index, day in enumerate(track["days"])]
+                for day in track["days"]:
+                    # Detailed designs live separately and are read only when a ToC uses the day.
+                    day["design_ref"] = {"file": Path(filename).stem, "level": level, "topic": day["topic"]}
+        except (ValueError, KeyError, TypeError, AttributeError, OSError) as exc:
+            # A broken level dataset must not stop ToC generation; that domain keeps the old dataset.
+            logger.warning("Skipping level dataset %s: %s", filename, exc)
+            continue
+        for name in (course["domain"], course.get("name"), *(course.get("aliases") or [])):
+            if name:
+                courses[_key(name)] = course
     _COURSES = courses
     return courses
 

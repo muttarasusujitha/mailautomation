@@ -2648,6 +2648,49 @@ def _confirmed_training_duration_days(requirement: Dict[str, Any]) -> Optional[f
     return duration if 1 <= duration <= 100 else None
 
 
+def _recommend_training_duration_days(domain: str, level: str, requested_topics: List[str]):
+    """Pick the shortest level-curriculum plan that covers the named scope.
+
+    This is used only when the client did not state a duration. Explicit client
+    durations always win. Dataset-backed courses keep their authored level
+    progression and capstone; unsupported courses still wait for a duration.
+    """
+    from app.level_curriculum import LEVELS, get_level_course
+    from app.topic_planner import plan_requested_topics, requested_topic_list
+
+    normalized_level = str(level or "intermediate").strip().lower()
+    normalized_level = {
+        "basic": "beginner", "foundation": "beginner", "foundational": "beginner",
+        "expert": "advanced",
+    }.get(normalized_level, normalized_level)
+    if normalized_level not in LEVELS:
+        normalized_level = "intermediate"
+    course = get_level_course(domain)
+    track = ((course or {}).get("levels") or {}).get(normalized_level) or {}
+    full_days = len(track.get("days") or [])
+    if not full_days:
+        return None, "No authored level curriculum is available to estimate a safe day count."
+
+    topics = requested_topic_list("; ".join(requested_topics), domain)
+    if not topics:
+        return full_days, (
+            f"No narrower topic scope or duration was stated; the proposal uses the full "
+            f"{full_days}-day {normalized_level} curriculum and its capstone."
+        )
+
+    minimum = min(5, full_days)
+    for days in range(minimum, full_days + 1):
+        plan = plan_requested_topics(domain, "; ".join(topics), days, normalized_level)
+        if plan and not plan.get("missing") and not plan.get("not_scheduled"):
+            return days, (
+                f"The curriculum scope planner selected {days} days to cover all "
+                f"{len(topics)} named topic(s) at {normalized_level} level, including the capstone."
+            )
+    return full_days, (
+        f"The full {full_days}-day {normalized_level} curriculum is needed to cover the named scope and capstone."
+    )
+
+
 def _confirmed_training_dates(requirement: Dict[str, Any]) -> str:
     """Return actual training dates only; shortlist placeholders are not confirmation."""
     extracted = requirement.get("extracted") if isinstance(requirement.get("extracted"), dict) else {}
@@ -2678,25 +2721,49 @@ async def _build_toc(requirement: Dict[str, Any], trainer: Dict[str, Any], db: A
         from shared.requirement_duration import training_duration
         duration_inputs = training_duration(requirement)
         duration = _confirmed_training_duration_days(requirement)
-        if duration is None:
-            logger.info(
-                "Deferring ToC generation for %s because training duration is not confirmed",
-                _clean(requirement.get("requirement_id")),
-            )
-            return None
-        training_dates = (
-            _clean(requirement.get("training_dates"))
-            or " to ".join(part for part in [requirement.get("timeline_start"), requirement.get("timeline_end")] if part)
-            or _clean(requirement.get("preferred_dates"))
-        )
         extracted = requirement.get("extracted") if isinstance(requirement.get("extracted"), dict) else {}
         topic_sources = [requirement, extracted]
         explicit_topics: List[str] = []
         for source in topic_sources:
             for key in ("skills", "required_skills", "requested_topics", "topics", "custom_topics"):
-                value = source.get(key)
-                explicit_topics.extend(_client_topic_phrases(value))
+                explicit_topics.extend(_client_topic_phrases(source.get(key)))
         explicit_topics = list(dict.fromkeys(value for value in explicit_topics if value))
+        duration_basis = "Client-confirmed duration."
+        if duration is None:
+            level = _clean(requirement.get("level") or requirement.get("audience_level") or requirement.get("participant_level") or "intermediate")
+            if duration_inputs.get("duration_hours"):
+                hours_per_day = duration_inputs.get("hours_per_day") or 7
+                duration = math.ceil(duration_inputs["duration_hours"] / hours_per_day)
+                duration_basis = (
+                    f"The client stated {duration_inputs['duration_hours']:g} total training hours; "
+                    f"the planner converted this to {duration} days at {hours_per_day:g} hours per day."
+                )
+            else:
+                requirement_text = "\n".join(
+                    _clean(source.get(key))
+                    for source in topic_sources
+                    for key in ("client_requirement_text", "requirement_source_text", "original_body", "client_request", "description", "body")
+                    if _clean(source.get(key))
+                )
+                inferred_topics = _required_technologies(TocRequest(
+                    domain=domain,
+                    topic_only=True,
+                    custom_topics=requirement_text,
+                )) if requirement_text else []
+                duration, duration_basis = _recommend_training_duration_days(
+                    domain, level, list(dict.fromkeys(explicit_topics + inferred_topics))
+                )
+            if duration is None:
+                logger.info(
+                    "Deferring ToC generation for %s because no duration and no authored level curriculum are available",
+                    _clean(requirement.get("requirement_id")),
+                )
+                return None
+        training_dates = (
+            _clean(requirement.get("training_dates"))
+            or " to ".join(part for part in [requirement.get("timeline_start"), requirement.get("timeline_end")] if part)
+            or _clean(requirement.get("preferred_dates"))
+        )
         # Let the TOC planner see every explicitly requested topic before it
         # loads a generic domain curriculum. This prevents unrelated default
         # platforms from displacing the client's stated scope.
@@ -2808,6 +2875,12 @@ async def _build_toc(requirement: Dict[str, Any], trainer: Dict[str, Any], db: A
             toc_data.setdefault("trainer_name", trainer_name)
         toc_data.setdefault("domain", domain)
         toc_data.setdefault("duration_days", duration)
+        toc_data["duration_selection"] = {
+            "source": "client_confirmed" if _confirmed_training_duration_days(requirement) is not None else "curriculum_scope_planner",
+            "status": "confirmed" if _confirmed_training_duration_days(requirement) is not None else "proposed",
+            "days": int(math.ceil(duration)),
+            "basis": duration_basis,
+        }
         return toc_data
     except Exception:
         logger.exception("Failed to build TOC")

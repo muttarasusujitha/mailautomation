@@ -92,6 +92,7 @@ def _compact_domain_to_standard(domain: dict) -> dict:
         "name": domain.get("name") or domain.get("domain") or "Training",
         "icon": domain.get("icon") or "book",
         "days": domain.get("days") or [],
+        "learning_paths": domain.get("learning_paths") or {},
         "jira_practice": domain.get("jira_practice") or {},
         "certifications": domain.get("certifications") or [],
     }

@@ -459,6 +459,40 @@ def _standardize_compact_day_item(day_item: dict, domain_name: str) -> dict:
     return item
 
 
+def _apply_confirmed_learning_path(domain: dict, days: list, duration: int, level: str) -> list:
+    """Overlay a confirmed trainer agenda onto its matching, deeper authored course days.
+
+    Confirmed paths control the requested order, outcomes and seven-hour agenda.
+    The level curriculum remains the source for detailed technical subtopics,
+    labs, acceptance evidence and module designs.
+    """
+    path_key = f"{_normalize_level(level)}_{int(duration or 0)}"
+    confirmed = (domain.get("learning_paths") or {}).get(path_key)
+    if not isinstance(confirmed, list) or len(confirmed) != len(days) or not confirmed:
+        return days
+
+    from shared.toc_quality import normalize_topic
+
+    merged_days = []
+    for authored, agenda in zip(days, confirmed):
+        if not isinstance(agenda, dict) or normalize_topic(authored.get("topic")) != normalize_topic(agenda.get("topic")):
+            # Never attach a confirmed agenda to a different module or order.
+            return days
+        merged = deepcopy(authored)
+        for key in ("learning_objectives", "delivery_steps", "minutes", "assessment", "date", "weekday"):
+            if agenda.get(key) not in (None, "", []):
+                merged[key] = deepcopy(agenda[key])
+        if agenda.get("content_quality_stage"):
+            merged["content_quality_stage"] = agenda["content_quality_stage"]
+        if agenda.get("content_enrichment_version"):
+            merged["content_enrichment_version"] = agenda["content_enrichment_version"]
+        # The detailed authored day keeps its subtopics, lab, deliverable,
+        # acceptance checks, scenarios and module designs. Keep review status
+        # explicit even when the agenda itself has been confirmed.
+        merged_days.append(merged)
+    return merged_days
+
+
 def _is_foundation_topic(item: dict) -> bool:
     text = " ".join([
         str(item.get("topic") or ""),
@@ -1324,6 +1358,10 @@ def generate_toc_from_dataset(domain_name: str, duration_days: int, level: str =
         matched_domain = level_plan["domain"]
         domain = matched_domain
         topics = [_standardize_compact_day_item(day, domain["name"]) for day in level_plan["days"]]
+        if not domain_override:
+            compact_domain = get_domain(domain_name, duration)
+            if compact_domain:
+                topics = _apply_confirmed_learning_path(compact_domain, topics, duration, level)
         if len(topics) < duration:
             topics = _plan_long_programme(topics, _same_technology_pool(domain["name"], domain_name), duration, domain["name"])
     else:

@@ -16,7 +16,7 @@ except ModuleNotFoundError:  # Runtime S3 access still requires boto3 from servi
     boto3 = None
 
 logger = logging.getLogger(__name__)
-_CATALOGS: dict[tuple[str, str, str, bool], list[tuple[str, dict]]] = {}
+_CATALOGS: dict[tuple[str, str, str, bool, bool], list[tuple[str, dict]]] = {}
 _CATALOG_LOCK = threading.Lock()
 
 
@@ -26,12 +26,13 @@ def load_curriculum_documents(
     region: str,
     *,
     include_reference_curricula: bool = True,
+    include_level_curricula: bool = False,
 ) -> list[tuple[str, dict]]:
     """Return validated curriculum JSON documents from the configured S3 archive."""
     bucket, key, region = bucket.strip(), key.strip(), region.strip() or "eu-north-1"
     if not bucket or not key:
         raise RuntimeError("CURRICULUM_S3_BUCKET and CURRICULUM_S3_KEY must identify the S3 curriculum archive")
-    cache_key = (bucket, key, region, include_reference_curricula)
+    cache_key = (bucket, key, region, include_reference_curricula, include_level_curricula)
     if cache_key in _CATALOGS:
         return _CATALOGS[cache_key]
 
@@ -47,7 +48,11 @@ def load_curriculum_documents(
                 expected_hashes = manifest.get("files", {})
                 documents = []
                 for name in sorted(archive.namelist()):
-                    allowed_prefixes = ("datasets_compact/", "reference_curricula/") if include_reference_curricula else ("datasets_compact/",)
+                    allowed_prefixes = ("datasets_compact/",)
+                    if include_level_curricula:
+                        allowed_prefixes += ("datasets_levels/",)
+                    if include_reference_curricula:
+                        allowed_prefixes += ("reference_curricula/",)
                     if not name.endswith(".json") or not name.startswith(allowed_prefixes):
                         continue
                     raw = archive.read(name)
@@ -56,7 +61,10 @@ def load_curriculum_documents(
                         raise ValueError(f"S3 curriculum checksum mismatch for {name}")
                     payload = json.loads(raw.decode("utf-8-sig"))
                     if isinstance(payload, dict):
-                        documents.append((name.rsplit("/", 1)[-1], payload))
+                        # Level curricula need their group path to distinguish them
+                        # from compact documents with the same basename.
+                        document_name = name if name.startswith("datasets_levels/") else name.rsplit("/", 1)[-1]
+                        documents.append((document_name, payload))
         except Exception as exc:
             logger.exception("Could not load curriculum archive s3://%s/%s", bucket, key)
             raise RuntimeError(f"Could not load curriculum archive from s3://{bucket}/{key}") from exc

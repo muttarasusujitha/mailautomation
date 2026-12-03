@@ -31,7 +31,7 @@ DEFAULT_REGION = "eu-north-1"
 
 def local_documents() -> dict[str, bytes]:
     """Return source JSON as archive path -> file bytes."""
-    groups = ("datasets_compact", "reference_curricula")
+    groups = ("datasets_compact", "datasets_levels", "reference_curricula")
     documents: dict[str, bytes] = {}
 
     for group in groups:
@@ -55,7 +55,7 @@ def read_archive_documents(archive_bytes: bytes) -> dict[str, bytes]:
         expected_hashes = manifest.get("files", {})
         documents = {}
         for name in sorted(archive.namelist()):
-            if not name.endswith(".json") or not name.startswith(("datasets_compact/", "reference_curricula/")):
+            if not name.endswith(".json") or not name.startswith(("datasets_compact/", "datasets_levels/", "reference_curricula/")):
                 continue
             content = archive.read(name)
             expected = expected_hashes.get(name)
@@ -97,7 +97,7 @@ def build_archive(documents: dict[str, bytes]) -> tuple[bytes, dict]:
     archive_buffer = io.BytesIO()
 
     with zipfile.ZipFile(archive_buffer, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
-        for group in ("datasets_compact", "reference_curricula"):
+        for group in ("datasets_compact", "datasets_levels", "reference_curricula"):
             names = sorted(name for name in documents if name.startswith(f"{group}/"))
             manifest["groups"][group] = len(names)
             for relative_name in names:
