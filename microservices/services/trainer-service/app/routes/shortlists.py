@@ -2731,28 +2731,20 @@ async def _build_toc(requirement: Dict[str, Any], trainer: Dict[str, Any], db: A
         duration_basis = "Client-confirmed duration."
         if duration is None:
             level = _clean(requirement.get("level") or requirement.get("audience_level") or requirement.get("participant_level") or "intermediate")
-            if duration_inputs.get("duration_hours"):
-                hours_per_day = duration_inputs.get("hours_per_day") or 7
-                duration = math.ceil(duration_inputs["duration_hours"] / hours_per_day)
-                duration_basis = (
-                    f"The client stated {duration_inputs['duration_hours']:g} total training hours; "
-                    f"the planner converted this to {duration} days at {hours_per_day:g} hours per day."
-                )
-            else:
-                requirement_text = "\n".join(
-                    _clean(source.get(key))
-                    for source in topic_sources
-                    for key in ("client_requirement_text", "requirement_source_text", "original_body", "client_request", "description", "body")
-                    if _clean(source.get(key))
-                )
-                inferred_topics = _required_technologies(TocRequest(
-                    domain=domain,
-                    topic_only=True,
-                    custom_topics=requirement_text,
-                )) if requirement_text else []
-                duration, duration_basis = _recommend_training_duration_days(
-                    domain, level, list(dict.fromkeys(explicit_topics + inferred_topics))
-                )
+            requirement_text = "\n".join(
+                _clean(source.get(key))
+                for source in topic_sources
+                for key in ("client_requirement_text", "requirement_source_text", "original_body", "client_request", "description", "body")
+                if _clean(source.get(key))
+            )
+            inferred_topics = _required_technologies(TocRequest(
+                domain=domain,
+                topic_only=True,
+                custom_topics=requirement_text,
+            )) if requirement_text else []
+            duration, duration_basis = _recommend_training_duration_days(
+                domain, level, list(dict.fromkeys(explicit_topics + inferred_topics))
+            )
             if duration is None:
                 logger.info(
                     "Deferring ToC generation for %s because no duration and no authored level curriculum are available",
