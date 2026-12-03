@@ -10,7 +10,7 @@ COPY microservices/services/meet-bot-service/app ./app
 ENV PYTHONPATH=/app
 ENV PYTHONUNBUFFERED=1
 ENV DISPLAY=:99
-HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+HEALTHCHECK --interval=15s --timeout=5s --start-period=120s --retries=5 \
   CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8010', timeout=3)" || exit 1
 # The Playwright base image's xvfb-run waits indefinitely for a readiness
 # signal that its bundled Xvfb does not emit. Start Xvfb directly, then exec

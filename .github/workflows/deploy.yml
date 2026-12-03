@@ -504,7 +504,13 @@ jobs:
         working-directory: ${{ github.workspace }}
         run: |
           compose_files=(-f microservices/docker-compose.yml -f microservices/docker-compose.registry.yml)
-          if ! docker compose "${compose_files[@]}" up -d --no-build --pull never --wait --wait-timeout 180; then
+          if ! docker compose "${compose_files[@]}" up -d --no-build --pull never --wait --wait-timeout 300; then
+            echo "Backend container health states:"
+            for container in ts-meet-bot ts-celery-beat; do
+              docker inspect --format "{{.Name}} {{json .State.Health}}" "$container" || true
+            done
+            echo "Meet bot startup logs (last 150 lines):"
+            docker logs --tail 150 ts-meet-bot 2>&1 || true
             echo "Celery beat health state:"
             docker inspect --format '{{json .State.Health}}' ts-celery-beat || true
             echo "Celery beat processes (arguments only):"
