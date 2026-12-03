@@ -34,6 +34,8 @@ class Settings(BaseSettings):
     ANTHROPIC_MODEL: str = "z-ai/glm-5.2[im]"
     GEMINI_API_KEY: str = ""
     GEMINI_MODEL: str = "gemini-3.5-flash-lite"
+    XAI_API_KEY: str = ""
+    XAI_MODEL: str = "grok-4.7"
     BEDROCK_REGION: str = "eu-north-1"
     BEDROCK_MODEL_ID: str = "eu.amazon.nova-2-lite-v1:0"
     OPENAI_API_KEY: str = ""

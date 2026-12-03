@@ -92,7 +92,7 @@ class BedrockAsyncClient:
 
 
 def async_llm_client(settings, *, timeout=None, max_retries=None):
-    """Return Bedrock Converse or the existing OpenAI Responses client."""
+    """Return a provider client with the OpenAI Responses interface."""
     provider = str(getattr(settings, "AI_PROVIDER", "openai") or "openai").strip().lower()
     if provider == "bedrock":
         return BedrockAsyncClient(
@@ -101,8 +101,13 @@ def async_llm_client(settings, *, timeout=None, max_retries=None):
         )
     from openai import AsyncOpenAI
 
-    kwargs = {"api_key": str(getattr(settings, "OPENAI_API_KEY", "") or "").strip()}
-    base_url = str(getattr(settings, "OPENAI_API_BASE", "") or "").strip()
+    if provider == "xai":
+        api_key = getattr(settings, "XAI_API_KEY", "")
+        base_url = "https://api.x.ai/v1"
+    else:
+        api_key = getattr(settings, "OPENAI_API_KEY", "")
+        base_url = str(getattr(settings, "OPENAI_API_BASE", "") or "").strip()
+    kwargs = {"api_key": str(api_key or "").strip()}
     if base_url:
         kwargs["base_url"] = base_url
     if timeout is not None:
@@ -110,3 +115,13 @@ def async_llm_client(settings, *, timeout=None, max_retries=None):
     if max_retries is not None:
         kwargs["max_retries"] = max_retries
     return AsyncOpenAI(**kwargs)
+
+
+def llm_model(settings, *, default="gpt-5.5"):
+    """Resolve the configured model for OpenAI-compatible providers."""
+    provider = str(getattr(settings, "AI_PROVIDER", "openai") or "openai").strip().lower()
+    if provider == "bedrock":
+        return getattr(settings, "BEDROCK_MODEL_ID", "eu.amazon.nova-2-lite-v1:0")
+    if provider == "xai":
+        return getattr(settings, "XAI_MODEL", "grok-4.7")
+    return getattr(settings, "OPENAI_MODEL", default) or default

@@ -1713,7 +1713,7 @@ async def _llm_json(system: str, prompt: str, schema: Dict[str, Any]) -> Tuple[s
         )
         return text, "gemini"
 
-    if provider == "anthropic" or (provider != "openai" and str(getattr(cfg, "ANTHROPIC_API_KEY", "") or "").strip()):
+    if provider == "anthropic" or (provider not in {"openai", "xai", "bedrock", "gemini", "ollama"} and str(getattr(cfg, "ANTHROPIC_API_KEY", "") or "").strip()):
         import anthropic
 
         client = anthropic.AsyncAnthropic(api_key=cfg.ANTHROPIC_API_KEY)
@@ -1724,20 +1724,18 @@ async def _llm_json(system: str, prompt: str, schema: Dict[str, Any]) -> Tuple[s
         )
         return "".join(b.text for b in message.content if getattr(b, "type", "") == "text"), "anthropic"
 
-    openai_key = str(getattr(cfg, "OPENAI_API_KEY", "") or "").strip()
-    if not openai_key:
+    provider_key = str(getattr(cfg, "XAI_API_KEY" if provider == "xai" else "OPENAI_API_KEY", "") or "").strip()
+    if not provider_key:
         raise ValueError(f"No API key is configured for AI provider '{provider}'")
-    from openai import AsyncOpenAI
-
-    base_url = str(getattr(cfg, "OPENAI_API_BASE", "") or "").strip() or None
-    client = AsyncOpenAI(api_key=openai_key, base_url=base_url)
+    from shared.bedrock_client import async_llm_client, llm_model
+    client = async_llm_client(cfg)
     response = await client.responses.create(
-        model=cfg.OPENAI_MODEL or "gpt-5.5",
+        model=llm_model(cfg),
         reasoning={"effort": "low"},
         instructions=f"{system}\n\nJSON schema:\n{schema_text}",
         input=prompt,
     )
-    return str(getattr(response, "output_text", "") or ""), "openai"
+    return str(getattr(response, "output_text", "") or ""), provider
 
 
 async def _understand_requirement(subject: str, body: str) -> Tuple[Optional[Dict[str, Any]], str, str]:
@@ -1936,16 +1934,23 @@ async def _ai_draft_reply(
         return ""
 
     openai_key = str(getattr(cfg, "OPENAI_API_KEY", "") or "").strip()
+    xai_key = str(getattr(cfg, "XAI_API_KEY", "") or "").strip()
     bedrock_selected = provider == "bedrock" and (
         bool(require_openai) or bool(getattr(cfg, "USE_LLM_FOR_EMAILS", False))
     )
     openai_selected = (provider == "openai" and bool(openai_key) and (
         bool(require_openai) or bool(getattr(cfg, "USE_OPENAI_FOR_EMAILS", False))
     )) or bedrock_selected
+    xai_selected = provider == "xai" and bool(xai_key) and (
+        bool(require_openai) or bool(getattr(cfg, "USE_OPENAI_FOR_EMAILS", False))
+    )
+    openai_selected = openai_selected or xai_selected
     if require_openai and not openai_selected:
         if provider == "openai" and not openai_key:
             failure = "AI mode is selected, but the email service has no OpenAI API key configured."
-        elif provider not in {"openai", "bedrock"}:
+        elif provider == "xai" and not xai_key:
+            failure = "AI mode is selected, but the email service has no xAI API key configured."
+        elif provider not in {"openai", "xai", "bedrock"}:
             failure = f"AI mode is selected, but the configured provider '{provider}' is unsupported for this request."
         else:
             failure = "AI mode is selected, but email drafting is disabled in the service configuration."
@@ -1954,10 +1959,10 @@ async def _ai_draft_reply(
             workflow_context["generation_failure"] = failure
     if openai_selected:
         try:
-            from shared.bedrock_client import async_llm_client
+            from shared.bedrock_client import async_llm_client, llm_model
             async with async_llm_client(cfg) as client:
                 response = await client.responses.create(
-                    model=(cfg.BEDROCK_MODEL_ID if provider == "bedrock" else cfg.OPENAI_MODEL or "gpt-5.5"),
+                    model=llm_model(cfg),
                     reasoning={"effort": "low"},
                     text={"verbosity": "low"},
                 instructions=(

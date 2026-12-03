@@ -79,11 +79,11 @@ async def _call_gemini(messages: List[Dict], system: str, settings, max_tokens: 
 
 
 async def _call_openai(messages: List[Dict], system: str, settings, max_tokens: int) -> str:
-    from shared.bedrock_client import async_llm_client
+    from shared.bedrock_client import async_llm_client, llm_model
     provider = str(getattr(settings, "AI_PROVIDER", "openai") or "openai").strip().lower()
     async with async_llm_client(settings) as client:
         response = await client.responses.create(
-            model=(settings.BEDROCK_MODEL_ID if provider == "bedrock" else settings.OPENAI_MODEL or "gpt-5.5"),
+            model=llm_model(settings),
             instructions=system or "You are TrainerSync AI, a helpful training coordination assistant.",
             input=messages,
             reasoning={"effort": "low"},
@@ -175,7 +175,8 @@ async def assistant_chat(payload: ChatRequest, db: AsyncIOMotorDatabase = Depend
             error = str(exc)
 
     provider = str(getattr(settings, "AI_PROVIDER", "openai") or "openai").strip().lower()
-    if not reply and not ollama_only and (provider == "bedrock" or settings.OPENAI_API_KEY.strip()):
+    provider_key = settings.XAI_API_KEY.strip() if provider == "xai" else settings.OPENAI_API_KEY.strip()
+    if not reply and not ollama_only and (provider == "bedrock" or provider_key):
         try:
             reply = await _call_openai(messages, system, settings, payload.max_tokens)
         except Exception as exc:

@@ -2322,12 +2322,13 @@ async def _invoke_mail_model(instructions: str, prompt: str) -> str:
                 temperature=0.35,
             )
         output_text = getattr(response, "output_text", "")
-    elif ai_provider == "openai":
-        if not _clean(settings.OPENAI_API_KEY):
+    elif ai_provider in {"openai", "xai"}:
+        provider_key = settings.XAI_API_KEY if ai_provider == "xai" else settings.OPENAI_API_KEY
+        if not _clean(provider_key):
             raise HTTPException(502, "AI email generation is not configured. Select Template mode or configure AI.")
-        from openai import AsyncOpenAI
-        response = await AsyncOpenAI(api_key=settings.OPENAI_API_KEY).responses.create(
-            model=settings.OPENAI_MODEL or "gpt-5.5",
+        from shared.bedrock_client import async_llm_client, llm_model
+        response = await async_llm_client(settings).responses.create(
+            model=llm_model(settings),
             reasoning={"effort": "low"},
             text={"verbosity": "low"},
             instructions=instructions,
@@ -5485,14 +5486,9 @@ async def send_client_slots(
             if handoff_generation_mode == "ai":
                 try:
                     from shared.lab_planning import plan_resources
-                    if str(getattr(settings, "AI_PROVIDER", "openai")).strip().lower() == "bedrock":
-                        from shared.bedrock_client import async_llm_client
-                        planner_context = async_llm_client(settings)
-                        planner_model = settings.BEDROCK_MODEL_ID
-                    else:
-                        from openai import AsyncOpenAI
-                        planner_context = AsyncOpenAI(api_key=settings.OPENAI_API_KEY)
-                        planner_model = settings.OPENAI_MODEL
+                    from shared.bedrock_client import async_llm_client, llm_model
+                    planner_context = async_llm_client(settings)
+                    planner_model = llm_model(settings)
                     async with planner_context as planner:
                         for checked in checked_provider_inputs:
                             lab_mappings[checked["cloud_provider"]] = await plan_resources('ai', lab_toc, {

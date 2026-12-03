@@ -17131,7 +17131,8 @@ async def _contextual_profile_review_agent(
     if not snippets:
         return {"status": "not_run", "reason": "no_readable_profile_text", "advisory": True}
     ai_provider = str(getattr(settings, "AI_PROVIDER", "openai") or "openai").strip().lower()
-    if (ai_provider != "bedrock" and not settings.OPENAI_API_KEY) or not await _global_ai_wording_enabled(db):
+    required_key = settings.XAI_API_KEY if ai_provider == "xai" else settings.OPENAI_API_KEY
+    if (ai_provider not in {"bedrock", "xai"} and not required_key) or (ai_provider == "xai" and not required_key) or not await _global_ai_wording_enabled(db):
         return {"status": "not_run", "reason": "ai_mode_disabled", "advisory": True}
     requirement_context = {
         "requirement_id": validation.get("requirement_id"),
@@ -17141,14 +17142,9 @@ async def _contextual_profile_review_agent(
         "client_scope": _redact_profile_review_text(requirement.get("requirement_source_text")),
     }
     try:
-        if ai_provider == "bedrock":
-            from shared.bedrock_client import async_llm_client
-            client = async_llm_client(settings)
-            model_name = settings.BEDROCK_MODEL_ID
-        else:
-            from openai import AsyncOpenAI
-            client = AsyncOpenAI(api_key=settings.OPENAI_API_KEY)
-            model_name = settings.OPENAI_MODEL or "gpt-5.5"
+        from shared.bedrock_client import async_llm_client, llm_model
+        client = async_llm_client(settings)
+        model_name = llm_model(settings)
         response = await client.responses.create(
             model=model_name,
             reasoning={"effort": "low"},

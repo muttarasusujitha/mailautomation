@@ -107,7 +107,7 @@ def _fallback_analysis(requirement: Dict[str, Any], trainer: Dict[str, Any]) -> 
 async def _ai_analysis(requirement: Dict[str, Any], trainer: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     settings = get_settings()
     provider = str(getattr(settings, "AI_PROVIDER", "openai") or "openai").strip().lower()
-    api_key = str(getattr(settings, "OPENAI_API_KEY", "") or "").strip()
+    api_key = str(getattr(settings, "XAI_API_KEY" if provider == "xai" else "OPENAI_API_KEY", "") or "").strip()
     if provider == "bedrock":
         try:
             from shared.bedrock_client import async_llm_client
@@ -137,10 +137,10 @@ async def _ai_analysis(requirement: Dict[str, Any], trainer: Dict[str, Any]) -> 
     if not api_key:
         return None
     try:
-        from openai import AsyncOpenAI
-        client = AsyncOpenAI(api_key=api_key)
+        from shared.bedrock_client import async_llm_client, llm_model
+        client = async_llm_client(settings)
         response = await client.responses.create(
-            model=str(getattr(settings, "OPENAI_MODEL", "gpt-5.5") or "gpt-5.5"),
+            model=llm_model(settings),
             reasoning={"effort": "low"},
             text={
                 "format": {
