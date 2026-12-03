@@ -454,7 +454,7 @@ jobs:
           AWS_REGION: eu-north-1
           CURRICULUM_S3_BUCKET: trainersync-toc-datasets-856114195130-eu-north-1
           CURRICULUM_S3_KEY: toc-datasets/current.zip
-        run: python scripts/publish_curriculum_s3.py
+        run: python3 scripts/publish_curriculum_s3.py
 
       - name: Reclaim Docker build cache
         shell: bash
