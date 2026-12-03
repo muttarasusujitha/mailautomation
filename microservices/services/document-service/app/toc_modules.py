@@ -79,7 +79,7 @@ def split_day(day, first_code):
     """Return the day as a list of coded modules, numbered from ``first_code``."""
     focus = _text(day.get("focus_area") or day.get("topic") or day.get("title")) or "Training"
     focus = focus.split(": ", 1)[1] if focus.lower().startswith("day ") and ": " in focus else focus
-    subtopics = [_text(item) for item in _as_list(day.get("subtopics")) if _text(item)]
+    subtopics = [_text(item) for item in _as_list(day.get("trainer_facing_subtopics") or day.get("subtopics")) if _text(item)]
     objectives = [_text(item) for item in _as_list(day.get("learning_objectives")) if _text(item)]
     lab = _text(day.get("lab") or day.get("lab_task"))
     deliverable = _text(day.get("deliverable"))
@@ -169,8 +169,10 @@ def to_modules(days, split=True, mark_proposed=True):
     rows, code = [], 1
     for day in days:
         modules = day.get("modules") or []
+        if day.get("trainer_facing_subtopics"):
+            modules = [{key: value for key, value in day.items() if key != "modules"}]
         whole_day = {k: v for k, v in {**day, **(modules[0] if len(modules) == 1 else {})}.items() if k != "modules"}
-        if split and len(modules) <= 1 and needs_split(whole_day):
+        if split and not day.get("trainer_facing_subtopics") and len(modules) <= 1 and needs_split(whole_day):
             parts = split_day(whole_day, code)
             for module in parts:
                 module["proposed_split"] = True
