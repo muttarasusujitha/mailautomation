@@ -281,9 +281,10 @@ async def retrieve(client, db, records, queries, model=None, limit=36):
             words = tokens(record_text(record))
             score = len(terms & words) / max(1, len(terms))
             if score:
-                ranked.append((score, record))
-        ranked.sort(key=lambda pair: (-pair[0], pair[1]["id"]))
-        ranked_lists.append([record for _, record in ranked])
+                taught = tokens(" ".join([record.get("title") or "", *_strings(record.get("subtopics")), record.get("lab") or ""]))
+                ranked.append((score, len(terms & taught), record))
+        ranked.sort(key=lambda row: (-row[0], -row[1], row[2]["id"]))
+        ranked_lists.append([record for _, _, record in ranked])
     selected = {}
     for index in range(max((len(rows) for rows in ranked_lists), default=0)):
         for rows in ranked_lists:
@@ -443,25 +444,16 @@ async def generate_reasoned_toc(request, client, settings, db=None):
     if not brief.required_topics:
         brief.required_topics = [request.domain]
     records = await load_records(db)
+    # source identifies the catalog member; source_file identifies its authoring dataset.
     devops_bank = [record for record in records
-                   if Path(str(record.get("source_file") or "")).name == "devops_topic_bank.json"]
-    if devops_bank and "devops" in normalize_topic(request.domain):
-        requested_level = normalize_topic(request.level)
-        duration = int(request.duration_days)
-        if requested_level == "mixed":
-            bank_levels = {"beginner", "intermediate", "advanced"}
-        elif requested_level == "beginner":
-            bank_levels = {"beginner"} | ({"intermediate"} if duration > 20 else set())
-            if duration > 40:
-                bank_levels.add("advanced")
-        elif requested_level == "advanced":
-            bank_levels = {"advanced"} | ({"intermediate"} if duration > 20 else set())
-            if duration > 40:
-                bank_levels.add("beginner")
-        else:
-            bank_levels = {"intermediate"} | ({"advanced"} if duration > 20 else set())
-            if duration > 40:
-                bank_levels.add("beginner")
+                   if Path(str(record.get("source") or "")).name == "devops_topic_bank.json"]
+    devops_allocations = [item for item in request.technology_allocations
+                          if normalize_topic(item.technology) in {"devops", "dev ops"}]
+    if devops_bank and (devops_allocations or "devops" in normalize_topic(request.domain).split()):
+        bank_levels = {normalize_topic(item.level or request.level) for item in devops_allocations}
+        bank_levels = bank_levels or {normalize_topic(request.level)}
+        if "mixed" in bank_levels:
+            bank_levels.update(("beginner", "intermediate", "advanced"))
         bank_ids = {record["id"] for record in devops_bank}
         # Prefer the modular, machine-checked bank over legacy fixed-day DevOps
         # schedules. Keep other technology records available for mixed requests.
