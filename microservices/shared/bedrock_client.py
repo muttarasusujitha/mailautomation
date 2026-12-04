@@ -31,7 +31,7 @@ class _Responses:
         self.owner = owner
 
     async def create(self, *, instructions="", input="", max_output_tokens=2048,
-                     max_tokens=None, temperature=0.2, text=None, **_ignored):
+                     max_tokens=None, temperature=0.2, text=None, reasoning=None, **_ignored):
         system = str(instructions or "").strip()
         format_spec = (text or {}).get("format") if isinstance(text, dict) else None
         if isinstance(format_spec, dict) and format_spec.get("schema"):
@@ -62,6 +62,23 @@ class _Responses:
                 "temperature": float(temperature),
             },
         }
+        if isinstance(format_spec, dict) and format_spec.get("type") == "json_schema" and format_spec.get("schema"):
+            request["outputConfig"] = {
+                "textFormat": {
+                    "type": "json_schema",
+                    "structure": {
+                        "jsonSchema": {
+                            "name": str(format_spec.get("name") or "response"),
+                            "description": "Structured application response",
+                            "schema": json.dumps(format_spec["schema"], ensure_ascii=False, separators=(",", ":")),
+                        }
+                    },
+                }
+            }
+            request["additionalModelRequestFields"] = {"text": {"format": {"strict": True}}}
+        effort = str((reasoning or {}).get("effort") or "").strip().lower()
+        if effort in {"none", "low", "medium", "high", "xhigh", "max"}:
+            request.setdefault("additionalModelRequestFields", {})["reasoning"] = {"effort": effort}
         if system:
             request["system"] = [{"text": system}]
         response = await asyncio.to_thread(self.owner.client.converse, **request)
@@ -80,7 +97,8 @@ class BedrockAsyncClient:
         import boto3
 
         self.region = region or os.getenv("BEDROCK_REGION") or os.getenv("AWS_REGION") or os.getenv("AWS_DEFAULT_REGION") or "eu-north-1"
-        self.model_id = model_id or os.getenv("BEDROCK_MODEL_ID") or "eu.amazon.nova-2-lite-v1:0"
+        self.model_id = model_id or os.getenv("BEDROCK_MODEL_ID") or "global.openai.gpt-6-luna"
+        self.reasoning_effort = "low"
         self.client = boto3.client("bedrock-runtime", region_name=self.region)
         self.responses = _Responses(self)
 
@@ -121,7 +139,7 @@ def llm_model(settings, *, default="gpt-5.5"):
     """Resolve the configured model for OpenAI-compatible providers."""
     provider = str(getattr(settings, "AI_PROVIDER", "openai") or "openai").strip().lower()
     if provider == "bedrock":
-        return getattr(settings, "BEDROCK_MODEL_ID", "eu.amazon.nova-2-lite-v1:0")
+        return getattr(settings, "BEDROCK_MODEL_ID", "global.openai.gpt-6-luna")
     if provider == "xai":
         return getattr(settings, "XAI_MODEL", "grok-4.7")
     return getattr(settings, "OPENAI_MODEL", default) or default

@@ -21,7 +21,7 @@ def test_latest_requirement_values_win_and_context_note_is_created():
     assert "# Client reply context" in reply_context_record(brief)["context_markdown"]
 
 
-def test_markdown_stored_with_final_empathic_body_and_revision_outbox():
+def test_markdown_stays_out_of_mongo_after_final_empathic_body_is_built():
     brief = client_reply_brief("We're still waiting for the revised dates.", {}, {}, {})
     reply = {
         "subject": "Re: Training dates",
@@ -30,9 +30,15 @@ def test_markdown_stored_with_final_empathic_body_and_revision_outbox():
     }
     reply["body"] = acknowledge_client_signal(reply["body"], brief["communication_signal"])
     reply = with_draft_markdown(reply)
+    reply["markdown_s3"] = {
+        "bucket": "markdown-bucket",
+        "files": {"markdown": "markdown/emails/1/reply.md", "context_markdown": "markdown/emails/1/context.md"},
+        "revision": "revision-1",
+    }
     fields = draft_storage_fields(reply)
     assert "I understand you're waiting for an update." in reply["body"]
     assert "## Re: Training dates" in reply["markdown"]
-    assert "generated_reply" in fields
-    assert len(fields) == 2
-    assert next(key for key in fields if key.startswith("markdown_outbox."))
+    stored_reply = fields["generated_reply"]
+    assert "markdown" not in stored_reply
+    assert "context_markdown" not in stored_reply
+    assert stored_reply["markdown_s3"]["bucket"] == "markdown-bucket"
