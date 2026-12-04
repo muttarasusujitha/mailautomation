@@ -8,19 +8,14 @@ import { useNavigate } from 'react-router-dom'
 import BrandMark from '../components/BrandMark'
 import {
   ArrowRight, CheckCircle, Play,
-  Brain, Mail, MessageSquare,
-  Shield, ChevronRight,
+  Brain,
   Filter, Send, Calendar, Sparkles,
   Inbox, FileText, UserCheck, PhoneCall,
-  Bell, Search,
   RefreshCw, Layers,
-  AlertCircle,
-  Cpu,
-  MailCheck, MailOpen, Reply,
+  MailCheck, Reply,
   Award, Repeat2,
-  BotMessageSquare,
-  SquareKanban, Webhook, CloudCog,
-  LayoutDashboard, Linkedin, Video
+  SquareKanban,
+  LayoutDashboard
 } from 'lucide-react'
 
 // ─── Design Tokens ───────────────────────────────────────────
@@ -1203,30 +1198,7 @@ FeatureCard.propTypes = {
 }
 
 // ─── Integration logos ────────────────────────────────────────
-const INTEGRATIONS = [
-  { icon: Linkedin,      name: 'LinkedIn',          shortName: 'LinkedIn',    desc: 'Professional network search and trainer sourcing.',                                                  status: 'Connected', metric: 'Trainer sourcing', color: '#0A66C2', bg: '#E8F3FC' },
-  { icon: Mail,          name: 'Gmail',             shortName: 'Gmail',       desc: 'Two inboxes for client requests and trainer outreach, with reply sync into threads.',             status: 'Connected', metric: 'SMTP + inbox watch', color: T.brand,  bg: T.brandLight },
-  { icon: MessageSquare, name: 'Twilio WhatsApp',   shortName: 'WhatsApp',    desc: 'Parallel trainer messages, delivery tracking, sandbox testing, and reply capture.',               status: 'Live',      metric: 'Email + WhatsApp', color: T.green,  bg: T.greenLight },
-  { icon: Bell,          name: 'Microsoft Teams',   shortName: 'Teams',       desc: 'Webhook alerts for trainer replies, failed sends, pipeline movement, and ops attention.',          status: 'Alerts',    metric: 'Channel alerts', color: T.violet, bg: T.violetLight },
-  { icon: Brain,         name: 'Gemini AI',         shortName: 'Gemini AI',   desc: 'Resume parsing, smart email text, incomplete reply checks, and requirement extraction.',          status: 'AI Core',   metric: 'Text generation', color: T.amber,  bg: T.amberLight },
-  { icon: Calendar,      name: 'Google Calendar',   shortName: 'Calendar',    desc: 'Interview slot booking, schedule confirmation, reminders, and meeting context.',                  status: 'Ready',     metric: 'Interview flow', color: T.sky,    bg: T.skyLight },
-  { icon: Video,         name: 'Google Meet',       shortName: 'Google Meet', desc: 'Automatic interview meeting links and trainer invitations.',                                          status: 'Ready',     metric: 'Video interviews', color: '#00897B', bg: '#E0F7F4' },
-  { icon: CloudCog,      name: 'Google Cloud',      shortName: 'Cloud',       desc: 'Gmail Pub/Sub watch, storage, background services, and monthly cost visibility.',                  status: 'Synced',    metric: 'Pub/Sub + costs', color: T.teal,   bg: T.tealLight },
-]
 
-const INTEGRATION_FLOW = []
-const INTEGRATION_LOGS = []
-
-const _INTEGRATION_NODE_POSITIONS = [
-  { x: '50%', y: '10%', z: '82px', scale: '1', angle: '-90deg', len: '205px' },
-  { x: '83%', y: '28%', z: '58px', scale: '1', angle: '-30deg', len: '255px' },
-  { x: '83%', y: '72%', z: '28px', scale: '1', angle: '32deg',  len: '245px' },
-  { x: '50%', y: '90%', z: '10px', scale: '1', angle: '90deg',  len: '210px' },
-  { x: '17%', y: '72%', z: '28px', scale: '1', angle: '148deg', len: '245px' },
-  { x: '17%', y: '28%', z: '58px', scale: '1', angle: '210deg', len: '255px' },
-]
-
-// Live automation flow ticker removed for reduced UI
 
 // ─── Workflow Flow ────────────────────────────────────────────
 const WORKFLOW = [
@@ -1320,7 +1292,6 @@ export default function Home({ user, onLogout }) {
     ['Workflow', '#workflow'],
     ['Features', '#features'],
     ['Pipeline', '#pipeline'],
-    ['Integrations', '#integrations'],
   ]
 
   return (
@@ -1563,89 +1534,14 @@ export default function Home({ user, onLogout }) {
         </div>
       </section>
 
-      {/* ══════════════════════════════════════════════
-          INTEGRATIONS
-      ══════════════════════════════════════════════ */}
-      <section id="integrations" style={{ padding: '72px 28px', maxWidth: 1200, margin: '0 auto' }}>
-        <SectionHeader
-          label="Integrations"
-          labelIcon={Webhook}
-          title="Supported Tools"
-          sub="Tools used across the training workflow."
-          center
-        />
-        <div className="tools-zigzag-scroll fade-up">
-          <div className="tools-zigzag" role="list" aria-label="Connected TrainerSync tools">
-            <svg className="tools-zigzag-lines" viewBox="0 0 1000 270" preserveAspectRatio="none" aria-hidden="true">
-              <defs>
-                <linearGradient id="tools-zigzag-gradient" x1="0" y1="0" x2="1" y2="0">
-                  <stop offset="0%" stopColor={T.brand} />
-                  <stop offset="22%" stopColor={T.green} />
-                  <stop offset="44%" stopColor={T.violet} />
-                  <stop offset="66%" stopColor={T.amber} />
-                  <stop offset="84%" stopColor={T.sky} />
-                  <stop offset="100%" stopColor={T.teal} />
-                </linearGradient>
-              </defs>
-              <polyline className="tools-zigzag-path-base" points="80,78 200,186 320,78 440,186 560,78 680,186 800,78 920,186" />
-              <polyline className="tools-zigzag-path-active" points="80,78 200,186 320,78 440,186 560,78 680,186 800,78 920,186" />
-            </svg>
 
-            {INTEGRATIONS.map((integration, i) => (
-              <div
-                className="tools-zigzag-node"
-                role="listitem"
-                key={integration.name}
-                style={{
-                  '--zig-y': i % 2 === 0 ? '22px' : '130px',
-                  '--tool-color': integration.color,
-                  '--tool-soft': `${integration.color}22`,
-                }}
-              >
-                <span className="tools-zigzag-icon" style={{ background: integration.bg }}>
-                  <integration.icon size={23} color={integration.color} strokeWidth={2.2} />
-                </span>
-                <span className="tools-zigzag-name">{integration.shortName}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        {/* CTA Banner */}
-        <div style={{ background: T.brand, borderRadius: 16, padding: '40px 40px', textAlign: 'center', position: 'relative', overflow: 'hidden' }}>
-          <div style={{ position: 'absolute', inset: 0, backgroundImage: `radial-gradient(circle at 20% 50%, rgba(255,255,255,0.06) 0%, transparent 50%), radial-gradient(circle at 80% 50%, rgba(255,255,255,0.04) 0%, transparent 50%)`, pointerEvents: 'none' }} />
-          <div style={{ position: 'absolute', inset: 0, backgroundImage: 'radial-gradient(circle, rgba(255,255,255,0.04) 1px, transparent 1px)', backgroundSize: '28px 28px', pointerEvents: 'none' }} />
-          <div style={{ position: 'relative', zIndex: 1 }}>
-            <h2 style={{ fontSize: 'clamp(1.8rem,3.3vw,2.4rem)', fontWeight: 700, color: '#fff', margin: '0 0 10px', letterSpacing: '-0.03em' }}>
-              Ready to Automate Trainer Operations?
-            </h2>
-            <p style={{ fontSize: 15, color: 'rgba(255,255,255,0.78)', margin: '0 auto 28px', maxWidth: 460, lineHeight: 1.65 }}>
-              Upload a client requirement and watch the full pipeline — matching, outreach, replies, and confirmation — run on its own.
-            </p>
-            <div style={{ display: 'flex', gap: 12, justifyContent: 'center', flexWrap: 'wrap' }}>
-              <button onClick={() => navigate('/dashboard')}
-                style={{ background: '#fff', color: T.brand, padding: '11px 24px', borderRadius: 8, border: 'none', cursor: 'pointer', fontSize: 14.5, fontWeight: 700, fontFamily: 'Inter,sans-serif', boxShadow: '0 4px 16px rgba(0,0,0,0.14)', transition: 'all 0.18s' }}
-                onMouseEnter={e => { e.currentTarget.style.transform = 'translateY(-2px)'; e.currentTarget.style.boxShadow = '0 8px 24px rgba(0,0,0,0.2)' }}
-                onMouseLeave={e => { e.currentTarget.style.transform = ''; e.currentTarget.style.boxShadow = '0 4px 16px rgba(0,0,0,0.14)' }}>
-                Open Dashboard →
-              </button>
-              <button onClick={() => navigate('/shortlist1')}
-                style={{ background: 'rgba(255,255,255,0.12)', color: '#fff', padding: '11px 22px', borderRadius: 8, border: '1.5px solid rgba(255,255,255,0.3)', cursor: 'pointer', fontSize: 14.5, fontWeight: 600, fontFamily: 'Inter,sans-serif', transition: 'all 0.18s' }}
-                onMouseEnter={e => e.currentTarget.style.background = 'rgba(255,255,255,0.2)'}
-                onMouseLeave={e => e.currentTarget.style.background = 'rgba(255,255,255,0.12)'}>
-                View Pipeline
-              </button>
-            </div>
-          </div>
-        </div>
-      </section>
 
       {/* ══════════════════════════════════════════════
           FOOTER
       ══════════════════════════════════════════════ */}
       <footer style={{ background: T.textPrimary, padding: '44px 28px 28px' }}>
         <div style={{ maxWidth: 1200, margin: '0 auto' }}>
-          <div style={{ display: 'grid', gridTemplateColumns: '1.8fr 1fr 1fr 1fr', gap: 40, marginBottom: 36 }} className="cols-mobile-2">
+          <div style={{ display: 'grid', gridTemplateColumns: '1.8fr 1fr 1fr', gap: 40, marginBottom: 36 }} className="cols-mobile-2">
             {/* Brand */}
             <div>
               <BrandMark size="sm" theme="dark" className="mb-3" onClick={() => navigate('/home')} />
@@ -1656,7 +1552,6 @@ export default function Home({ user, onLogout }) {
 
             {[
               { title: 'Platform', links: ['Dashboard', 'AI Matching', 'Pipeline', 'Analytics', 'Client Inbox'] },
-              { title: 'Integrations', links: ['Gmail', 'WhatsApp API', 'Microsoft Teams', 'Google Calendar', 'Gemini AI'] },
               { title: 'Company', links: ['About', 'Contact', 'Privacy Policy', 'Terms', 'Support'] },
             ].map(({ title, links }) => (
               <div key={title}>
