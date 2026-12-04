@@ -30,19 +30,19 @@ def trainer_identity_key_expression():
     """
     email = _normalized_identity_value("email")
     phone = {
-        "$regexReplace": {
-            "input": _normalized_identity_value("phone"),
-            "regex": "[^0-9]",
-            "replacement": "",
+        "$reduce": {
+            "input": {"$regexFindAll": {"input": _normalized_identity_value("phone"), "regex": "[0-9]+"}},
+            "initialValue": "",
+            "in": {"$concat": ["$$value", "$$this.match"]},
         }
     }
     linkedin = _normalized_identity_value("linkedin")
     return {
         "$switch": {
             "branches": [
-                {"case": {"$ne": [email, ""]}, "then": {"$concat": ["email:", email]}},
-                {"case": {"$ne": [phone, ""]}, "then": {"$concat": ["phone:", phone]}},
-                {"case": {"$ne": [linkedin, ""]}, "then": {"$concat": ["linkedin:", linkedin]}},
+                {"case": {"$regexMatch": {"input": email, "regex": r"^[^@\s]+@[^@\s]+\.[^@\s]+$"}}, "then": {"$concat": ["email:", email]}},
+                {"case": {"$regexMatch": {"input": phone, "regex": "^[0-9]{7,15}$"}}, "then": {"$concat": ["phone:", phone]}},
+                {"case": {"$regexMatch": {"input": linkedin, "regex": r"^https?://(?:[a-z]+\.)?linkedin\.com/(?:in|pub)/[^/?#]+"}}, "then": {"$concat": ["linkedin:", linkedin]}},
             ],
             "default": {"$concat": ["record:", {"$toString": "$_id"}]},
         }

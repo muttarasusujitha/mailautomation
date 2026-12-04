@@ -6,7 +6,6 @@ import api from '../utils/api'
 import BrandMark from '../components/BrandMark'
 
 const RAZORPAY_CHECKOUT_URL = 'https://checkout.razorpay.com/v1/checkout.js'
-const SAMPLE_REQUEST = `Dear TrainerSync,\n\nWe have a confirmed requirement for a 20-day offline DevOps training batch starting from 20 September 2026.\n\nTraining Details:\n- Domain: DevOps\n- Duration: 20 Days\n- Start Date: 20 September 2026\n- Mode: Offline\n- Commercial: ₹8,80,000\n- Training: Conceptual sessions along with extensive hands-on activities\n- Hands-on Lab: 3 hours per day\n\nPlease share the following at the earliest:\n1. Trainer Profile / Updated CV\n2. Detailed Day-wise ToC (Table of Contents)\n3. 10-day lab cost separately for 3 hours of hands-on lab per day\n\nRegards,\n[Your name]`
 
 function loadRazorpay() {
   if (window.Razorpay) return Promise.resolve()
@@ -216,7 +215,6 @@ export default function ClientPortal({ onLogout, user }) {
             <div className="mb-4"><h2 className="text-lg font-bold">Training request</h2><p className="mt-1 text-sm text-slate-500">The parser identifies the domain, duration, dates, mode, commercial, lab hours, and requested documents. Review and correct them before submitting.</p></div>
             <textarea rows="11" maxLength="12000" value={requestText} onChange={event => setRequestText(event.target.value)} placeholder="Paste the full client request email or type your request here…" className="w-full rounded-xl border border-slate-300 p-4 text-sm leading-6 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100" />
             <div className="mt-3 flex flex-wrap items-center justify-between gap-3"><span className="text-xs text-slate-500">You can parse and review before subscribing.</span><button disabled={busy || requestText.trim().length < 20} onClick={parseRequest} className="rounded-xl border border-blue-200 px-4 py-2.5 text-sm font-semibold text-blue-700 hover:bg-blue-50 disabled:opacity-50">{busy ? 'Reading request…' : 'Read and extract details'}</button></div>
-            <details className="mt-4 rounded-xl bg-slate-50 p-3"><summary className="cursor-pointer text-sm font-semibold text-slate-700">Show example request email</summary><pre className="mt-3 whitespace-pre-wrap font-sans text-xs leading-5 text-slate-600">{SAMPLE_REQUEST}</pre><button type="button" onClick={() => { setRequestText(SAMPLE_REQUEST); setParsed(null) }} className="mt-3 text-xs font-semibold text-blue-700">Use this example</button></details>
           </section>
 
           {parsed && <section className="space-y-4 rounded-2xl border border-blue-200 bg-white p-5 shadow-sm sm:p-7">

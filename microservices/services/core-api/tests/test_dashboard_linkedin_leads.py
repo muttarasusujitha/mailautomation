@@ -17,6 +17,7 @@ def _collection(count=0, docs=None):
     return SimpleNamespace(
         count_documents=AsyncMock(return_value=count),
         find=Mock(return_value=cursor),
+        aggregate=Mock(return_value=SimpleNamespace(to_list=AsyncMock(return_value=[{"total": count}]))),
     )
 
 
