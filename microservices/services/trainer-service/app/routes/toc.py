@@ -644,6 +644,18 @@ async def _generate_ai_toc(payload: TocRequest) -> Optional[dict]:
             return await asyncio.wait_for(
                 generate_reasoned_toc(payload, client, settings, payload._knowledge_db), timeout=420,
             )
+        if provider == "cloudflare":
+            account_id = str(getattr(settings, "CLOUDFLARE_ACCOUNT_ID", "") or "").strip()
+            api_token = str(getattr(settings, "CLOUDFLARE_API_TOKEN", "") or "").strip()
+            if not account_id or not api_token:
+                logger.error("Cloudflare ToC provider selected without account ID/API token")
+                return None
+            from openai import AsyncOpenAI
+            base_url = f"https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1"
+            async with AsyncOpenAI(api_key=api_token, base_url=base_url, timeout=240, max_retries=0) as client:
+                return await asyncio.wait_for(
+                    generate_reasoned_toc(payload, client, settings, payload._knowledge_db), timeout=420,
+                )
         provider_key = settings.XAI_API_KEY if provider == "xai" else settings.OPENAI_API_KEY
         if not str(provider_key or "").strip():
             return None

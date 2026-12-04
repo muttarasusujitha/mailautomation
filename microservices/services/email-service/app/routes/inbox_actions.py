@@ -1764,6 +1764,13 @@ async def _llm_json(system: str, prompt: str, schema: Dict[str, Any]) -> Tuple[s
         )
         return text, "gemini"
 
+    if provider == "cloudflare":
+        text = await _cloudflare_email_draft(
+            cfg, f"{system}\n\nJSON schema:\n{schema_text}\n\n{prompt}",
+            max_output_tokens=2000, json_output=True,
+        )
+        return text, "cloudflare"
+
     if provider == "bedrock":
         from shared.bedrock_client import async_llm_client, llm_model
 
@@ -1944,6 +1951,27 @@ async def _ai_draft_reply(
             logger.warning("Gemini mail generation failed: %s", exc)
             if workflow_context is not None:
                 workflow_context["generation_failure"] = f"Gemini draft generation failed ({type(exc).__name__})."
+        return "" if require_openai else grounded_reference
+
+    if provider == "cloudflare":
+        if not str(getattr(cfg, "CLOUDFLARE_ACCOUNT_ID", "") or "").strip() or not str(
+            getattr(cfg, "CLOUDFLARE_API_TOKEN", "") or ""
+        ).strip():
+            failure = "Cloudflare AI is selected, but its account ID or API token is not configured."
+            if workflow_context is not None:
+                workflow_context["generation_failure"] = failure
+            return "" if require_openai else grounded_reference
+        try:
+            generated = await _cloudflare_email_draft(cfg, prompt, max_output_tokens=600)
+            drafted = await finish(generated)
+            if drafted:
+                return drafted
+            if workflow_context is not None:
+                workflow_context["generation_failure"] = "Cloudflare Workers AI returned no usable draft."
+        except Exception as exc:
+            logger.warning("Cloudflare mail generation failed: %s", exc)
+            if workflow_context is not None:
+                workflow_context["generation_failure"] = f"Cloudflare draft generation failed ({type(exc).__name__})."
         return "" if require_openai else grounded_reference
 
     if provider == "ollama":
@@ -2205,3 +2233,32 @@ async def _gemini_email_draft(cfg, prompt: str) -> str:
     if last_not_found:
         raise last_not_found
     raise RuntimeError("Gemini returned no usable draft from the available models.")
+
+
+async def _cloudflare_email_draft(cfg, prompt: str, *, max_output_tokens: int = 600,
+                                  json_output: bool = False) -> str:
+    """Generate using Workers AI and reserve against the shared daily app cap."""
+    from openai import AsyncOpenAI
+    from shared.ai_quota import reserve_cloudflare_request
+
+    account_id = str(getattr(cfg, "CLOUDFLARE_ACCOUNT_ID", "") or "").strip()
+    api_token = str(getattr(cfg, "CLOUDFLARE_API_TOKEN", "") or "").strip()
+    if not account_id or not api_token:
+        raise ValueError("CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN are required")
+    await reserve_cloudflare_request(
+        str(getattr(cfg, "REDIS_URL", "") or "redis://127.0.0.1:6379"),
+        int(getattr(cfg, "CLOUDFLARE_DAILY_REQUEST_LIMIT", 20)),
+    )
+    model = str(getattr(cfg, "CLOUDFLARE_MODEL", "") or "@cf/meta/llama-3.1-8b-instruct-fp8-fast")
+    token_cap = min(max(1, int(max_output_tokens)),
+                    max(1, int(getattr(cfg, "CLOUDFLARE_MAX_OUTPUT_TOKENS", 1000))))
+    base_url = f"https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1"
+    async with AsyncOpenAI(api_key=api_token, base_url=base_url, timeout=90, max_retries=0) as client:
+        response = await client.chat.completions.create(
+            model=model,
+            messages=[{"role": "user", "content": prompt}],
+            max_tokens=token_cap,
+            temperature=0.2,
+            **({"response_format": {"type": "json_object"}} if json_output else {}),
+        )
+    return str(getattr(response.choices[0].message, "content", "") or "").strip()
