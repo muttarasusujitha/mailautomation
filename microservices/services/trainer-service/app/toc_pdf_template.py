@@ -154,10 +154,11 @@ def _para(value: Any) -> str:
 
 def _modules(day: Dict[str, Any]) -> List[Dict[str, Any]]:
     modules = [module for module in _list_items(day.get("modules")) if isinstance(module, dict)]
-    if modules:
+    if modules and not day.get("trainer_facing_subtopics"):
         return modules
-    # Older ToCs have one topic list and one lab per day.
-    topics = _list_items(day.get("subtopics"))
+    # Trainer-facing exports use the concise day summary. The source bank and
+    # plan retain the complete modules for reasoning and quality evidence.
+    topics = _list_items(day.get("trainer_facing_subtopics") or day.get("subtopics"))
     if not topics:
         morning = (day.get("morning_session") or {}).get("topics")
         topics = [topic for topic in _list_items(morning)

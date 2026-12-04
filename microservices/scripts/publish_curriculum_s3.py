@@ -29,7 +29,6 @@ DEFAULT_KEY = "toc-datasets/current.zip"
 DEFAULT_REGION = "eu-north-1"
 DEVOPS_DATASET_KEY = "datasets_compact/devops_30.json"
 DEVOPS_PATH_KEY = "intermediate_10"
-DEVOPS_PATH_SOURCE = REPO_ROOT / "microservices" / "curriculum" / "devops_intermediate_10.json"
 DEVOPS_TOPIC_BANK_KEY = "datasets_compact/devops_topic_bank.json"
 
 
@@ -123,12 +122,16 @@ def build_archive(documents: dict[str, bytes]) -> tuple[bytes, dict]:
     return archive_bytes, manifest
 
 
-def merge_confirmed_devops_path(documents: dict[str, bytes]) -> bool:
+def merge_confirmed_devops_path(documents: dict[str, bytes], local: dict[str, bytes]) -> bool:
     """Update only the confirmed 10-day intermediate path in the active DevOps file."""
     if DEVOPS_DATASET_KEY not in documents:
         raise RuntimeError(f"Required DevOps curriculum is missing: {DEVOPS_DATASET_KEY}")
-    path = json.loads(DEVOPS_PATH_SOURCE.read_text(encoding="utf-8"))
-    if len(path) != 10 or [day.get("day") for day in path] != list(range(1, 11)):
+    source_bytes = local.get(DEVOPS_DATASET_KEY)
+    if source_bytes is None:
+        raise RuntimeError(f"Local DevOps curriculum is missing: {DEVOPS_DATASET_KEY}")
+    source_course = json.loads(source_bytes.decode("utf-8-sig"))
+    path = source_course.get("learning_paths", {}).get(DEVOPS_PATH_KEY)
+    if not isinstance(path, list) or len(path) != 10 or [day.get("day") for day in path] != list(range(1, 11)):
         raise ValueError("The confirmed intermediate DevOps path must contain ten ordered days")
     course = json.loads(documents[DEVOPS_DATASET_KEY].decode("utf-8-sig"))
     paths = course.setdefault("learning_paths", {})
@@ -190,7 +193,7 @@ def main() -> None:
 
     merged = dict(current)
     merged.update(additions)
-    devops_path_updated = merge_confirmed_devops_path(merged)
+    devops_path_updated = merge_confirmed_devops_path(merged, local)
     devops_topic_bank_updated = update_generated_devops_topic_bank(merged, local)
 
     archive_bytes, manifest = build_archive(merged)

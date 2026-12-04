@@ -101,6 +101,8 @@ def test_committed_datasets_are_clean_and_references_have_outlines():
     assert report["compact_files_changed"] == 0 and report["reference_outlines"] == 0
     for path in sorted((APP / "datasets_compact").glob("*.json")):
         document = json.loads(path.read_text(encoding="utf-8-sig"))
+        if document.get("content_kind") == "modular_topic_bank":
+            continue
         for day in document["days"]:
             if day.get("content_quality_stage"):
                 continue

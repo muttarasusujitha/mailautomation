@@ -295,7 +295,10 @@ def _ai_level_contract(level: str) -> str:
     if normalized == "beginner":
         return (
             "BEGINNER: assume no prior product experience. Establish terminology and prerequisites, then use guided "
-            "configuration and small labs. Stay with foundation topics. Avoid production-scale architecture until the final integrated exercise."
+            "configuration and small labs. Use one sample project throughout. Give each day one practical outcome, "
+            "one achievable lab and up to three short summary points. Use extra time for guided practice and then "
+            "independent repetition. Include advanced tools only when the client explicitly requests them. "
+            "Finish with a demonstration learners can perform independently."
         )
     if normalized == "advanced":
         return (
@@ -584,23 +587,30 @@ async def _enrich_manual_toc_if_available(toc: dict) -> bool:
     """Apply the same daily enrichment to Manual/Template TOCs when AI is configured."""
     settings = get_settings()
     try:
-        if str(getattr(settings, "AI_PROVIDER", "openai")).strip().lower() == "ollama":
+        provider = str(getattr(settings, "AI_PROVIDER", "openai")).strip().lower()
+        if provider == "ollama":
             from app.ollama_client import OllamaClient
             client = OllamaClient(settings.OLLAMA_URL)
             model = settings.OLLAMA_MODEL
             enriched = await _enrich_toc_days_with_ai(client, model, toc)
             return bool(enriched)
-        if str(getattr(settings, "AI_PROVIDER", "openai")).strip().lower() == "bedrock":
-            from shared.bedrock_responses import bedrock_model_id, get_bedrock_responses_client
-            client = get_bedrock_responses_client(settings)
-            enriched = await _enrich_toc_days_with_ai(client, bedrock_model_id(settings), toc)
-            return bool(enriched)
-        api_key = str(getattr(settings, "OPENAI_API_KEY", "") or "").strip()
-        if api_key:
-            from openai import AsyncOpenAI
-            async with AsyncOpenAI(api_key=api_key) as client:
+        if provider == "bedrock":
+            from shared.bedrock_client import async_llm_client
+            async with async_llm_client(settings) as client:
                 enriched = await _enrich_toc_days_with_ai(
-                    client, str(getattr(settings, "OPENAI_MODEL", "gpt-5.5") or "gpt-5.5"), toc,
+                    client, settings.BEDROCK_MODEL_ID, toc,
+                )
+                return bool(enriched)
+        if provider == "aimlapi" and not str(getattr(settings, "AIMLAPI_MODEL", "") or "").strip():
+            logger.error("AIMLAPI manual ToC enrichment selected without AIMLAPI_MODEL")
+            return False
+        key_name = {"xai": "XAI_API_KEY", "aimlapi": "AIMLAPI_API_KEY"}.get(provider, "OPENAI_API_KEY")
+        api_key = str(getattr(settings, key_name, "") or "").strip()
+        if api_key:
+            from shared.bedrock_client import async_llm_client, llm_model
+            async with async_llm_client(settings) as client:
+                enriched = await _enrich_toc_days_with_ai(
+                    client, llm_model(settings), toc,
                 )
                 return bool(enriched)
         return False
@@ -623,6 +633,15 @@ async def _generate_ai_toc(payload: TocRequest) -> Optional[dict]:
         provider = str(getattr(settings, "AI_PROVIDER", "openai")).strip().lower()
         if provider == "ollama":
             return await _generate_ollama_toc(payload, settings)
+        if provider == "bedrock":
+            from shared.bedrock_client import async_llm_client
+            async with async_llm_client(settings, timeout=240, max_retries=1) as client:
+                return await asyncio.wait_for(
+                    generate_reasoned_toc(payload, client, settings, payload._knowledge_db), timeout=420,
+                )
+        if provider == "aimlapi" and not str(getattr(settings, "AIMLAPI_MODEL", "") or "").strip():
+            logger.error("AIMLAPI ToC provider selected without AIMLAPI_MODEL")
+            return None
         if provider == "gemini":
             api_key = str(getattr(settings, "GEMINI_API_KEY", "") or "").strip()
             if not api_key:
@@ -644,32 +663,12 @@ async def _generate_ai_toc(payload: TocRequest) -> Optional[dict]:
                 return await asyncio.wait_for(
                     generate_reasoned_toc(payload, client, settings, payload._knowledge_db), timeout=420,
                 )
-        if provider == "bedrock":
-            from shared.bedrock_responses import bedrock_model_id, get_bedrock_responses_client
-            client = get_bedrock_responses_client(settings, timeout_seconds=240)
-            return await asyncio.wait_for(
-                generate_reasoned_toc(payload, client, settings, payload._knowledge_db), timeout=420,
-            )
-        if provider == "aimlapi":
-            api_key = str(getattr(settings, "AIMLAPI_API_KEY", "") or "").strip()
-            if not api_key:
-                logger.error("AIMLAPI ToC provider selected without AIMLAPI_API_KEY")
-                return None
-            from openai import AsyncOpenAI
-            base_url = str(getattr(settings, "AIMLAPI_BASE_URL", "https://api.aimlapi.com/v1") or "").strip()
-            model = str(getattr(settings, "AIMLAPI_MODEL", "") or settings.OPENAI_MODEL or "").strip()
-            if not model:
-                logger.error("AIMLAPI ToC provider selected without AIMLAPI_MODEL")
-                return None
-            async with AsyncOpenAI(api_key=api_key, base_url=base_url, timeout=240, max_retries=1) as client:
-                return await asyncio.wait_for(
-                    generate_reasoned_toc(payload, client, settings, payload._knowledge_db), timeout=420,
-                )
-        if not str(settings.OPENAI_API_KEY or "").strip():
+        provider_key = {"xai": settings.XAI_API_KEY, "aimlapi": settings.AIMLAPI_API_KEY}.get(provider, settings.OPENAI_API_KEY)
+        if not str(provider_key or "").strip():
             return None
-        from openai import AsyncOpenAI
+        from shared.bedrock_client import async_llm_client
         # Course outlines make each structured response longer than the old flat plan.
-        async with AsyncOpenAI(api_key=settings.OPENAI_API_KEY.strip(), timeout=240, max_retries=1) as client:
+        async with async_llm_client(settings, timeout=240, max_retries=1) as client:
             return await asyncio.wait_for(
                 generate_reasoned_toc(payload, client, settings, payload._knowledge_db), timeout=420,
             )

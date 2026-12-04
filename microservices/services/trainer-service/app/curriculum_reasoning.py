@@ -281,9 +281,10 @@ async def retrieve(client, db, records, queries, model=None, limit=36):
             words = tokens(record_text(record))
             score = len(terms & words) / max(1, len(terms))
             if score:
-                ranked.append((score, record))
-        ranked.sort(key=lambda pair: (-pair[0], pair[1]["id"]))
-        ranked_lists.append([record for _, record in ranked])
+                taught = tokens(" ".join([record.get("title") or "", *_strings(record.get("subtopics")), record.get("lab") or ""]))
+                ranked.append((score, len(terms & taught), record))
+        ranked.sort(key=lambda row: (-row[0], -row[1], row[2]["id"]))
+        ranked_lists.append([record for _, _, record in ranked])
     selected = {}
     for index in range(max((len(rows) for rows in ranked_lists), default=0)):
         for rows in ranked_lists:
@@ -310,9 +311,9 @@ async def structured(client, model, contract, instructions, data, budget=8000, s
                 str(getattr(settings, "REDIS_URL", "") or "redis://127.0.0.1:6379"),
                 int(getattr(settings, "CLOUDFLARE_DAILY_REQUEST_LIMIT", 20)),
             )
-            max_tokens = min(int(budget), int(getattr(settings, "CLOUDFLARE_MAX_OUTPUT_TOKENS", 5000)))
+            max_tokens = max(1, min(int(budget), int(getattr(settings, "CLOUDFLARE_MAX_OUTPUT_TOKENS", 5000))))
         else:
-            max_tokens = int(budget)
+            max_tokens = max(1, int(budget))
         response = await client.chat.completions.create(
             model=model,
             messages=[{"role": "system", "content": system_instruction},
@@ -454,16 +455,17 @@ async def generate_reasoned_toc(request, client, settings, db=None):
     raw = request.model_dump(exclude={"toc_id", "trainer_email", "trainer_name", "trainer_id", "client_email"})
     provider = str(getattr(settings, "AI_PROVIDER", "openai")).strip().lower()
     using_ollama = provider == "ollama"
-    model = (
-        settings.OLLAMA_MODEL if using_ollama else
-        getattr(settings, "GEMINI_MODEL", "gemini-2.5-flash") if provider == "gemini" else
-        getattr(settings, "CLOUDFLARE_MODEL", "@cf/meta/llama-3.1-8b-instruct-fp8-fast") if provider == "cloudflare" else
-        getattr(settings, "BEDROCK_MODEL_ID", "global.openai.gpt-6-luna") if provider == "bedrock" else
-        (getattr(settings, "AIMLAPI_MODEL", "") or settings.OPENAI_MODEL) if provider == "aimlapi" else
-        settings.OPENAI_MODEL
-    )
+    if using_ollama:
+        model = settings.OLLAMA_MODEL
+    elif provider == "gemini":
+        model = getattr(settings, "GEMINI_MODEL", "gemini-2.5-flash")
+    elif provider == "cloudflare":
+        model = getattr(settings, "CLOUDFLARE_MODEL", "@cf/meta/llama-3.1-8b-instruct-fp8-fast")
+    else:
+        from shared.bedrock_client import llm_model
+        model = llm_model(settings)
     brief = await structured(client, model, Brief,
-        "Extract the client's curriculum requirements. Preserve every explicitly requested topic and exclusion, audience, prior knowledge, outcomes and constraints. Do not infer confirmation, experience or missing facts. Use short canonical topic names. Put uncertainties and conflicting scope/time requirements into clarification_questions. Do not add generic topics merely because they occur in a template.", raw, 1200 if using_ollama else 3500, settings=settings)
+        "Extract the client's curriculum requirements. Preserve every explicitly requested topic and exclusion, audience, prior knowledge, outcomes and constraints. Do not infer confirmation, experience or missing facts. Use short canonical topic names. Put uncertainties and conflicting scope/time requirements into clarification_questions. Do not add generic topics merely because they occur in a template.", raw, 1200 if using_ollama else 3500, settings)
     # Explicit topic-list entries cannot silently disappear during interpretation.
     for topic in re.split(r"[;,\n]+", request.custom_topics or ""):
         topic = topic.strip()
@@ -472,25 +474,16 @@ async def generate_reasoned_toc(request, client, settings, db=None):
     if not brief.required_topics:
         brief.required_topics = [request.domain]
     records = await load_records(db)
+    # source identifies the catalog member; source_file identifies its authoring dataset.
     devops_bank = [record for record in records
-                   if Path(str(record.get("source_file") or "")).name == "devops_topic_bank.json"]
-    if devops_bank and "devops" in normalize_topic(request.domain):
-        requested_level = normalize_topic(request.level)
-        duration = int(request.duration_days)
-        if requested_level == "mixed":
-            bank_levels = {"beginner", "intermediate", "advanced"}
-        elif requested_level == "beginner":
-            bank_levels = {"beginner"} | ({"intermediate"} if duration > 20 else set())
-            if duration > 40:
-                bank_levels.add("advanced")
-        elif requested_level == "advanced":
-            bank_levels = {"advanced"} | ({"intermediate"} if duration > 20 else set())
-            if duration > 40:
-                bank_levels.add("beginner")
-        else:
-            bank_levels = {"intermediate"} | ({"advanced"} if duration > 20 else set())
-            if duration > 40:
-                bank_levels.add("beginner")
+                   if Path(str(record.get("source") or "")).name == "devops_topic_bank.json"]
+    devops_allocations = [item for item in request.technology_allocations
+                          if normalize_topic(item.technology) in {"devops", "dev ops"}]
+    if devops_bank and (devops_allocations or "devops" in normalize_topic(request.domain).split()):
+        bank_levels = {normalize_topic(item.level or request.level) for item in devops_allocations}
+        bank_levels = bank_levels or {normalize_topic(request.level)}
+        if "mixed" in bank_levels:
+            bank_levels.update(("beginner", "intermediate", "advanced"))
         bank_ids = {record["id"] for record in devops_bank}
         # Prefer the modular, machine-checked bank over legacy fixed-day DevOps
         # schedules. Keep other technology records available for mixed requests.
@@ -550,7 +543,7 @@ async def generate_reasoned_toc(request, client, settings, db=None):
     # Course outlines roughly double the text per module.
     output_budget = (min(28000, 2000 + int(request.duration_days)*1200) if using_ollama
                      else min(64000, 3000 + int(request.duration_days)*2400))
-    plan = await structured(client, model, CurriculumPlan, instructions, data, output_budget, settings=settings)
+    plan = await structured(client, model, CurriculumPlan, instructions, data, output_budget, settings)
     errors, coverage = validate_plan(plan, brief, request, sources)
     for repair_attempt in range(2):
         if not errors:
@@ -566,7 +559,7 @@ async def generate_reasoned_toc(request, client, settings, db=None):
             "Reallocate the content across the requested days instead of exceeding the daily budget or silently extending the course. "
             "Use the supplied sources for topic-specific labs. If a requested topic or the workload cannot fit, state that conflict in clarification_questions and do not claim it is covered."
         )
-        plan = await structured(client, model, CurriculumPlan, instructions + repair_instructions, data, output_budget, settings=settings)
+        plan = await structured(client, model, CurriculumPlan, instructions + repair_instructions, data, output_budget, settings)
         errors, coverage = validate_plan(plan, brief, request, sources)
     review = await structured(client, model, CurriculumReview,
         "Review this proposed curriculum against the ORIGINAL client request, interpreted brief and supplied source records. "
@@ -577,7 +570,7 @@ async def generate_reasoned_toc(request, client, settings, db=None):
         "Verify client_outcome_indices against the actual labs and acceptance checks; reject cosmetic links that do not teach the claimed outcome. "
         "Do not repair or rubber-stamp the plan; return concise actionable issues.",
         {"request": raw, "brief": brief.model_dump(), "sources": planning_sources, "plan": plan.model_dump()},
-        1400 if using_ollama else 3000, settings=settings)
+        1400 if using_ollama else 3000, settings)
     if not all((review.supported_by_sources, review.fits_client_scope, review.prerequisites_ordered)):
         errors.extend(review.issues or ["Independent curriculum review failed"])
     warnings = list(retrieval["warnings"]) + review.issues

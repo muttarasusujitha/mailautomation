@@ -470,19 +470,36 @@ def _profile_prompt(text: str) -> str:
 
 
 async def _openai_profile(text: str) -> Dict[str, Any]:
-    key = settings.OPENAI_API_KEY.strip()
+    provider = str(getattr(settings, "AI_PROVIDER", "openai") or "openai").strip().lower()
+    if provider == "bedrock":
+        try:
+            from shared.bedrock_client import async_llm_client
+            async with async_llm_client(settings) as client:
+                response = await client.responses.create(
+                    model=settings.BEDROCK_MODEL_ID,
+                    input=_profile_prompt(text),
+                    text={"format": {"type": "json_object"}},
+                    max_output_tokens=1600,
+                    temperature=0,
+                )
+            return json.loads((response.output_text or "").strip())
+        except Exception as exc:
+            logger.warning("Bedrock resume extraction failed: %s", exc)
+            return {}
+
+    key = settings.XAI_API_KEY.strip() if provider == "xai" else settings.OPENAI_API_KEY.strip()
     if not key:
         return {}
     try:
-        from openai import AsyncOpenAI
-        response = await AsyncOpenAI(api_key=key).responses.create(
-            model=settings.OPENAI_MODEL or "gpt-5.5",
+        from shared.bedrock_client import async_llm_client, llm_model
+        response = await async_llm_client(settings).responses.create(
+            model=llm_model(settings),
             input=_profile_prompt(text),
             text={"format": {"type": "json_object"}},
         )
         return json.loads((response.output_text or "").strip())
     except Exception as exc:
-        logger.warning("OpenAI resume extraction failed: %s", exc)
+        logger.warning("%s resume extraction failed: %s", provider, exc)
         return {}
 
 
@@ -522,7 +539,8 @@ async def upload_resume(
 
     raw_text = extract_text(file_bytes, file.filename or "resume")
     profile = await _openai_profile(raw_text)
-    extraction_method = "openai" if profile.get("name") else ""
+    provider = str(getattr(settings, "AI_PROVIDER", "openai") or "openai").strip().lower()
+    extraction_method = provider if profile.get("name") else ""
     if not profile.get("name"):
         profile = await _gemini_profile(raw_text)
         extraction_method = "gemini" if profile.get("name") else ""

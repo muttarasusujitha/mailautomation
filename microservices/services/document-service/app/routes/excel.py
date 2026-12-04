@@ -297,7 +297,7 @@ def _toc_to_eight_column_template(toc: Dict[str, Any], template_path: Path) -> b
             weekday,
             day.get("timing") or toc.get("timing") or toc.get("session_timing") or "To be confirmed",
             main_topic,
-            as_text(day.get("subtopics")) or as_text((day.get("morning_session") or {}).get("topics")) or main_topic,
+            as_text(day.get("trainer_facing_subtopics") or day.get("subtopics")) or as_text((day.get("morning_session") or {}).get("topics")) or main_topic,
             as_text(day.get("lab") or day.get("lab_task")) or f"Implement and validate {main_topic}; capture evidence and troubleshoot one realistic failure scenario.",
             as_text(day.get("learning_objectives")) or f"Apply {main_topic} through guided practice.",
         ]
