@@ -305,7 +305,7 @@ async def structured(client, model, contract, instructions, data, budget=8000):
     payload = json.dumps(data, ensure_ascii=False, default=str)
     if hasattr(client, "responses"):
         response = await client.responses.create(
-            model=model, reasoning={"effort": "medium"}, instructions=system_instruction,
+            model=model, reasoning={"effort": getattr(client, "reasoning_effort", "medium")}, instructions=system_instruction,
             input=payload,
             text={"format": {"type": "json_schema", "name": contract.__name__, "strict": True,
                              "schema": contract.model_json_schema()}},
