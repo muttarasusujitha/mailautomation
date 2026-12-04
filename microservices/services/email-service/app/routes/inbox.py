@@ -15538,9 +15538,9 @@ async def _process_client_requirement_email(
         classification.get("person_type") == "corporate_client"
         or bool(email_doc.get("requirement_id"))
     ):
-        from app.routes.inbox_actions import _enrich_client_draft
+        from app.routes.inbox_actions import _enrich_email_draft
 
-        reply = await _enrich_client_draft(
+        reply = await _enrich_email_draft(
             db,
             {**email_doc, "email_classification": classification},
             reply,
