@@ -36,6 +36,9 @@ class Settings(BaseSettings):
 
     GEMINI_API_KEY: str = ""
     GEMINI_MODEL: str = "gemini-3.5-flash-lite"
+    AIMLAPI_API_KEY: str = ""
+    AIMLAPI_BASE_URL: str = "https://api.aimlapi.com/v1"
+    AIMLAPI_MODEL: str = ""
     XAI_API_KEY: str = ""
     XAI_MODEL: str = "grok-4.7"
     BEDROCK_REGION: str = "eu-north-1"

@@ -316,6 +316,9 @@ jobs:
           GOOGLE_CALENDAR_TIMEZONE: ${{ secrets.GOOGLE_CALENDAR_TIMEZONE }}
           FRONTEND_URL: ${{ secrets.FRONTEND_URL }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          AIMLAPI_API_KEY: ${{ secrets.AIMLAPI_API_KEY }}
+          AIMLAPI_BASE_URL: ${{ vars.AIMLAPI_BASE_URL || 'https://api.aimlapi.com/v1' }}
+          AIMLAPI_MODEL: ${{ vars.AIMLAPI_MODEL }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
@@ -400,6 +403,9 @@ jobs:
           set_env SCHEDULER_SERVICE_MONGODB_DB_NAME "$SCHEDULER_SERVICE_MONGODB_DB_NAME"
           set_env MEET_BOT_SERVICE_MONGODB_DB_NAME "$MEET_BOT_SERVICE_MONGODB_DB_NAME"
           set_env GEMINI_API_KEY "$GEMINI_API_KEY"
+          set_env AIMLAPI_API_KEY "$AIMLAPI_API_KEY"
+          set_env AIMLAPI_BASE_URL "$AIMLAPI_BASE_URL"
+          set_env AIMLAPI_MODEL "$AIMLAPI_MODEL"
           set_env OPENAI_API_KEY "$OPENAI_API_KEY"
           set_env XAI_API_KEY "$XAI_API_KEY"
           set_env OPENAI_MODEL "${OPENAI_MODEL:-gpt-5.5}"

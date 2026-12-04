@@ -232,6 +232,9 @@ services:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENAI_MODEL: ${OPENAI_MODEL:-gpt-5.5}
       OPENAI_API_BASE: ${OPENAI_API_BASE:-}
+      AIMLAPI_API_KEY: ${AIMLAPI_API_KEY:-}
+      AIMLAPI_BASE_URL: ${AIMLAPI_BASE_URL:-https://api.aimlapi.com/v1}
+      AIMLAPI_MODEL: ${AIMLAPI_MODEL:-}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
       XAI_API_KEY: ${XAI_API_KEY:-}
@@ -341,6 +344,9 @@ services:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENAI_MODEL: ${OPENAI_MODEL:-}
       OPENAI_API_BASE: ${OPENAI_API_BASE:-}
+      AIMLAPI_API_KEY: ${AIMLAPI_API_KEY:-}
+      AIMLAPI_BASE_URL: ${AIMLAPI_BASE_URL:-https://api.aimlapi.com/v1}
+      AIMLAPI_MODEL: ${AIMLAPI_MODEL:-}
       TOC_EMBEDDING_MODEL: ${TOC_EMBEDDING_MODEL:-text-embedding-3-small}
       AI_PROVIDER: ${TRAINER_SERVICE_AI_PROVIDER:-${AI_PROVIDER:-openai}}
       OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434/api/generate}

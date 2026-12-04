@@ -15532,11 +15532,12 @@ async def _process_client_requirement_email(
     elif reply and confidence < settings["threshold"]:
         auto_send_block_reason = "confidence_below_threshold"
 
-    # Enrich every final client draft after deterministic and AI routes converge.
-    # The same body is then persisted, archived, reviewed, and (when allowed) sent.
+    # Enrich client and trainer drafts after deterministic and AI routes converge.
+    # The same grounded body is archived, persisted, reviewed, and (when allowed) sent.
     if reply and (
         classification.get("person_type") == "corporate_client"
-        or bool(email_doc.get("requirement_id"))
+        or classification.get("person_type") == "trainer"
+        or (bool(email_doc.get("requirement_id")) and not classification.get("person_type"))
     ):
         from app.routes.inbox_actions import _enrich_email_draft
 

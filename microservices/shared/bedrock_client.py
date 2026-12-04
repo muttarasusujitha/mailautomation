@@ -122,6 +122,9 @@ def async_llm_client(settings, *, timeout=None, max_retries=None):
     if provider == "xai":
         api_key = getattr(settings, "XAI_API_KEY", "")
         base_url = "https://api.x.ai/v1"
+    elif provider == "aimlapi":
+        api_key = getattr(settings, "AIMLAPI_API_KEY", "")
+        base_url = str(getattr(settings, "AIMLAPI_BASE_URL", "https://api.aimlapi.com/v1") or "").strip()
     else:
         api_key = getattr(settings, "OPENAI_API_KEY", "")
         base_url = str(getattr(settings, "OPENAI_API_BASE", "") or "").strip()
@@ -142,4 +145,6 @@ def llm_model(settings, *, default="gpt-5.5"):
         return getattr(settings, "BEDROCK_MODEL_ID", "global.openai.gpt-6-luna")
     if provider == "xai":
         return getattr(settings, "XAI_MODEL", "grok-4.7")
+    if provider == "aimlapi":
+        return getattr(settings, "AIMLAPI_MODEL", "") or ""
     return getattr(settings, "OPENAI_MODEL", default) or default

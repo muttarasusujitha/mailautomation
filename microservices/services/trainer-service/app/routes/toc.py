@@ -601,7 +601,11 @@ async def _enrich_manual_toc_if_available(toc: dict) -> bool:
                     client, settings.BEDROCK_MODEL_ID, toc,
                 )
                 return bool(enriched)
-        api_key = str(getattr(settings, "XAI_API_KEY" if provider == "xai" else "OPENAI_API_KEY", "") or "").strip()
+        if provider == "aimlapi" and not str(getattr(settings, "AIMLAPI_MODEL", "") or "").strip():
+            logger.error("AIMLAPI manual ToC enrichment selected without AIMLAPI_MODEL")
+            return False
+        key_name = {"xai": "XAI_API_KEY", "aimlapi": "AIMLAPI_API_KEY"}.get(provider, "OPENAI_API_KEY")
+        api_key = str(getattr(settings, key_name, "") or "").strip()
         if api_key:
             from shared.bedrock_client import async_llm_client, llm_model
             async with async_llm_client(settings) as client:
@@ -635,6 +639,9 @@ async def _generate_ai_toc(payload: TocRequest) -> Optional[dict]:
                 return await asyncio.wait_for(
                     generate_reasoned_toc(payload, client, settings, payload._knowledge_db), timeout=420,
                 )
+        if provider == "aimlapi" and not str(getattr(settings, "AIMLAPI_MODEL", "") or "").strip():
+            logger.error("AIMLAPI ToC provider selected without AIMLAPI_MODEL")
+            return None
         if provider == "gemini":
             api_key = str(getattr(settings, "GEMINI_API_KEY", "") or "").strip()
             if not api_key:
@@ -656,7 +663,7 @@ async def _generate_ai_toc(payload: TocRequest) -> Optional[dict]:
                 return await asyncio.wait_for(
                     generate_reasoned_toc(payload, client, settings, payload._knowledge_db), timeout=420,
                 )
-        provider_key = settings.XAI_API_KEY if provider == "xai" else settings.OPENAI_API_KEY
+        provider_key = {"xai": settings.XAI_API_KEY, "aimlapi": settings.AIMLAPI_API_KEY}.get(provider, settings.OPENAI_API_KEY)
         if not str(provider_key or "").strip():
             return None
         from shared.bedrock_client import async_llm_client

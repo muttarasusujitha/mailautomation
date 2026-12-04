@@ -1771,6 +1771,25 @@ async def _llm_json(system: str, prompt: str, schema: Dict[str, Any]) -> Tuple[s
         )
         return text, "cloudflare"
 
+    if provider == "aimlapi":
+        if not str(getattr(cfg, "AIMLAPI_API_KEY", "") or "").strip() or not str(
+            getattr(cfg, "AIMLAPI_MODEL", "") or ""
+        ).strip():
+            raise ValueError("AIMLAPI_API_KEY and AIMLAPI_MODEL are required for the AIMLAPI provider")
+        from shared.bedrock_client import async_llm_client, llm_model
+        async with async_llm_client(cfg) as client:
+            response = await client.chat.completions.create(
+                model=llm_model(cfg),
+                messages=[
+                    {"role": "system", "content": f"{system}\n\nJSON schema:\n{schema_text}"},
+                    {"role": "user", "content": prompt},
+                ],
+                response_format={"type": "json_object"},
+                max_tokens=2000,
+                temperature=0,
+            )
+        return str(response.choices[0].message.content or ""), "aimlapi"
+
     if provider == "bedrock":
         from shared.bedrock_client import async_llm_client, llm_model
 
@@ -2041,6 +2060,8 @@ async def _ai_draft_reply(
 
     openai_key = str(getattr(cfg, "OPENAI_API_KEY", "") or "").strip()
     xai_key = str(getattr(cfg, "XAI_API_KEY", "") or "").strip()
+    aimlapi_key = str(getattr(cfg, "AIMLAPI_API_KEY", "") or "").strip()
+    aimlapi_model = str(getattr(cfg, "AIMLAPI_MODEL", "") or "").strip()
     bedrock_selected = provider == "bedrock" and (
         bool(require_openai) or bool(getattr(cfg, "USE_LLM_FOR_EMAILS", False))
     )
@@ -2050,13 +2071,20 @@ async def _ai_draft_reply(
     xai_selected = provider == "xai" and bool(xai_key) and (
         bool(require_openai) or bool(getattr(cfg, "USE_OPENAI_FOR_EMAILS", False))
     )
-    openai_selected = openai_selected or xai_selected
+    aimlapi_selected = provider == "aimlapi" and bool(aimlapi_key) and bool(aimlapi_model) and (
+        bool(require_openai) or bool(getattr(cfg, "USE_LLM_FOR_EMAILS", False))
+    )
+    openai_selected = openai_selected or xai_selected or aimlapi_selected
     if require_openai and not openai_selected:
         if provider == "openai" and not openai_key:
             failure = "AI mode is selected, but the email service has no OpenAI API key configured."
         elif provider == "xai" and not xai_key:
             failure = "AI mode is selected, but the email service has no xAI API key configured."
-        elif provider not in {"openai", "xai", "bedrock"}:
+        elif provider == "aimlapi" and not aimlapi_key:
+            failure = "AI mode is selected, but AIMLAPI_API_KEY is not configured."
+        elif provider == "aimlapi" and not aimlapi_model:
+            failure = "AI mode is selected, but AIMLAPI_MODEL is not configured."
+        elif provider not in {"openai", "xai", "bedrock", "aimlapi"}:
             failure = f"AI mode is selected, but the configured provider '{provider}' is unsupported for this request."
         else:
             failure = "AI mode is selected, but email drafting is disabled in the service configuration."
@@ -2064,15 +2092,11 @@ async def _ai_draft_reply(
         if workflow_context is not None:
             workflow_context["generation_failure"] = failure
     if openai_selected or bedrock_selected:
-        provider_label = "Bedrock" if bedrock_selected else "xAI" if xai_selected else "OpenAI"
+        provider_label = "Bedrock" if bedrock_selected else "AIMLAPI" if aimlapi_selected else "xAI" if xai_selected else "OpenAI"
         try:
             from shared.bedrock_client import async_llm_client, llm_model
             async with async_llm_client(cfg) as client:
-                response = await client.responses.create(
-                    model=llm_model(cfg),
-                    reasoning={"effort": "low"},
-                    text={"verbosity": "low"},
-                instructions=(
+                instructions = (
                     f"You are a professional training coordinator at {cfg.FROM_NAME or 'Clahan Technologies'}. "
                     + guidance +
                     "For lab support, discuss a separate lab-cost estimate only when relevant to this request "
@@ -2102,11 +2126,29 @@ async def _ai_draft_reply(
                     "facts already present. For suspicious, system, legal, security, or human-review scenarios, "
                     "write only a cautious acknowledgement for manual review. "
                     "Return only the email body with no subject line."
-                ),
-                    input=prompt,
-                    max_output_tokens=600,
                 )
-            generated = await finish(response.output_text)
+                if aimlapi_selected:
+                    response = await client.chat.completions.create(
+                        model=llm_model(cfg),
+                        messages=[
+                            {"role": "system", "content": instructions},
+                            {"role": "user", "content": prompt},
+                        ],
+                        max_tokens=600,
+                        temperature=0.2,
+                    )
+                    generated_text = str(response.choices[0].message.content or "")
+                else:
+                    response = await client.responses.create(
+                        model=llm_model(cfg),
+                        reasoning={"effort": "low"},
+                        text={"verbosity": "low"},
+                        instructions=instructions,
+                        input=prompt,
+                        max_output_tokens=600,
+                    )
+                    generated_text = str(response.output_text or "")
+            generated = await finish(generated_text)
             if generated:
                 return generated
             if workflow_context is not None:
