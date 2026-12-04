@@ -1751,6 +1751,13 @@ async def _llm_json(system: str, prompt: str, schema: Dict[str, Any]) -> Tuple[s
         )
         return text, "gemini"
 
+    if provider == "cloudflare":
+        text = await _cloudflare_email_draft(
+            cfg, f"{system}\n\nJSON schema:\n{schema_text}\n\n{prompt}",
+            max_output_tokens=2000, json_output=True,
+        )
+        return text, "cloudflare"
+
     if provider == "bedrock":
         from shared.bedrock_responses import bedrock_model_id, get_bedrock_responses_client
 
@@ -1763,6 +1770,31 @@ async def _llm_json(system: str, prompt: str, schema: Dict[str, Any]) -> Tuple[s
             max_output_tokens=2000,
         )
         return str(getattr(response, "output_text", "") or ""), "bedrock"
+
+    if provider == "aimlapi":
+        api_key = str(getattr(cfg, "AIMLAPI_API_KEY", "") or "").strip()
+        model = str(getattr(cfg, "AIMLAPI_MODEL", "") or "").strip()
+        if not api_key or not model:
+            raise ValueError("AIMLAPI requires AIMLAPI_API_KEY and AIMLAPI_MODEL")
+        from openai import AsyncOpenAI
+
+        client = AsyncOpenAI(
+            api_key=api_key,
+            base_url=str(getattr(cfg, "AIMLAPI_BASE_URL", "https://api.aimlapi.com/v1") or "").strip(),
+            timeout=90,
+            max_retries=1,
+        )
+        response = await client.chat.completions.create(
+            model=model,
+            messages=[
+                {"role": "system", "content": f"{system}\n\nJSON schema:\n{schema_text}"},
+                {"role": "user", "content": prompt},
+            ],
+            response_format={"type": "json_object"},
+            temperature=0,
+            max_tokens=2000,
+        )
+        return str(response.choices[0].message.content or ""), "aimlapi"
 
     if provider == "anthropic" or (provider not in {"openai", "bedrock"} and str(getattr(cfg, "ANTHROPIC_API_KEY", "") or "").strip()):
         import anthropic
@@ -1930,6 +1962,27 @@ async def _ai_draft_reply(
                 workflow_context["generation_failure"] = f"Gemini draft generation failed ({type(exc).__name__})."
         return "" if require_openai else grounded_reference
 
+    if provider == "cloudflare":
+        if not str(getattr(cfg, "CLOUDFLARE_ACCOUNT_ID", "") or "").strip() or not str(
+            getattr(cfg, "CLOUDFLARE_API_TOKEN", "") or ""
+        ).strip():
+            failure = "Cloudflare AI is selected, but its account ID or API token is not configured."
+            if workflow_context is not None:
+                workflow_context["generation_failure"] = failure
+            return "" if require_openai else grounded_reference
+        try:
+            generated = await _cloudflare_email_draft(cfg, prompt, max_output_tokens=600)
+            drafted = await finish(generated)
+            if drafted:
+                return drafted
+            if workflow_context is not None:
+                workflow_context["generation_failure"] = "Cloudflare Workers AI returned no usable draft."
+        except Exception as exc:
+            logger.warning("Cloudflare mail generation failed: %s", exc)
+            if workflow_context is not None:
+                workflow_context["generation_failure"] = f"Cloudflare draft generation failed ({type(exc).__name__})."
+        return "" if require_openai else grounded_reference
+
     if provider == "ollama":
         try:
             result = await _ollama_email_draft(cfg, prompt, voice)
@@ -1996,13 +2049,28 @@ async def _ai_draft_reply(
         return ""
 
     openai_key = str(getattr(cfg, "OPENAI_API_KEY", "") or "").strip()
+    aimlapi_key = str(getattr(cfg, "AIMLAPI_API_KEY", "") or "").strip()
+    aimlapi_model = str(getattr(cfg, "AIMLAPI_MODEL", "") or "").strip()
+    if provider == "aimlapi" and (not aimlapi_key or not aimlapi_model):
+        failure = "AIMLAPI is selected, but its API key or model ID is not configured."
+        logger.error("%s", failure)
+        if workflow_context is not None:
+            workflow_context["generation_failure"] = failure
+        return "" if require_openai else grounded_reference
     bedrock_selected = provider == "bedrock"
+    aimlapi_selected = provider == "aimlapi" and bool(aimlapi_key) and bool(aimlapi_model) and (
+        bool(require_openai) or bool(getattr(cfg, "USE_LLM_FOR_EMAILS", False))
+    )
     openai_selected = provider == "openai" and bool(openai_key) and (
         bool(require_openai) or bool(getattr(cfg, "USE_OPENAI_FOR_EMAILS", False))
     )
-    if require_openai and not openai_selected and not bedrock_selected:
+    if require_openai and not openai_selected and not bedrock_selected and not aimlapi_selected:
         if provider == "openai" and not openai_key:
             failure = "AI mode is selected, but the email service has no OpenAI API key configured."
+        elif provider == "aimlapi" and not aimlapi_key:
+            failure = "AIMLAPI is selected, but AIMLAPI_API_KEY is not configured."
+        elif provider == "aimlapi" and not str(getattr(cfg, "AIMLAPI_MODEL", "") or "").strip():
+            failure = "AIMLAPI is selected, but AIMLAPI_MODEL is not configured."
         elif provider != "openai":
             failure = f"AI mode is selected, but the configured provider '{provider}' is unsupported for this request."
         else:
@@ -2010,23 +2078,30 @@ async def _ai_draft_reply(
         logger.error("%s", failure)
         if workflow_context is not None:
             workflow_context["generation_failure"] = failure
-    if openai_selected or bedrock_selected:
+    if openai_selected or bedrock_selected or aimlapi_selected:
         try:
             if bedrock_selected:
                 from shared.bedrock_responses import bedrock_model_id, get_bedrock_responses_client
                 client = get_bedrock_responses_client(cfg)
                 model_name = bedrock_model_id(cfg)
                 provider_label = "Bedrock"
+            elif aimlapi_selected:
+                from openai import AsyncOpenAI
+                client = AsyncOpenAI(
+                    api_key=aimlapi_key,
+                    base_url=str(getattr(cfg, "AIMLAPI_BASE_URL", "https://api.aimlapi.com/v1") or "").strip(),
+                    timeout=90,
+                    max_retries=1,
+                )
+                model_name = aimlapi_model
+                provider_label = "AIMLAPI"
             else:
                 from openai import AsyncOpenAI
-                client = AsyncOpenAI(api_key=openai_key)
+                base_url = str(getattr(cfg, "OPENAI_API_BASE", "") or "").strip() or None
+                client = AsyncOpenAI(api_key=openai_key, base_url=base_url)
                 model_name = cfg.OPENAI_MODEL or "gpt-5.5"
                 provider_label = "OpenAI"
-            response = await client.responses.create(
-                model=model_name,
-                reasoning={"effort": "low"},
-                text={"verbosity": "low"},
-                instructions=(
+            instructions = (
                     f"You are a professional training coordinator at {cfg.FROM_NAME or 'Clahan Technologies'}. "
                     + guidance +
                     "For lab support, discuss a separate lab-cost estimate only when relevant to this request "
@@ -2056,18 +2131,33 @@ async def _ai_draft_reply(
                     "facts already present. For suspicious, system, legal, security, or human-review scenarios, "
                     "write only a cautious acknowledgement for manual review. "
                     "Return only the email body with no subject line."
-                ),
-                input=prompt,
-                max_output_tokens=600,
             )
-            generated = await finish(response.output_text)
+            if aimlapi_selected:
+                response = await client.chat.completions.create(
+                    model=model_name,
+                    messages=[{"role": "system", "content": instructions}, {"role": "user", "content": prompt}],
+                    max_tokens=600,
+                    temperature=0.2,
+                )
+                generated_text = str(response.choices[0].message.content or "")
+            else:
+                response = await client.responses.create(
+                    model=model_name,
+                    reasoning={"effort": "low"},
+                    text={"verbosity": "low"},
+                    instructions=instructions,
+                    input=prompt,
+                    max_output_tokens=600,
+                )
+                generated_text = str(getattr(response, "output_text", "") or "")
+            generated = await finish(generated_text)
             if generated:
                 return generated
             if workflow_context is not None:
                 workflow_context["generation_failure"] = f"{provider_label} returned an empty draft."
             logger.warning("%s returned an empty mail draft", provider_label)
         except Exception as exc:
-            provider_label = "Bedrock" if bedrock_selected else "OpenAI"
+            provider_label = "Bedrock" if bedrock_selected else "AIMLAPI" if aimlapi_selected else "OpenAI"
             logger.warning("%s mail generation failed: %s", provider_label, exc)
             if workflow_context is not None:
                 workflow_context["generation_failure"] = f"{provider_label} draft generation failed ({type(exc).__name__})."
@@ -2188,3 +2278,32 @@ async def _gemini_email_draft(cfg, prompt: str) -> str:
     if last_not_found:
         raise last_not_found
     raise RuntimeError("Gemini returned no usable draft from the available models.")
+
+
+async def _cloudflare_email_draft(cfg, prompt: str, *, max_output_tokens: int = 600,
+                                  json_output: bool = False) -> str:
+    """Generate using Workers AI and reserve against the shared daily app cap."""
+    from openai import AsyncOpenAI
+    from shared.ai_quota import reserve_cloudflare_request
+
+    account_id = str(getattr(cfg, "CLOUDFLARE_ACCOUNT_ID", "") or "").strip()
+    api_token = str(getattr(cfg, "CLOUDFLARE_API_TOKEN", "") or "").strip()
+    if not account_id or not api_token:
+        raise ValueError("CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN are required")
+    await reserve_cloudflare_request(
+        str(getattr(cfg, "REDIS_URL", "") or "redis://127.0.0.1:6379"),
+        int(getattr(cfg, "CLOUDFLARE_DAILY_REQUEST_LIMIT", 20)),
+    )
+    model = str(getattr(cfg, "CLOUDFLARE_MODEL", "") or "@cf/meta/llama-3.1-8b-instruct-fp8-fast")
+    token_cap = min(max(1, int(max_output_tokens)),
+                    max(1, int(getattr(cfg, "CLOUDFLARE_MAX_OUTPUT_TOKENS", 1000))))
+    base_url = f"https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1"
+    async with AsyncOpenAI(api_key=api_token, base_url=base_url, timeout=90, max_retries=0) as client:
+        response = await client.chat.completions.create(
+            model=model,
+            messages=[{"role": "user", "content": prompt}],
+            max_tokens=token_cap,
+            temperature=0.2,
+            **({"response_format": {"type": "json_object"}} if json_output else {}),
+        )
+    return str(getattr(response.choices[0].message, "content", "") or "").strip()

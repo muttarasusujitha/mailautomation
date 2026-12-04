@@ -316,8 +316,16 @@ jobs:
           GOOGLE_CALENDAR_TIMEZONE: ${{ secrets.GOOGLE_CALENDAR_TIMEZONE }}
           FRONTEND_URL: ${{ secrets.FRONTEND_URL }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          TRAINER_SERVICE_AI_PROVIDER: ${{ vars.TRAINER_SERVICE_AI_PROVIDER || 'bedrock' }}
-          EMAIL_SERVICE_AI_PROVIDER: ${{ vars.EMAIL_SERVICE_AI_PROVIDER || 'bedrock' }}
+          AIMLAPI_API_KEY: ${{ secrets.AIMLAPI_API_KEY }}
+          AIMLAPI_BASE_URL: ${{ vars.AIMLAPI_BASE_URL || 'https://api.aimlapi.com/v1' }}
+          AIMLAPI_MODEL: ${{ vars.AIMLAPI_MODEL }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          TRAINER_SERVICE_AI_PROVIDER: ${{ vars.TRAINER_SERVICE_AI_PROVIDER }}
+          EMAIL_SERVICE_AI_PROVIDER: ${{ vars.EMAIL_SERVICE_AI_PROVIDER }}
+          CLOUDFLARE_MODEL: ${{ vars.CLOUDFLARE_MODEL || '@cf/meta/llama-3.1-8b-instruct-fp8-fast' }}
+          CLOUDFLARE_DAILY_REQUEST_LIMIT: ${{ vars.CLOUDFLARE_DAILY_REQUEST_LIMIT || '20' }}
+          CLOUDFLARE_MAX_OUTPUT_TOKENS: ${{ vars.CLOUDFLARE_MAX_OUTPUT_TOKENS || '5000' }}
           BEDROCK_MODEL_ID: ${{ vars.BEDROCK_MODEL_ID || 'global.openai.gpt-6-luna' }}
           BEDROCK_REGION: ${{ vars.BEDROCK_REGION || 'eu-north-1' }}
           AUTH_MONGODB_URL: ${{ secrets.AUTH_MONGODB_URL }}
@@ -354,6 +362,13 @@ jobs:
             exit 1
           fi
           INTERNAL_SERVICE_TOKEN="$(python3 -c 'import hashlib,hmac,os; key=bytes.fromhex(os.environ["SECRET_KEY"]); print(hmac.new(key,b"trainersync-internal-service-v1",hashlib.sha256).hexdigest())')"
+          if [[ -n "$CLOUDFLARE_ACCOUNT_ID" && -n "$CLOUDFLARE_API_TOKEN" ]]; then
+            default_service_ai_provider="cloudflare"
+          else
+            default_service_ai_provider="bedrock"
+          fi
+          TRAINER_SERVICE_AI_PROVIDER="${TRAINER_SERVICE_AI_PROVIDER:-$default_service_ai_provider}"
+          EMAIL_SERVICE_AI_PROVIDER="${EMAIL_SERVICE_AI_PROVIDER:-$default_service_ai_provider}"
           # Build a minimal runtime environment. Do not copy placeholder values
           # from the example file into running containers.
           : > .env
@@ -389,6 +404,14 @@ jobs:
           set_env SCHEDULER_SERVICE_MONGODB_DB_NAME "$SCHEDULER_SERVICE_MONGODB_DB_NAME"
           set_env MEET_BOT_SERVICE_MONGODB_DB_NAME "$MEET_BOT_SERVICE_MONGODB_DB_NAME"
           set_env GEMINI_API_KEY "$GEMINI_API_KEY"
+          set_env AIMLAPI_API_KEY "$AIMLAPI_API_KEY"
+          set_env AIMLAPI_BASE_URL "$AIMLAPI_BASE_URL"
+          set_env AIMLAPI_MODEL "$AIMLAPI_MODEL"
+          set_env CLOUDFLARE_ACCOUNT_ID "$CLOUDFLARE_ACCOUNT_ID"
+          set_env CLOUDFLARE_API_TOKEN "$CLOUDFLARE_API_TOKEN"
+          set_env CLOUDFLARE_MODEL "$CLOUDFLARE_MODEL"
+          set_env CLOUDFLARE_DAILY_REQUEST_LIMIT "$CLOUDFLARE_DAILY_REQUEST_LIMIT"
+          set_env CLOUDFLARE_MAX_OUTPUT_TOKENS "$CLOUDFLARE_MAX_OUTPUT_TOKENS"
           set_env TAVILY_API_KEY "$TAVILY_API_KEY"
           set_env AI_PROVIDER "gemini"
           set_env TRAINER_SERVICE_AI_PROVIDER "$TRAINER_SERVICE_AI_PROVIDER"

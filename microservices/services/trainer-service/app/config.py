@@ -36,9 +36,18 @@ class Settings(BaseSettings):
 
     GEMINI_API_KEY: str = ""
     GEMINI_MODEL: str = "gemini-3.5-flash-lite"
+    CLOUDFLARE_ACCOUNT_ID: str = ""
+    CLOUDFLARE_API_TOKEN: str = ""
+    CLOUDFLARE_MODEL: str = "@cf/meta/llama-3.1-8b-instruct-fp8-fast"
+    CLOUDFLARE_DAILY_REQUEST_LIMIT: int = 20
+    CLOUDFLARE_MAX_OUTPUT_TOKENS: int = 5000
     ANTHROPIC_API_KEY: str = ""
     OPENAI_API_KEY: str = ""
     OPENAI_MODEL: str = "gpt-5.5"
+    OPENAI_API_BASE: str = ""
+    AIMLAPI_API_KEY: str = ""
+    AIMLAPI_BASE_URL: str = "https://api.aimlapi.com/v1"
+    AIMLAPI_MODEL: str = ""
     BEDROCK_MODEL_ID: str = "global.openai.gpt-6-luna"
     TOC_EMBEDDING_MODEL: str = "text-embedding-3-small"
     AI_PROVIDER: str = "openai"

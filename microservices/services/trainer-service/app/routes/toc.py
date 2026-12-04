@@ -632,12 +632,39 @@ async def _generate_ai_toc(payload: TocRequest) -> Optional[dict]:
             return await asyncio.wait_for(
                 generate_reasoned_toc(payload, client, settings, payload._knowledge_db), timeout=420,
             )
+        if provider == "cloudflare":
+            account_id = str(getattr(settings, "CLOUDFLARE_ACCOUNT_ID", "") or "").strip()
+            api_token = str(getattr(settings, "CLOUDFLARE_API_TOKEN", "") or "").strip()
+            if not account_id or not api_token:
+                logger.error("Cloudflare ToC provider selected without account ID/API token")
+                return None
+            from openai import AsyncOpenAI
+            base_url = f"https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1"
+            async with AsyncOpenAI(api_key=api_token, base_url=base_url, timeout=240, max_retries=0) as client:
+                return await asyncio.wait_for(
+                    generate_reasoned_toc(payload, client, settings, payload._knowledge_db), timeout=420,
+                )
         if provider == "bedrock":
             from shared.bedrock_responses import bedrock_model_id, get_bedrock_responses_client
             client = get_bedrock_responses_client(settings, timeout_seconds=240)
             return await asyncio.wait_for(
                 generate_reasoned_toc(payload, client, settings, payload._knowledge_db), timeout=420,
             )
+        if provider == "aimlapi":
+            api_key = str(getattr(settings, "AIMLAPI_API_KEY", "") or "").strip()
+            if not api_key:
+                logger.error("AIMLAPI ToC provider selected without AIMLAPI_API_KEY")
+                return None
+            from openai import AsyncOpenAI
+            base_url = str(getattr(settings, "AIMLAPI_BASE_URL", "https://api.aimlapi.com/v1") or "").strip()
+            model = str(getattr(settings, "AIMLAPI_MODEL", "") or settings.OPENAI_MODEL or "").strip()
+            if not model:
+                logger.error("AIMLAPI ToC provider selected without AIMLAPI_MODEL")
+                return None
+            async with AsyncOpenAI(api_key=api_key, base_url=base_url, timeout=240, max_retries=1) as client:
+                return await asyncio.wait_for(
+                    generate_reasoned_toc(payload, client, settings, payload._knowledge_db), timeout=420,
+                )
         if not str(settings.OPENAI_API_KEY or "").strip():
             return None
         from openai import AsyncOpenAI
