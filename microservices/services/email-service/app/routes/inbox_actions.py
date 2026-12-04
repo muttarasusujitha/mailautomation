@@ -1872,6 +1872,7 @@ async def _ai_draft_reply(
         "Do not disclose client-confidential information or make commitments on the client's behalf."
         if recipient_kind == "trainer" else
         "Address the client's latest request using the linked requirement and verified thread. "
+        "Personalize the reply to the client's stated training requirement. "
         "Personalize only to the client's stated company context, domain, and goals; never infer systems or business problems from a company name."
     )
     prompt = (

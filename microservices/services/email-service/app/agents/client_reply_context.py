@@ -2,6 +2,7 @@
 
 import asyncio
 import html
+import os
 import re
 from urllib.parse import quote
 
@@ -276,6 +277,11 @@ async def archive_draft_markdown(db, email_id, reply):
     pair = {key: reply[key] for key in ("markdown", "context_markdown") if reply.get(key)}
     if not pair:
         return reply
+
+    # Unit tests and local development must not require AWS credentials. Production
+    # keeps the archive mandatory so draft Markdown is always stored in S3 there.
+    if os.getenv("ENVIRONMENT", "development").strip().lower() != "production":
+        return {**reply, "markdown_archive_status": "skipped_non_production"}
 
     from app.config import get_settings
 
