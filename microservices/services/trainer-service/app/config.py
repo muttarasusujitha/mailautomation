@@ -40,6 +40,11 @@ class Settings(BaseSettings):
     XAI_MODEL: str = "grok-4.7"
     BEDROCK_REGION: str = "eu-north-1"
     BEDROCK_MODEL_ID: str = "global.openai.gpt-6-luna"
+    CLOUDFLARE_ACCOUNT_ID: str = ""
+    CLOUDFLARE_API_TOKEN: str = ""
+    CLOUDFLARE_MODEL: str = "@cf/meta/llama-3.1-8b-instruct-fp8-fast"
+    CLOUDFLARE_DAILY_REQUEST_LIMIT: int = 20
+    CLOUDFLARE_MAX_OUTPUT_TOKENS: int = 5000
     ANTHROPIC_API_KEY: str = ""
     OPENAI_API_KEY: str = ""
     OPENAI_MODEL: str = "gpt-5.5"
