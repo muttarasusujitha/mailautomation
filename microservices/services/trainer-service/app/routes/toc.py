@@ -590,6 +590,11 @@ async def _enrich_manual_toc_if_available(toc: dict) -> bool:
             model = settings.OLLAMA_MODEL
             enriched = await _enrich_toc_days_with_ai(client, model, toc)
             return bool(enriched)
+        if str(getattr(settings, "AI_PROVIDER", "openai")).strip().lower() == "bedrock":
+            from shared.bedrock_responses import bedrock_model_id, get_bedrock_responses_client
+            client = get_bedrock_responses_client(settings)
+            enriched = await _enrich_toc_days_with_ai(client, bedrock_model_id(settings), toc)
+            return bool(enriched)
         api_key = str(getattr(settings, "OPENAI_API_KEY", "") or "").strip()
         if api_key:
             from openai import AsyncOpenAI
@@ -624,6 +629,12 @@ async def _generate_ai_toc(payload: TocRequest) -> Optional[dict]:
                 return None
             from google import genai
             client = genai.Client(api_key=api_key)
+            return await asyncio.wait_for(
+                generate_reasoned_toc(payload, client, settings, payload._knowledge_db), timeout=420,
+            )
+        if provider == "bedrock":
+            from shared.bedrock_responses import bedrock_model_id, get_bedrock_responses_client
+            client = get_bedrock_responses_client(settings, timeout_seconds=240)
             return await asyncio.wait_for(
                 generate_reasoned_toc(payload, client, settings, payload._knowledge_db), timeout=420,
             )

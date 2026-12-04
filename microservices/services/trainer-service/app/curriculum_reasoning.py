@@ -304,7 +304,7 @@ async def structured(client, model, contract, instructions, data, budget=8000):
     payload = json.dumps(data, ensure_ascii=False, default=str)
     if hasattr(client, "responses"):
         response = await client.responses.create(
-            model=model, reasoning={"effort": "medium"}, instructions=system_instruction,
+            model=model, reasoning={"effort": getattr(client, "reasoning_effort", "medium")}, instructions=system_instruction,
             input=payload,
             text={"format": {"type": "json_schema", "name": contract.__name__, "strict": True,
                              "schema": contract.model_json_schema()}},
@@ -431,8 +431,12 @@ async def generate_reasoned_toc(request, client, settings, db=None):
     raw = request.model_dump(exclude={"toc_id", "trainer_email", "trainer_name", "trainer_id", "client_email"})
     provider = str(getattr(settings, "AI_PROVIDER", "openai")).strip().lower()
     using_ollama = provider == "ollama"
-    model = (settings.OLLAMA_MODEL if using_ollama else
-             getattr(settings, "GEMINI_MODEL", "gemini-2.5-flash") if provider == "gemini" else settings.OPENAI_MODEL)
+    model = (
+        settings.OLLAMA_MODEL if using_ollama else
+        getattr(settings, "GEMINI_MODEL", "gemini-2.5-flash") if provider == "gemini" else
+        getattr(settings, "BEDROCK_MODEL_ID", "global.openai.gpt-6-luna") if provider == "bedrock" else
+        settings.OPENAI_MODEL
+    )
     brief = await structured(client, model, Brief,
         "Extract the client's curriculum requirements. Preserve every explicitly requested topic and exclusion, audience, prior knowledge, outcomes and constraints. Do not infer confirmation, experience or missing facts. Use short canonical topic names. Put uncertainties and conflicting scope/time requirements into clarification_questions. Do not add generic topics merely because they occur in a template.", raw, 1200 if using_ollama else 3500)
     # Explicit topic-list entries cannot silently disappear during interpretation.

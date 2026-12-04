@@ -316,6 +316,10 @@ jobs:
           GOOGLE_CALENDAR_TIMEZONE: ${{ secrets.GOOGLE_CALENDAR_TIMEZONE }}
           FRONTEND_URL: ${{ secrets.FRONTEND_URL }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          TRAINER_SERVICE_AI_PROVIDER: ${{ vars.TRAINER_SERVICE_AI_PROVIDER || 'bedrock' }}
+          EMAIL_SERVICE_AI_PROVIDER: ${{ vars.EMAIL_SERVICE_AI_PROVIDER || 'bedrock' }}
+          BEDROCK_MODEL_ID: ${{ vars.BEDROCK_MODEL_ID || 'global.openai.gpt-6-luna' }}
+          BEDROCK_REGION: ${{ vars.BEDROCK_REGION || 'eu-north-1' }}
           AUTH_MONGODB_URL: ${{ secrets.AUTH_MONGODB_URL }}
           CORE_API_MONGODB_URL: ${{ secrets.CORE_API_MONGODB_URL }}
           EMAIL_SERVICE_MONGODB_URL: ${{ secrets.EMAIL_SERVICE_MONGODB_URL }}
@@ -387,6 +391,10 @@ jobs:
           set_env GEMINI_API_KEY "$GEMINI_API_KEY"
           set_env TAVILY_API_KEY "$TAVILY_API_KEY"
           set_env AI_PROVIDER "gemini"
+          set_env TRAINER_SERVICE_AI_PROVIDER "$TRAINER_SERVICE_AI_PROVIDER"
+          set_env EMAIL_SERVICE_AI_PROVIDER "$EMAIL_SERVICE_AI_PROVIDER"
+          set_env BEDROCK_MODEL_ID "$BEDROCK_MODEL_ID"
+          set_env BEDROCK_REGION "$BEDROCK_REGION"
           set_env GEMINI_MODEL "gemini-2.5-flash"
           set_env USE_LLM_FOR_EMAILS "true"
           set_env AUTO_SEND_ENABLED "true"
@@ -511,6 +519,33 @@ jobs:
             docker top ts-celery-beat -eo pid,comm,args || true
             exit 1
           fi
+
+      - name: Verify GPT-6 Luna from trainer runtime
+        run: |
+          set -euo pipefail
+          docker exec ts-trainer-service python - <<'PY'
+          import boto3
+          import json
+          import os
+
+          region = os.getenv("BEDROCK_REGION", "eu-north-1")
+          model = os.getenv("BEDROCK_MODEL_ID", "global.openai.gpt-6-luna")
+          client = boto3.client("bedrock-runtime", region_name=region)
+          response = client.converse(
+              modelId=model,
+              messages=[{"role": "user", "content": [{"text": "Reply READY."}]}],
+              inferenceConfig={"maxTokens": 16, "temperature": 0},
+              additionalModelRequestFields={"reasoning": {"effort": "low"}},
+          )
+          output = "".join(
+              block.get("text", "")
+              for block in response.get("output", {}).get("message", {}).get("content", [])
+              if isinstance(block, dict)
+          ).strip()
+          if not output:
+              raise SystemExit("GPT-6 Luna returned an empty response")
+          print(json.dumps({"model": model, "region": region, "status": "ready", "output": output}))
+          PY
 
       - name: Start Frontend
         working-directory: ${{ github.workspace }}

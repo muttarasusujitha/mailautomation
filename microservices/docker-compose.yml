@@ -84,6 +84,10 @@ services:
     container_name: ts-mongo
     restart: unless-stopped
     init: true
+    # Keep WiredTiger from consuming most of the 8 GiB EC2 runner host. The
+    # Mongo volume remains persistent; this only bounds cache and container RAM.
+    command: ["mongod", "--wiredTigerCacheSizeGB", "1"]
+    mem_limit: 2g
     logging: *default-logging
     networks:
       - trainersync
@@ -124,8 +128,11 @@ services:
       <<: *common-env
       SERVICE_NAME: auth-service
       PORT: "8008"
-      MONGODB_URL: ${AUTH_MONGODB_URL:-${AWS_MONGODB_URL:-${MONGODB_URL:-mongodb://mongo:27017}}}
-      MONGODB_DB_NAME: ${AUTH_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}
+      MONGODB_URL: ${AWS_MONGODB_URL:-${MONGODB_URL:-mongodb://mongo:27017}}
+      MONGODB_DB_NAME: ${MONGODB_DB_NAME:-trainersync}
+      AUTH_MONGODB_URL: ${AUTH_MONGODB_URL:-${AWS_MONGODB_URL:-${MONGODB_URL:-mongodb://mongo:27017}}}
+      AUTH_MONGODB_DB_NAME: ${AUTH_MONGODB_DB_NAME:-trainersync_auth}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
       SECRET_KEY: ${SECRET_KEY:-}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       LINKEDIN_CLIENT_ID: ${LINKEDIN_CLIENT_ID:-}
@@ -158,6 +165,7 @@ services:
       MONGODB_URL: ${CORE_API_MONGODB_URL:-${AWS_MONGODB_URL:-${MONGODB_URL:-mongodb://mongo:27017}}}
       MONGODB_DB_NAME: ${CORE_API_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
+      AUTH_SERVICE_URL: http://auth-service:8008
       SECRET_KEY: ${SECRET_KEY:-}
       SCHEDULER_SERVICE_URL: ${SCHEDULER_SERVICE_URL:-http://scheduler-service:8007}
       RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:-}
@@ -224,7 +232,9 @@ services:
       OPENAI_API_BASE: ${OPENAI_API_BASE:-}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
-      AI_PROVIDER: ${AI_PROVIDER:-openai}
+      BEDROCK_MODEL_ID: ${BEDROCK_MODEL_ID:-global.openai.gpt-6-luna}
+      AWS_REGION: ${AWS_REGION:-eu-north-1}
+      AI_PROVIDER: ${EMAIL_SERVICE_AI_PROVIDER:-${AI_PROVIDER:-openai}}
       OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434/api/generate}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:8b}
       OLLAMA_EMAIL_TIMEOUT_SECONDS: ${OLLAMA_EMAIL_TIMEOUT_SECONDS:-300}
@@ -306,6 +316,7 @@ services:
       NOTIFICATION_SERVICE_URL: ${NOTIFICATION_SERVICE_URL:-http://notification-service:8003}
       CORE_API_URL: ${CORE_API_URL:-http://core-api:8001}
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
+      AUTH_SERVICE_URL: http://auth-service:8008
       AMADEUS_CLIENT_ID: ${AMADEUS_CLIENT_ID:-}
       AMADEUS_CLIENT_SECRET: ${AMADEUS_CLIENT_SECRET:-}
       AMADEUS_API_BASE_URL: ${AMADEUS_API_BASE_URL:-https://test.api.amadeus.com}
@@ -316,7 +327,7 @@ services:
       OPENAI_MODEL: ${OPENAI_MODEL:-}
       OPENAI_API_BASE: ${OPENAI_API_BASE:-}
       TOC_EMBEDDING_MODEL: ${TOC_EMBEDDING_MODEL:-text-embedding-3-small}
-      AI_PROVIDER: ${AI_PROVIDER:-openai}
+      AI_PROVIDER: ${TRAINER_SERVICE_AI_PROVIDER:-${AI_PROVIDER:-openai}}
       OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434/api/generate}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:8b}
       OLLAMA_TOC_TIMEOUT_SECONDS: ${OLLAMA_TOC_TIMEOUT_SECONDS:-300}
@@ -348,6 +359,8 @@ services:
       ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_MODEL: ${GEMINI_MODEL:-}
+      BEDROCK_MODEL_ID: ${BEDROCK_MODEL_ID:-global.openai.gpt-6-luna}
+      AWS_REGION: ${AWS_REGION:-eu-north-1}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENAI_MODEL: ${OPENAI_MODEL:-}
       OPENAI_API_BASE: ${OPENAI_API_BASE:-}

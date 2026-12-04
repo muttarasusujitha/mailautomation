@@ -37,6 +37,9 @@ class Settings(BaseSettings):
     MONGODB_URL: str = "mongodb://127.0.0.1:27017"
     MONGODB_DB_NAME: str = "trainersync"
     REDIS_URL: str = "redis://127.0.0.1:6379"
+    S3_REGION: str = "eu-north-1"
+    MARKDOWN_S3_BUCKET: str = "trainersync-toc-datasets-856114195130-eu-north-1"
+    MARKDOWN_S3_PREFIX: str = "markdown"
 
     # Gmail / SMTP
     GMAIL_USER: str = ""
@@ -102,6 +105,8 @@ class Settings(BaseSettings):
     GEMINI_API_KEY: str = ""
     GEMINI_MODEL: str = "gemini-3.5-flash-lite"
     AI_PROVIDER: str = "openai"
+    AWS_REGION: str = "eu-north-1"
+    BEDROCK_MODEL_ID: str = "global.openai.gpt-6-luna"
     OLLAMA_URL: str = "http://localhost:11434/api/generate"
     OLLAMA_MODEL: str = "qwen3:8b"
     OLLAMA_EMAIL_TIMEOUT_SECONDS: int = 300
