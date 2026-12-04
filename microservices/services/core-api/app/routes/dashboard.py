@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, Query
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
 from shared.database.service import get_db
+from shared.trainer_identity import count_unique_trainers
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -235,15 +236,19 @@ async def dashboard_stats(db: AsyncIOMotorDatabase = Depends(get_db)):
     new_req_week = await db["requirements"].count_documents({"created_at": {"$gte": week_ago}})
 
     # Trainers
-    # The headline must represent actual TrainerSync trainer records. Resume
-    # uploads can be reprocessed and LinkedIn profile leads are unverified
-    # discoveries, so neither is a reliable count of real trainers.
-    confirmed_trainers = await db["trainers"].count_documents({})
+    # Count people, not resume/import rows. Reprocessed copies of the same
+    # person share an email, phone, or LinkedIn identity and must not inflate
+    # the trainer total. Keep unverified LinkedIn leads and upload records in
+    # their own metrics below.
+    total_trainers = await count_unique_trainers(db["trainers"])
+    confirmed_trainers = await count_unique_trainers(db["trainers"], {"status": "confirmed"})
     uploaded_resume_records = await db["resume_uploads"].count_documents({})
     trainer_leads = await db["trainer_profile_leads"].count_documents({})
     recent_trainer_leads = await recent_lead_cards(db, "trainer_profile_leads", TRAINER_LEAD_FIELDS)
-    total_trainers = confirmed_trainers
-    new_confirmed_trainers_week = await db["trainers"].count_documents({"created_at": {"$gte": week_ago}})
+    new_confirmed_trainers_week = await count_unique_trainers(
+        db["trainers"],
+        {"status": "confirmed", "created_at": {"$gte": week_ago}},
+    )
     new_uploaded_resumes_week = await db["resume_uploads"].count_documents({"created_at": {"$gte": week_ago}})
     new_trainer_leads_week = await db["trainer_profile_leads"].count_documents({"created_at": {"$gte": week_ago}})
     new_trainers_week = max(new_confirmed_trainers_week, new_uploaded_resumes_week, new_trainer_leads_week)

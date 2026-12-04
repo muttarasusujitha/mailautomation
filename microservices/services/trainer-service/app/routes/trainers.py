@@ -12,6 +12,7 @@ from pydantic import BaseModel
 
 from app.config import get_settings
 from shared.database.service import get_db
+from shared.trainer_identity import trainer_identity_key_expression
 
 router = APIRouter()
 
@@ -712,7 +713,6 @@ async def list_trainers(
             {"primary_category": {"$regex": search, "$options": "i"}},
             {"domain": {"$regex": search, "$options": "i"}},
         ])
-    total = await db.trainers.count_documents(query)
     skip = (page - 1) * page_size
     sort_fields = [
         ("resume_rank_score", -1),
@@ -720,8 +720,26 @@ async def list_trainers(
         ("trainer_rating", -1),
         ("created_at", -1),
     ] if strict_location else [("created_at", -1)]
-    cursor = db.trainers.find(query, {"resume": 0, "combined_text": 0}).skip(skip).limit(page_size).sort(sort_fields)
-    items = [_enrich_trainer_profile(_oid(d)) async for d in cursor]
+    sort_spec = dict(sort_fields)
+    result = await db.trainers.aggregate([
+        {"$match": query},
+        {"$addFields": {"_trainer_identity_key": trainer_identity_key_expression()}},
+        {"$sort": sort_spec},
+        {"$group": {"_id": "$_trainer_identity_key", "trainer": {"$first": "$$ROOT"}}},
+        {"$replaceRoot": {"newRoot": "$trainer"}},
+        {"$sort": sort_spec},
+        {"$facet": {
+            "items": [
+                {"$skip": skip},
+                {"$limit": page_size},
+                {"$project": {"resume": 0, "combined_text": 0, "_trainer_identity_key": 0}},
+            ],
+            "total": [{"$count": "value"}],
+        }},
+    ]).to_list(length=1)
+    page_result = result[0] if result else {"items": [], "total": []}
+    total = int(page_result.get("total", [{}])[0].get("value", 0)) if page_result.get("total") else 0
+    items = [_enrich_trainer_profile(_oid(d)) for d in page_result.get("items", [])]
     return {"items": items, "total": total, "page": page, "page_size": page_size, "pages": max(1, (total + page_size - 1) // page_size)}
 
 
