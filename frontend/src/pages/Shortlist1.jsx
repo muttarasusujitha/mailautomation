@@ -167,16 +167,20 @@ function showSendStatusToast({ trainerName, result, title = 'Message sent' }) {
 
 function showBulkSendStatusToast({ title = 'Bulk messages sent', results = [] }) {
   const countOk = (items, pick) => items.filter(item => pick(item)?.success === true).length
-  const emailOk = results.filter(item => isSendMailDelivered(item.result)).length
+  const emailOk = results.filter(item => isSendMailNewlyDelivered(item.result)).length
+  const emailAlreadySent = results.filter(item => isSendMailAlreadySent(item.result)).length
   const emailPending = results.filter(item => firstSendMailResult(item.result)?.status === 'sending').length
-  if (emailOk + emailPending < results.length) title = title.replace(/sent$/i, emailOk ? 'partially sent' : 'failed')
+  if (emailOk + emailAlreadySent + emailPending < results.length) title = title.replace(/sent$/i, emailOk ? 'partially sent' : 'failed')
   else if (emailPending) title = title.replace(/sent$/i, 'still processing')
+  else if (emailAlreadySent === results.length && results.length) title = title.replace(/sent$/i, 'already sent')
+  else if (emailAlreadySent) title = title.replace(/sent$/i, 'sent (some already sent)')
   const whatsappOk = countOk(results, item => item.result?.whatsapp)
   const teamsDirectOk = countOk(results, item => item.result?.teams_direct)
   const teamsOk = countOk(results, item => item.result?.teams)
   const rows = [
     { label: 'Trainers', value: results.length, tone: 'muted' },
-    { label: 'Email sent', value: `${emailOk}/${results.length}`, tone: emailOk === results.length ? 'ok' : 'warn' },
+    { label: 'Email sent now', value: `${emailOk}/${results.length}`, tone: emailOk + emailAlreadySent === results.length ? 'ok' : 'warn' },
+    { label: 'Email already sent', value: `${emailAlreadySent}/${results.length}`, tone: 'muted' },
     { label: 'Email processing', value: `${emailPending}/${results.length}`, tone: emailPending ? 'warn' : 'muted' },
     { label: 'WhatsApp queued', value: `${whatsappOk}/${results.length}`, tone: whatsappOk === results.length ? 'ok' : 'warn' },
     { label: 'Teams DM sent', value: `${teamsDirectOk}/${results.length}`, tone: teamsDirectOk ? 'ok' : 'muted' },
@@ -219,9 +223,20 @@ function firstSendMailResult(result = {}) {
   return Array.isArray(result?.results) ? result.results[0] : null
 }
 
-function isSendMailDelivered(result = {}) {
+function isSendMailAlreadySent(result = {}) {
+  return firstSendMailResult(result)?.status === 'skipped_already_sent'
+}
+
+function isSendMailNewlyDelivered(result = {}) {
   const firstResult = firstSendMailResult(result)
   if (firstResult) return firstResult.status === 'sent'
+  if (typeof result?.sent === 'number') return result.sent > 0
+  return result?.success === true
+}
+
+function isSendMailDelivered(result = {}) {
+  const firstResult = firstSendMailResult(result)
+  if (firstResult) return firstResult.status === 'sent' || firstResult.status === 'skipped_already_sent'
   if (typeof result?.sent === 'number') return result.sent > 0
   return result?.success === true
 }
@@ -2980,15 +2995,17 @@ function useAutoPilot({ trainers, req, states, onStatusUpdate, enabled, allowRem
             }
           }
           showBulkSendStatusToast({ title: 'Mail 1 batch sent', results: sentResults })
-          const deliveredCount = sentResults.filter(item => {
-            return isSendMailDelivered(item.result)
-          }).length
+          const deliveredCount = sentResults.filter(item => isSendMailNewlyDelivered(item.result)).length
+          const alreadySentCount = sentResults.filter(item => isSendMailAlreadySent(item.result)).length
           const processingCount = sentResults.filter(item => firstSendMailResult(item.result)?.status === 'sending').length
-          const failedCount = pendingTrainers.length - deliveredCount - processingCount
+          const failedCount = pendingTrainers.length - deliveredCount - alreadySentCount - processingCount
           if (failedCount) {
-            toast.error(`Sent ${deliveredCount} of ${pendingTrainers.length} emails. ${failedCount} failed; ${processingCount} still processing.`)
+            toast.error(`Sent ${deliveredCount} of ${pendingTrainers.length} emails; ${alreadySentCount} already sent. ${failedCount} failed; ${processingCount} still processing.`)
           } else if (processingCount) {
-            toast(`Sent ${deliveredCount} of ${pendingTrainers.length} emails; ${processingCount} still processing.`, { duration: 6000 })
+            toast(`Sent ${deliveredCount} of ${pendingTrainers.length} emails; ${alreadySentCount} already sent; ${processingCount} still processing.`, { duration: 6000 })
+          } else if (alreadySentCount) {
+            const sentText = deliveredCount ? `Sent ${deliveredCount} email${deliveredCount === 1 ? '' : 's'}; ` : ''
+            toast.success(`${sentText}${alreadySentCount} already sent. No duplicate emails were sent.`, { duration: 6000 })
           } else {
             toast.success(`Sent ${deliveredCount} email${deliveredCount === 1 ? '' : 's'} successfully.`, { duration: 5000 })
           }
