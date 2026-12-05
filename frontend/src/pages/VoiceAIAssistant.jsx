@@ -20,6 +20,7 @@ import toast from 'react-hot-toast'
 import { analyzeVoiceAI, createVoiceAITask, executeVoiceAIAction, getVoiceAINotes, getVoiceAITasks, saveVoiceAINote } from '../utils/api'
 
 const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition
+const PENDING_VOICE_ACTION = 'trainersync_pending_voice_action'
 
 const QUICK_PROMPTS = [
   'Find a DevOps trainer for Hyderabad with AWS Docker Kubernetes Jenkins Terraform.',
@@ -79,6 +80,9 @@ export default function VoiceAIAssistant() {
   const [saving, setSaving] = useState('')
   const [error, setError] = useState('')
   const recognitionRef = useRef(null)
+  const transcriptRef = useRef('')
+  const voiceActionRef = useRef(null)
+  const activeVoiceCommandRef = useRef('')
   const utteranceRef = useRef(null)
   const speechTimerRef = useRef(null)
   const [speaking, setSpeaking] = useState(false)
@@ -118,6 +122,125 @@ export default function VoiceAIAssistant() {
       clearTimeout(speechTimerRef.current)
       if (utteranceRef.current) window.speechSynthesis?.cancel()
     }
+  }, [])
+
+  const speakResponse = text => {
+    if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) return
+    clearTimeout(speechTimerRef.current)
+    window.speechSynthesis.cancel()
+    recognitionRef.current?.stop()
+    setListening(false)
+    const utterance = new window.SpeechSynthesisUtterance(text)
+    utterance.lang = 'en-IN'
+    const voices = window.speechSynthesis.getVoices()
+    const voice = voices.find(item => item.lang === 'en-IN') || voices.find(item => item.lang.startsWith('en'))
+    if (voice) utterance.voice = voice
+    utteranceRef.current = utterance
+    const finish = () => {
+      if (utteranceRef.current !== utterance) return
+      clearTimeout(speechTimerRef.current)
+      utteranceRef.current = null
+      setSpeaking(false)
+    }
+    utterance.onstart = () => clearTimeout(speechTimerRef.current)
+    utterance.onend = finish
+    utterance.onerror = finish
+    setSpeaking(true)
+    speechTimerRef.current = setTimeout(() => {
+      if (utteranceRef.current !== utterance) return
+      finish()
+      window.speechSynthesis.cancel()
+    }, 10000)
+    try {
+      window.speechSynthesis.resume()
+      window.speechSynthesis.speak(utterance)
+    } catch {
+      finish()
+    }
+  }
+
+  const handleVoiceCommand = async command => {
+    const clean = String(command || '').trim()
+    if (!clean) return
+    if (activeVoiceCommandRef.current === clean) return
+    activeVoiceCommandRef.current = clean
+    transcriptRef.current = clean
+    setTranscript(clean)
+    setError('')
+    setLoading(true)
+    try {
+      const analysisResponse = await analyzeVoiceAI(clean)
+      const currentAnalysis = analysisResponse.data.analysis
+      setAnalysis(currentAnalysis)
+      setExecutionResult(null)
+      setOutputMode('draft')
+
+      if (currentAnalysis.intent !== 'trainer_shortlist') {
+        speakResponse(`I heard a ${currentAnalysis.intent_label.toLowerCase()} request. I prepared the next steps on screen. Please review before submitting or sending anything.`)
+        return
+      }
+      if (!currentAnalysis.skills?.length) {
+        const message = 'I could not identify the trainer skill. Please say a technology, such as AWS or Kubernetes, and try again.'
+        setError(message)
+        speakResponse(message)
+        return
+      }
+      if (/\b(?:from|in)\s+(?:this|my)\s+location\b/i.test(clean) && !currentAnalysis.location) {
+        const message = 'Please say the city name you want me to search, such as Pune or Hyderabad.'
+        setError(message)
+        speakResponse(message)
+        return
+      }
+
+      setSaving('execute')
+      const response = await executeVoiceAIAction(clean)
+      const result = response.data.result || {}
+      setExecutionResult(result)
+      const matches = Number(result.total_matched || 0)
+      const shortlisted = Number(result.top_trainers || 0)
+      const location = currentAnalysis.location ? ` in ${currentAnalysis.location}` : ''
+      const skill = currentAnalysis.skills.join(' and ')
+      const requirementId = result.requirement_id ? ` Search ${result.requirement_id}.` : ''
+      const reply = `Done, Murali. I searched for ${skill} trainers${location}, found ${matches} matching profiles, and shortlisted ${shortlisted}.${requirementId}`
+      toast.success(`Trainer search complete: ${matches} matches`)
+      await loadHistory()
+      speakResponse(reply)
+    } catch (err) {
+      const message = err.message || 'I could not complete that voice command.'
+      setError(message)
+      toast.error(message)
+      speakResponse(`Sorry, Murali. ${message}`)
+    } finally {
+      activeVoiceCommandRef.current = ''
+      setLoading(false)
+      setSaving('')
+    }
+  }
+  voiceActionRef.current = handleVoiceCommand
+
+  useEffect(() => {
+    const run = request => {
+      const command = String(request?.transcript || '').trim()
+      const requestedAt = Number(request?.requestedAt || 0)
+      if (!command || (requestedAt && Date.now() - requestedAt > 120000)) return
+      voiceActionRef.current?.(command)
+    }
+    const handlePendingAction = event => {
+      sessionStorage.removeItem(PENDING_VOICE_ACTION)
+      run(event.detail)
+    }
+    window.addEventListener('trainersync:voice-action', handlePendingAction)
+
+    try {
+      const pending = JSON.parse(sessionStorage.getItem(PENDING_VOICE_ACTION) || 'null')
+      if (pending) {
+        sessionStorage.removeItem(PENDING_VOICE_ACTION)
+        window.setTimeout(() => run(pending), 0)
+      }
+    } catch {
+      sessionStorage.removeItem(PENDING_VOICE_ACTION)
+    }
+    return () => window.removeEventListener('trainersync:voice-action', handlePendingAction)
   }, [])
 
   const runAnalysis = async () => {
@@ -169,9 +292,11 @@ export default function VoiceAIAssistant() {
     recognition.continuous = true
     recognition.interimResults = true
     recognition.lang = 'en-IN'
+    transcriptRef.current = ''
     recognition.onresult = event => {
       const text = Array.from(event.results).map(result => result[0]?.transcript || '').join(' ')
-      setTranscript(text.trim())
+      transcriptRef.current = text.trim()
+      setTranscript(transcriptRef.current)
     }
     recognition.onerror = event => {
       const message =
@@ -185,7 +310,10 @@ export default function VoiceAIAssistant() {
       setError(message)
       setListening(false)
     }
-    recognition.onend = () => setListening(false)
+    recognition.onend = () => {
+      setListening(false)
+      if (transcriptRef.current) voiceActionRef.current?.(transcriptRef.current)
+    }
     recognitionRef.current = recognition
     setError('')
     setListening(true)
@@ -366,7 +494,7 @@ export default function VoiceAIAssistant() {
           <textarea
             value={transcript}
             onChange={e => { setTranscript(e.target.value); setAnalysis(null); setOutputMode('draft') }}
-            placeholder="Speak or type: Find Java trainer in Pune, draft mail, schedule interview, summarize client requirement..."
+            placeholder="Speak or type: Find an AWS trainer with 5 years experience in Pune..."
             className="min-h-56 w-full rounded-xl border border-slate-200 bg-white p-3 text-sm leading-6 text-slate-800 focus:border-blue-300 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
           />
 

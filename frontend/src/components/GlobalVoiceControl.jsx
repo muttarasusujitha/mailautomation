@@ -5,6 +5,11 @@ import { resolveNavigationRoute } from '../utils/navigation'
 
 const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition
 const VOICE_SEARCH_STATE = 'trainersync_voice_search'
+const PENDING_VOICE_ACTION = 'trainersync_pending_voice_action'
+
+function isTrainerSearchCommand(text) {
+  return /\b(?:find|search|look for|get me|show me)\b/i.test(text) && /\btrainers?\b/i.test(text)
+}
 
 function visibleSearchInput() {
   return [...document.querySelectorAll('.page-content input:not([type="hidden"]):not([disabled])')]
@@ -81,6 +86,15 @@ export default function GlobalVoiceControl({ groups }) {
         return
       }
       setMessage(`I could not find a page called "${openMatch[1].trim()}".`)
+      return
+    }
+
+    if (isTrainerSearchCommand(clean)) {
+      const request = { transcript: clean, requestedAt: Date.now() }
+      sessionStorage.setItem(PENDING_VOICE_ACTION, JSON.stringify(request))
+      window.dispatchEvent(new CustomEvent('trainersync:voice-action', { detail: request }))
+      navigate('/voice-ai-assistant')
+      setMessage('Starting your trainer search...')
       return
     }
 
@@ -192,8 +206,8 @@ export default function GlobalVoiceControl({ groups }) {
             </button>
           </form>
           {message && <p role="status" className="mt-2 text-xs text-slate-600">{message}</p>}
-          <p className="mt-3 text-[11px] leading-5 text-slate-400">Examples: "go to trainer database", "open client requests", "search for Kubernetes in trainer database".</p>
-          <p className="mt-2 text-[11px] leading-5 text-amber-700">Voice control only navigates and runs searches. Review and submit emails, approvals, deletions, and other changes in their page.</p>
+          <p className="mt-3 text-[11px] leading-5 text-slate-400">Examples: "open invoices", "search for AWS", or "find an AWS trainer with 5 years experience in Pune".</p>
+          <p className="mt-2 text-[11px] leading-5 text-amber-700">Trainer search runs automatically. Review emails, finance approvals, bookings, and other changes before submitting them.</p>
         </div>
       )}
     </div>
