@@ -13,10 +13,10 @@ router = APIRouter()
 logger = logging.getLogger(__name__)
 PENDING_CLIENT_STATUSES = ["pending_approval", "pending_review", "needs_manual_review"]
 HIDDEN_CLIENT_STATUSES = ["spam", "ignored", "deleted"]
-HIDDEN_CLIENT_CATEGORIES = ["bounce", "system", "newsletter", "marketing", "job_alert"]
+HIDDEN_CLIENT_CATEGORIES = ["bounce", "system", "system_notification", "newsletter", "marketing", "job_alert"]
 HIDDEN_CLIENT_SENDER_REGEX = (
     r"noreply|no-reply|donotreply|do-not-reply|postmaster|mailer-daemon|mail delivery subsystem|"
-    r"newsletter|updates-noreply|recommendationnc|onlinecourses|@linkedin\.com$|@naukri\.com$|"
+    r"newsletter|updates-noreply|fraud[-_.]?prevention|security[-_.]?alert|recommendationnc|onlinecourses|@linkedin\.com$|@naukri\.com$|"
     r"@googlemail\.com$|@alison\.com$|@reliancedigital\.in$|@nptel\.iitm\.ac\.in$"
 )
 OPEN_REQUIREMENT_STATUSES = ["active", "open", "pending", "in_progress"]
@@ -198,9 +198,35 @@ def _visible_client_request_query(extra: Optional[Dict[str, Any]] = None) -> Dic
         {"reply_status": {"$nin": HIDDEN_CLIENT_STATUSES}},
         {
             "$or": [
+                {"status": {"$in": [
+                    "pending_approval", "pending_review", "needs_manual_review", "received", "processed",
+                    "reply_failed", "send_failed", "trainer_email_failed", "trainer_email_missing",
+                    "calendar_failed", "client_email_failed",
+                ]}},
+                {"reply_status": {"$in": [
+                    "pending_approval", "pending_review", "needs_manual_review", "received", "processed",
+                    "reply_failed", "send_failed", "trainer_email_failed", "trainer_email_missing",
+                    "calendar_failed", "client_email_failed",
+                ]}},
+                {"extracted.is_training_request": True},
+                {"requirement_id": {"$exists": True, "$nin": ["", None]}},
+            ]
+        },
+        {
+            "$or": [
                 {"extracted.is_training_request": True},
                 {"extracted.direct_request_language": True},
                 {"requirement_id": {"$exists": True, "$nin": ["", None]}},
+                {
+                    "$and": [
+                        {"reply_status": {"$in": PENDING_CLIENT_STATUSES}},
+                        {"$or": [
+                            {"draft_reply": {"$exists": True, "$nin": ["", None]}},
+                            {"ai_reply": {"$exists": True, "$nin": ["", None]}},
+                            {"generated_reply.body": {"$exists": True, "$nin": ["", None]}},
+                        ]},
+                    ]
+                },
             ]
         },
         {
@@ -210,6 +236,9 @@ def _visible_client_request_query(extra: Optional[Dict[str, Any]] = None) -> Dic
                 {"office_mail_category": {"$in": HIDDEN_CLIENT_CATEGORIES}},
                 {"email_classification.scenario": {"$in": HIDDEN_CLIENT_CATEGORIES}},
                 {"email_classification.person_type": {"$in": ["bounce", "system"]}},
+                {"email_classification.scenario": {"$in": ["fraud_security", "legal_notice"]}},
+                {"email_classification.safety_reasons": {"$in": ["fraud_security", "legal_notice"]}},
+                {"email_classification.matched_scenarios": {"$in": ["fraud_security", "legal_notice"]}},
                 {"extracted.is_non_client_email": True},
             ]
         },
