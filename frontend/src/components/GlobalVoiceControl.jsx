@@ -2,10 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { Mic, MicOff, X } from 'lucide-react'
 import { resolveNavigationRoute } from '../utils/navigation'
+import { executeVoiceAIAction } from '../utils/api'
 
 const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition
 const VOICE_SEARCH_STATE = 'trainersync_voice_search'
-const PENDING_VOICE_ACTION = 'trainersync_pending_voice_action'
+const VOICE_ACTION_RESULT = 'trainersync_voice_action_result'
 
 function isTrainerSearchCommand(text) {
   return /\b(?:find|search|look for|get me|show me)\b/i.test(text) && /\btrainers?\b/i.test(text)
@@ -51,6 +52,7 @@ export default function GlobalVoiceControl({ groups }) {
   const [listening, setListening] = useState(false)
   const [command, setCommand] = useState('')
   const [message, setMessage] = useState('')
+  const [commandBusy, setCommandBusy] = useState(false)
   const recognitionRef = useRef(null)
   const transcriptRef = useRef('')
   const stopSearchRef = useRef(null)
@@ -65,7 +67,7 @@ export default function GlobalVoiceControl({ groups }) {
     })
   }, [])
 
-  const runCommand = useCallback((spoken) => {
+  const runCommand = useCallback(async (spoken) => {
     const clean = String(spoken || '').trim()
     if (!clean) return
     setCommand(clean)
@@ -90,11 +92,37 @@ export default function GlobalVoiceControl({ groups }) {
     }
 
     if (isTrainerSearchCommand(clean)) {
-      const request = { transcript: clean, requestedAt: Date.now() }
-      sessionStorage.setItem(PENDING_VOICE_ACTION, JSON.stringify(request))
-      window.dispatchEvent(new CustomEvent('trainersync:voice-action', { detail: request }))
-      navigate('/voice-ai-assistant')
-      setMessage('Starting your trainer search...')
+      if (commandBusy) return
+      setCommandBusy(true)
+      setMessage('Searching trainer profiles…')
+      try {
+        const response = await executeVoiceAIAction(clean)
+        const data = response.data || {}
+        if (!data.success || !data.result) throw new Error('The search service did not return a completed result.')
+        const resultState = {
+          transcript: clean,
+          analysis: data.analysis,
+          result: data.result,
+          completedAt: Date.now(),
+        }
+        sessionStorage.removeItem('trainersync_pending_voice_action')
+        sessionStorage.setItem(VOICE_ACTION_RESULT, JSON.stringify(resultState))
+        const matches = Number(data.result.total_matched || 0)
+        const shortlisted = Number(data.result.top_trainers || 0)
+        const status = `Search complete: ${matches} matches, ${shortlisted} shortlisted.`
+        setMessage(status)
+        if (window.speechSynthesis && window.SpeechSynthesisUtterance) {
+          window.speechSynthesis.cancel()
+          const utterance = new window.SpeechSynthesisUtterance(`Done, Murali. ${status}`)
+          utterance.lang = 'en-IN'
+          window.speechSynthesis.speak(utterance)
+        }
+        navigate('/voice-ai-assistant')
+      } catch (error) {
+        setMessage(`Trainer search failed: ${error.message || 'Please try again.'}`)
+      } finally {
+        setCommandBusy(false)
+      }
       return
     }
 
@@ -121,7 +149,7 @@ export default function GlobalVoiceControl({ groups }) {
       return
     }
     setMessage('Try "open invoices", "go to trainer database", or "search for AWS".')
-  }, [groups, location.pathname, navigate, searchOnPage])
+  }, [commandBusy, groups, location.pathname, navigate, searchOnPage])
 
   useEffect(() => {
     let pending
@@ -201,11 +229,11 @@ export default function GlobalVoiceControl({ groups }) {
               aria-label="Voice command"
               className="input min-w-0 flex-1"
             />
-            <button type="button" onClick={listening ? () => recognitionRef.current?.stop() : startListening} className={listening ? 'btn-danger px-3' : 'btn-primary px-3'} aria-label={listening ? 'Stop listening' : 'Start listening'}>
+            <button type="button" disabled={commandBusy} onClick={listening ? () => recognitionRef.current?.stop() : startListening} className={listening ? 'btn-danger px-3' : 'btn-primary px-3'} aria-label={listening ? 'Stop listening' : 'Start listening'}>
               {listening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
             </button>
           </form>
-          {message && <p role="status" className="mt-2 text-xs text-slate-600">{message}</p>}
+          {message && <p role="status" aria-live="polite" className="mt-2 text-xs text-slate-600">{message}</p>}
           <p className="mt-3 text-[11px] leading-5 text-slate-400">Examples: "open invoices", "search for AWS", or "find an AWS trainer with 5 years experience in Pune".</p>
           <p className="mt-2 text-[11px] leading-5 text-amber-700">Trainer search runs automatically. Review emails, finance approvals, bookings, and other changes before submitting them.</p>
         </div>
