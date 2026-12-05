@@ -2336,6 +2336,32 @@ async def _invoke_mail_model(instructions: str, prompt: str) -> str:
             max_output_tokens=650,
         )
         output_text = getattr(response, "output_text", "")
+    elif ai_provider == "aimlapi":
+        api_key = _clean(getattr(settings, "AIMLAPI_API_KEY", ""))
+        model = _clean(getattr(settings, "AIMLAPI_MODEL", ""))
+        if not api_key or not model:
+            raise HTTPException(
+                502,
+                "AIMLAPI email generation is not configured. Set AIMLAPI_API_KEY and AIMLAPI_MODEL, or select Template mode.",
+            )
+        from openai import AsyncOpenAI
+
+        client = AsyncOpenAI(
+            api_key=api_key,
+            base_url=_clean(getattr(settings, "AIMLAPI_BASE_URL", "")) or "https://api.aimlapi.com/v1",
+            timeout=90,
+            max_retries=1,
+        )
+        response = await client.chat.completions.create(
+            model=model,
+            messages=[
+                {"role": "system", "content": instructions},
+                {"role": "user", "content": prompt},
+            ],
+            temperature=0.35,
+            max_tokens=650,
+        )
+        output_text = response.choices[0].message.content or ""
     elif ai_provider not in {"gemini", "ollama"}:
         raise HTTPException(502, f"Unsupported trainer-service AI provider: {ai_provider}")
     text = _clean(output_text)

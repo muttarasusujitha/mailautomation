@@ -147,7 +147,12 @@ async def diagnose_auto_send(db: AsyncIOMotorDatabase = Depends(get_db)):
     auto_send_cfg = doc.get("autoSendCfg") or {}
 
     smtp_ok = bool(email_cfg.get("smtpUser") and email_cfg.get("smtpPass"))
-    auto_send_enabled = True
+    auto_send_value = client_inbox_cfg.get("autoSendEnabled")
+    if auto_send_value is None:
+        auto_send_value = auto_send_cfg.get("enabled")
+    if auto_send_value is None:
+        auto_send_value = scheduler_cfg.get("autoSendEnabled")
+    auto_send_enabled = _coerce_bool(auto_send_value, False)
 
     threshold_value = client_inbox_cfg.get("autoSendThreshold")
     if threshold_value is None:

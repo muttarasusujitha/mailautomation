@@ -84,7 +84,7 @@ const INBOX_PROVIDERS = new Set(['gmail_api', 'imap', 'smtp_only'])
 
 const normalizeClientInboxCfg = (cfg = {}) => ({
   ...cfg,
-  autoSendEnabled: cfg.autoSendEnabled ?? true,
+  autoSendEnabled: cfg.autoSendEnabled ?? false,
   inboxProvider: INBOX_PROVIDERS.has(cfg.inboxProvider) ? cfg.inboxProvider : 'smtp_only',
 })
 
@@ -162,7 +162,7 @@ export default function Admin() {
   const [gmailStatus, setGmailStatus] = useState({ connected: false })
   const [clientInboxCfg, setClientInboxCfg] = useState({
     inboxProvider: 'smtp_only',
-    autoSendEnabled: true,
+    autoSendEnabled: false,
     autoSendThreshold: 70,
     clientDomainsWhitelist: '',
     vendorWhatsAppNumber: '',
