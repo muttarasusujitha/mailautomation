@@ -149,6 +149,7 @@ VISIBLE_DEFAULT_STATUSES = [
 HIDDEN_DEFAULT_STATUSES = ["spam", "ignored", "deleted"]
 HIDDEN_DEFAULT_SENDER_REGEX = (
     r"noreply|no-reply|donotreply|do-not-reply|postmaster|mailer-daemon|mail delivery subsystem|newsletter|updates-noreply|"
+    r"fraud[-_.]?prevention|security[-_.]?alert|"
     r"recommendationnc|onlinecourses|@linkedin\.com$|@naukri\.com$|"
     r"@googlemail\.com$|@alison\.com$|@reliancedigital\.in$|@nptel\.iitm\.ac\.in$"
 )
@@ -198,6 +199,9 @@ def _status_filter(status: Optional[str], include_hidden: bool = False) -> Dict[
                         {"from_name": {"$regex": HIDDEN_DEFAULT_SENDER_REGEX, "$options": "i"}},
                         {"office_mail_category": {"$in": HIDDEN_DEFAULT_CATEGORIES}},
                         {"email_classification.scenario": {"$in": HIDDEN_DEFAULT_CATEGORIES}},
+                        {"email_classification.scenario": {"$in": ["fraud_security", "legal_notice", "system_notification"]}},
+                        {"email_classification.safety_reasons": {"$in": ["fraud_security", "legal_notice"]}},
+                        {"email_classification.matched_scenarios": {"$in": ["fraud_security", "legal_notice"]}},
                         {"email_classification.person_type": {"$in": ["bounce", "system"]}},
                         {"extracted.is_non_client_email": True},
                     ]
@@ -222,6 +226,9 @@ def _status_filter(status: Optional[str], include_hidden: bool = False) -> Dict[
                     {"from_name": {"$regex": HIDDEN_DEFAULT_SENDER_REGEX, "$options": "i"}},
                     {"office_mail_category": {"$in": HIDDEN_DEFAULT_CATEGORIES}},
                     {"email_classification.scenario": {"$in": HIDDEN_DEFAULT_CATEGORIES}},
+                    {"email_classification.scenario": {"$in": ["fraud_security", "legal_notice", "system_notification"]}},
+                    {"email_classification.safety_reasons": {"$in": ["fraud_security", "legal_notice"]}},
+                    {"email_classification.matched_scenarios": {"$in": ["fraud_security", "legal_notice"]}},
                     {"email_classification.person_type": {"$in": ["bounce", "system"]}},
                     {"extracted.is_non_client_email": True},
                 ]
