@@ -21,6 +21,37 @@ def test_mail1_ai_receives_batch_rules_and_reference(monkeypatch, flow, expected
     assert 'Verified scope: five days.' in prompt
 
 
+def test_aimlapi_provider_generates_trainer_mail(monkeypatch):
+    import openai
+
+    create = AsyncMock(return_value=SimpleNamespace(choices=[SimpleNamespace(
+        message=SimpleNamespace(content="SUBJECT: Training\nBODY: Please confirm."),
+    )]))
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    captured = {}
+
+    def make_client(**kwargs):
+        captured.update(kwargs)
+        return client
+
+    monkeypatch.setattr(openai, "AsyncOpenAI", make_client, raising=False)
+    monkeypatch.setattr(shortlists.settings, "AI_PROVIDER", "aimlapi")
+    monkeypatch.setattr(shortlists.settings, "AIMLAPI_API_KEY", "test-aiml-key")
+    monkeypatch.setattr(shortlists.settings, "AIMLAPI_MODEL", "test-model")
+    monkeypatch.setattr(shortlists.settings, "AIMLAPI_BASE_URL", "https://api.aimlapi.com/v1")
+
+    result = asyncio.run(shortlists._invoke_mail_model("system instructions", "grounded prompt"))
+
+    assert result == "SUBJECT: Training\nBODY: Please confirm."
+    assert captured["api_key"] == "test-aiml-key"
+    assert captured["base_url"] == "https://api.aimlapi.com/v1"
+    assert create.call_args.kwargs["model"] == "test-model"
+    assert create.call_args.kwargs["messages"] == [
+        {"role": "system", "content": "system instructions"},
+        {"role": "user", "content": "grounded prompt"},
+    ]
+
+
 @pytest.mark.parametrize('page,proposal', [('shortlist', True), ('shortlist1', False)])
 def test_explicit_page_controls_batch_flow(page, proposal):
     assert shortlists._is_proposal_requirement({'pipeline_target': page, 'batch_flow': 'proposal'}) is proposal

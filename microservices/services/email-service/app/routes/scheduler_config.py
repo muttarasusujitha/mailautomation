@@ -25,14 +25,20 @@ class SchedulerConfigUpdate(BaseModel):
 @router.get("/config")
 async def get_scheduler_config(db: AsyncIOMotorDatabase = Depends(get_db)):
     doc = await db["admin_settings"].find_one(
-        {"settings_id": "default"}, {"_id": 0, "schedulerCfg": 1}
+        {"settings_id": "default"},
+        {"_id": 0, "schedulerCfg": 1, "clientInboxCfg.autoSendEnabled": 1, "autoSendCfg.enabled": 1},
     ) or {}
     cfg = doc.get("schedulerCfg") or {}
+    auto_send_value = (doc.get("clientInboxCfg") or {}).get("autoSendEnabled")
+    if auto_send_value is None:
+        auto_send_value = (doc.get("autoSendCfg") or {}).get("enabled")
+    if auto_send_value is None:
+        auto_send_value = cfg.get("autoSendEnabled")
     return {
         "success": True,
         "config": {
             "inbox_poll_interval_minutes": cfg.get("inboxPollIntervalMinutes", 5),
-            "auto_send_enabled": True,
+            "auto_send_enabled": bool(auto_send_value) if auto_send_value is not None else False,
             "auto_send_confidence_threshold": cfg.get("autoSendConfidenceThreshold", 0.7),
             "followup_days": cfg.get("followupDays", 3),
             "interview_reminder_hours_before": cfg.get("interviewReminderHoursBefore", 1),
@@ -59,9 +65,10 @@ async def save_scheduler_config(
     for field, mongo_key in mapping.items():
         val = getattr(payload, field)
         if val is not None:
-            if field == "auto_send_enabled":
-                val = True
             update[mongo_key] = val
+            if field == "auto_send_enabled":
+                update["clientInboxCfg.autoSendEnabled"] = val
+                update["autoSendCfg.enabled"] = val
 
     await db["admin_settings"].update_one(
         {"settings_id": "default"},

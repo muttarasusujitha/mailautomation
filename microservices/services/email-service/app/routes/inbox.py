@@ -4379,10 +4379,30 @@ def _client_email_status_for_reply(reply: dict) -> dict:
 async def _auto_send_settings(db: AsyncIOMotorDatabase) -> Dict[str, Any]:
     settings_doc = await _load_admin_settings(db)
     runtime_settings = get_settings()
-    threshold_value = runtime_settings.AUTO_SEND_CONFIDENCE_THRESHOLD
+    client_inbox_cfg = settings_doc.get("clientInboxCfg") or {}
+    auto_send_cfg = settings_doc.get("autoSendCfg") or {}
+    scheduler_cfg = settings_doc.get("schedulerCfg") or {}
+
+    # The Inbox/Admin switch is persisted in Mongo. Honor an explicit saved
+    # choice; use the environment value only for deployments with no saved
+    # choice yet.
+    enabled_value = client_inbox_cfg.get("autoSendEnabled")
+    if enabled_value is None:
+        enabled_value = auto_send_cfg.get("enabled")
+    if enabled_value is None:
+        enabled_value = scheduler_cfg.get("autoSendEnabled")
+    enabled = _coerce_bool(enabled_value, bool(runtime_settings.AUTO_SEND_ENABLED))
+
+    threshold_value = client_inbox_cfg.get("autoSendThreshold")
+    if threshold_value is None:
+        threshold_value = auto_send_cfg.get("threshold")
+    if threshold_value is None:
+        threshold_value = scheduler_cfg.get("autoSendConfidenceThreshold")
+    if threshold_value is None:
+        threshold_value = runtime_settings.AUTO_SEND_CONFIDENCE_THRESHOLD
 
     return {
-        "enabled": bool(runtime_settings.AUTO_SEND_ENABLED),
+        "enabled": enabled,
         "threshold": _normalise_threshold(threshold_value, 0.85),
         "mailbox_addresses": _configured_mailbox_addresses(settings_doc),
     }
