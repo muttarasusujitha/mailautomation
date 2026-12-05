@@ -68,7 +68,7 @@ export default function GlobalVoiceControl({ groups }) {
   }, [])
 
   const runCommand = useCallback(async (spoken) => {
-    const clean = String(spoken || '').trim()
+    const clean = String(spoken || '').trim().replace(/^(?:hi|hello|hey)[,\s]+/i, '')
     if (!clean) return
     setCommand(clean)
     setMessage('')
@@ -79,18 +79,8 @@ export default function GlobalVoiceControl({ groups }) {
       return
     }
 
-    const openMatch = clean.match(/^(?:(?:please\s+)?(?:go to|open|navigate to|take me to|show me))\s+(.+)$/i)
-    if (openMatch) {
-      const route = resolveNavigationRoute(openMatch[1], groups)
-      if (route) {
-        navigate(route)
-        setMessage(`Opening ${openMatch[1].trim()}`)
-        return
-      }
-      setMessage(`I could not find a page called "${openMatch[1].trim()}".`)
-      return
-    }
-
+    // Handle action phrases before navigation phrases, since users commonly
+    // combine them ("go to the trainer database and find a trainer").
     if (isTrainerSearchCommand(clean)) {
       if (commandBusy) return
       setCommandBusy(true)
@@ -123,6 +113,18 @@ export default function GlobalVoiceControl({ groups }) {
       } finally {
         setCommandBusy(false)
       }
+      return
+    }
+
+    const openMatch = clean.match(/^(?:(?:please\s+)?(?:go to|open|navigate to|take me to|show me))\s+(.+)$/i)
+    if (openMatch) {
+      const route = resolveNavigationRoute(openMatch[1], groups)
+      if (route) {
+        navigate(route)
+        setMessage(`Opening ${openMatch[1].trim()}`)
+        return
+      }
+      setMessage(`I could not find a page called "${openMatch[1].trim()}".`)
       return
     }
 
