@@ -235,6 +235,7 @@ def _person_type(sender_email: str, text: str) -> str:
     if (
         local in {"support", "notification", "notifications", "security", "system"}
         or local.startswith(("no-reply", "noreply", "donotreply", "do-not-reply", "support", "notification"))
+        or local in {"fraud", "fraud-prevention", "fraud_prevention", "security-alert", "security_alert"}
         or domain.endswith(("facebookmail.com", "whatsapp.com", "instagram.com"))
     ):
         return "system"
@@ -295,6 +296,11 @@ def _scenario(text: str) -> Tuple[str, List[str]]:
     scores.sort(key=lambda item: item[1], reverse=True)
     best = scores[0][0]
     matched = [name for name, score in scores[:8]]
+    # Security, legal, and system messages must not be reclassified as
+    # training requirements just because they mention a skill and logistics.
+    for safety_scenario in ("legal_notice", "fraud_security", "bounce", "ooo", "system_notification"):
+        if safety_scenario in matched:
+            return safety_scenario, matched
     has_client_requirement = "new_training_requirement" in matched or bool(
         re.search(
             r"\b(?:need|require|required|requirement|looking\s+for)\b.{0,90}\b(?:trainer|training|workshop|instructor)\b",
