@@ -110,6 +110,18 @@ def _extract_duration_hours(text: str) -> float:
     return float(match.group(1)) if match else 0.0
 
 
+def _extract_experience_years(text: str) -> int:
+    patterns = (
+        r"\b(?:at least|min(?:imum)?\s*)?(\d{1,2})\s*\+?\s*(?:years?|yrs?)(?:\s+of)?\s+(?:work\s+)?experience\b",
+        r"\b(?:experience|exp)\D{0,20}(\d{1,2})\s*\+?\s*(?:years?|yrs?)\b",
+    )
+    for pattern in patterns:
+        match = re.search(pattern, text, flags=re.I)
+        if match:
+            return int(match.group(1))
+    return 0
+
+
 def _extract_participants(text: str) -> int:
     match = re.search(r"\b(\d+)\s*(?:participants?|learners?|people|employees|students)\b", text, flags=re.I)
     return int(match.group(1)) if match else 0
@@ -163,6 +175,7 @@ def _requirement_payload(payload: VoiceExecuteRequest, analysis: Dict[str, Any])
 
     budget = _extract_amount(transcript)
     duration_hours = _extract_duration_hours(transcript)
+    min_experience_years = _extract_experience_years(transcript)
     participants = _extract_participants(transcript)
     from shared.trainer_targets import TRAINER_RESULT_TARGET
     top_n = TRAINER_RESULT_TARGET
@@ -194,6 +207,8 @@ def _requirement_payload(payload: VoiceExecuteRequest, analysis: Dict[str, Any])
         requirement["budget"] = budget
     if duration_hours:
         requirement["duration_hours"] = duration_hours
+    if min_experience_years:
+        requirement["min_experience_years"] = min_experience_years
     if participants:
         requirement["participant_count"] = participants
         requirement["participants"] = participants
