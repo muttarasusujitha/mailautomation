@@ -170,7 +170,7 @@ def test_local_matching_works_without_embedding_provider():
 
 
 def test_review_warnings_do_not_block_delivery_and_survive_route_quality(monkeypatch):
-    async def structured(client, model, contract, *args):
+    async def structured(client, model, contract, *args, settings=None):
         if contract is cr.Brief: return brief()
         if contract is cr.CurriculumPlan: return plan()
         return cr.CurriculumReview(supported_by_sources=True, fits_client_scope=True, prerequisites_ordered=True, issues=[])
@@ -185,7 +185,7 @@ def test_review_warnings_do_not_block_delivery_and_survive_route_quality(monkeyp
 
 
 def test_failed_review_blocks_even_structurally_valid_plan(monkeypatch):
-    async def structured(client, model, contract, *args):
+    async def structured(client, model, contract, *args, settings=None):
         if contract is cr.Brief: return brief()
         if contract is cr.CurriculumPlan: return plan()
         return cr.CurriculumReview(supported_by_sources=False, fits_client_scope=True, prerequisites_ordered=True, issues=["Unsupported lab capability"])
@@ -207,7 +207,7 @@ def test_ai_unavailable_template_can_be_delivered_without_manual_review(monkeypa
 
 def test_different_proposals_reach_planner_as_different_briefs(monkeypatch):
     seen = []
-    async def structured(client, model, contract, instructions, data, *args):
+    async def structured(client, model, contract, instructions, data, *args, settings=None):
         if contract is cr.Brief:
             value = brief()
             value.audience = data["audience_level"]
@@ -226,3 +226,22 @@ def test_different_proposals_reach_planner_as_different_briefs(monkeypatch):
     b = asyncio.run(cr.generate_reasoned_toc(request(audience_level="data engineers"), object(), settings))
     assert a["title"] != b["title"]
     assert seen == ["finance analysts", "data engineers"]
+
+
+def test_devops_bank_uses_archive_name_and_preserves_requested_depth():
+    bank = cr.prepare_records({"domain": "DevOps", "source_file": "datasets_levels/devops.json",
+        "topic_bank": [{"topic": "Pipeline " + level, "level": level}
+                       for level in ("beginner", "intermediate", "advanced")]}, "devops_topic_bank.json")
+    legacy = cr.prepare_records({"domain": "DevOps", "days": [{"topic": "Legacy enterprise course"}]}, "devops_60.json")
+    external = cr.prepare_records({"domain": "Jenkins", "levels": {
+        level: {"prerequisites": ["Git"], "days": [{"topic": "Jenkins " + level}]}
+        for level in ("beginner", "intermediate", "advanced")}}, "datasets_levels/jenkins.json")
+    unlabelled = cr.prepare_records({"domain": "Cloud platform", "days": [
+        {"topic": "Jenkins enterprise architecture"}]}, "reference.json")
+    records = bank + legacy + external + unlabelled
+    selected = cr.select_level_sources(records, "DevOps", "beginner")
+    assert {r["title"] for r in selected} == {"Pipeline beginner", "Jenkins beginner"}
+    selected = cr.select_level_sources(records, "DevOps", "intermediate")
+    assert {r["title"] for r in selected} == {"Pipeline intermediate", "Jenkins beginner", "Jenkins intermediate"}
+    assert all(r["prerequisites"] == ["Git"] for r in external)
+    assert len(cr.select_level_sources(records, "DevOps", "mixed")) == 7
