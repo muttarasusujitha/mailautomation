@@ -364,9 +364,11 @@ async def dashboard_stats(db: AsyncIOMotorDatabase = Depends(get_db)):
         },
         "total_replies": total_replies,
         "client_requests": {
-            "total": total_client_requests + linkedin_client_requests,
+            # Keep the request KPI aligned with the inbox and latest-request
+            # list. LinkedIn prospects are leads, not received client requests.
+            "total": total_client_requests,
             "inbox": total_client_requests,
-            "today": client_requests_today + linkedin_client_today,
+            "today": client_requests_today,
             "pending_approval": client_pending,
             "requirements_created": client_requirements_created,
             "linkedin_total": linkedin_client_requests,
