@@ -167,7 +167,7 @@ def prepare_records(document, source):
             "audience": str(item.get("audience") or doc.get("audience") or ""),
             "minutes": item.get("minutes"),
             "deliverable": str(item.get("deliverable") or ""),
-            "assessment": str(item.get("assessment") or ""),
+            "assessment": str(item.get("assessment") or "\n".join(_strings(item.get("checks"))) or ""),
             "scenarios": item.get("scenarios") or [],
             "delivery_steps": item.get("delivery_steps") or [],
             "delivery_basis": item.get("delivery_basis") or "",
@@ -201,12 +201,12 @@ def builtin_records():
     records = []
     from app.config import get_settings
     if get_settings().ENVIRONMENT.strip().lower() == "production":
-        from app.s3_curriculum_catalog import load_curriculum_documents, load_level_curriculum_documents
-        documents = load_curriculum_documents() + load_level_curriculum_documents()
+        from app.s3_curriculum_catalog import load_curriculum_documents
+        documents = load_curriculum_documents()
     else:
         documents = [
             (path.name, json.loads(path.read_text(encoding="utf-8-sig")))
-            for path in sorted([*DATASETS.glob("*.json"), *(DATASETS.parent / "reference_curricula").glob("*.json"), *(DATASETS.parent / "datasets_levels").glob("*.json")])
+            for path in sorted([*DATASETS.glob("*.json"), *(DATASETS.parent / "reference_curricula").glob("*.json")])
         ]
         if not documents:
             from app.s3_curriculum_catalog import load_curriculum_documents
@@ -219,8 +219,26 @@ def builtin_records():
     return records
 
 
+def level_curriculum_records():
+    from app.config import get_settings
+    if get_settings().ENVIRONMENT.strip().lower() == "production":
+        from app.s3_curriculum_catalog import load_level_curriculum_documents
+        documents = load_level_curriculum_documents()
+    else:
+        level_dir = DATASETS.parent / "datasets_levels"
+        documents = [(path.name, json.loads(path.read_text(encoding="utf-8-sig")))
+                     for path in sorted(level_dir.glob("*.json"))] if level_dir.exists() else []
+    records = []
+    for filename, payload in documents:
+        try:
+            records.extend(prepare_records(payload, filename))
+        except (ValueError, TypeError):
+            logger.warning("Skipping invalid level curriculum source %s", filename)
+    return records
+
+
 async def load_records(db):
-    records = list(builtin_records())
+    records = [*builtin_records(), *level_curriculum_records()]
     if db is not None:
         try:
             docs = await db["toc_knowledge"].find({"active": {"$ne": False}}, {"_id": 0}).limit(1000).to_list(1000)
