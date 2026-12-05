@@ -149,6 +149,10 @@ def prepare_records(document, source):
             for item in doc.get("topic_bank", doc.get("modules", doc.get("days", []))) if isinstance(item, dict)]
     for level, items in (doc.get("level_map") or {}).items():
         rows.extend((item, level) for item in items if isinstance(item, dict))
+    for level, track in (doc.get("levels") or {}).items():
+        for day in track.get("days", []):
+            # Technology courses carry their level on the enclosing track.
+            rows.append(({**day, "prerequisites": day.get("prerequisites") or track.get("prerequisites", [])}, level))
     records = []
     for item, level in rows:
         title = str(item.get("topic") or item.get("focus_area") or item.get("title") or "").strip()
@@ -163,7 +167,7 @@ def prepare_records(document, source):
             "audience": str(item.get("audience") or doc.get("audience") or ""),
             "minutes": item.get("minutes"),
             "deliverable": str(item.get("deliverable") or ""),
-            "assessment": str(item.get("assessment") or ""),
+            "assessment": str(item.get("assessment") or "\n".join(_strings(item.get("checks"))) or ""),
             "scenarios": item.get("scenarios") or [],
             "delivery_steps": item.get("delivery_steps") or [],
             "delivery_basis": item.get("delivery_basis") or "",
@@ -215,8 +219,26 @@ def builtin_records():
     return records
 
 
+def level_curriculum_records():
+    from app.config import get_settings
+    if get_settings().ENVIRONMENT.strip().lower() == "production":
+        from app.s3_curriculum_catalog import load_level_curriculum_documents
+        documents = load_level_curriculum_documents()
+    else:
+        level_dir = DATASETS.parent / "datasets_levels"
+        documents = [(path.name, json.loads(path.read_text(encoding="utf-8-sig")))
+                     for path in sorted(level_dir.glob("*.json"))] if level_dir.exists() else []
+    records = []
+    for filename, payload in documents:
+        try:
+            records.extend(prepare_records(payload, filename))
+        except (ValueError, TypeError):
+            logger.warning("Skipping invalid level curriculum source %s", filename)
+    return records
+
+
 async def load_records(db):
-    records = list(builtin_records())
+    records = [*builtin_records(), *level_curriculum_records()]
     if db is not None:
         try:
             docs = await db["toc_knowledge"].find({"active": {"$ne": False}}, {"_id": 0}).limit(1000).to_list(1000)
@@ -451,6 +473,33 @@ def validate_plan(plan, brief, request, sources):
     return list(dict.fromkeys(errors)), coverage
 
 
+def select_level_sources(records, domain, level):
+    """Use archive provenance for bank selection and never increase depth with duration."""
+    bands = {"beginner": 0, "intermediate": 1, "advanced": 2}
+    requested = normalize_topic(level)
+    ceiling = bands.get(requested)
+    bank = [r for r in records if Path(str(r.get("source") or "")).name == "devops_topic_bank.json"]
+    prefer_bank = bool(bank) and "devops" in normalize_topic(domain)
+    bank_ids = {r["id"] for r in bank}
+    selected = []
+    for record in records:
+        band = normalize_topic(str(record.get("level") or ""))
+        if prefer_bank and ceiling is not None and band not in bands:
+            # Unlabelled references cannot establish suitability for this audience.
+            continue
+        if prefer_bank and record.get("domain", "").casefold() == "devops":
+            if record["id"] not in bank_ids:
+                continue
+            if requested != "mixed" and band != requested:
+                continue
+        # Keep lower-level prerequisites available, including separate Jenkins
+        # and Kubernetes courses.
+        if ceiling is not None and band in bands and bands[band] > ceiling:
+            continue
+        selected.append(record)
+    return selected
+
+
 async def generate_reasoned_toc(request, client, settings, db=None):
     raw = request.model_dump(exclude={"toc_id", "trainer_email", "trainer_name", "trainer_id", "client_email"})
     provider = str(getattr(settings, "AI_PROVIDER", "openai")).strip().lower()
@@ -474,22 +523,14 @@ async def generate_reasoned_toc(request, client, settings, db=None):
     if not brief.required_topics:
         brief.required_topics = [request.domain]
     records = await load_records(db)
-    # source identifies the catalog member; source_file identifies its authoring dataset.
-    devops_bank = [record for record in records
-                   if Path(str(record.get("source") or "")).name == "devops_topic_bank.json"]
     devops_allocations = [item for item in request.technology_allocations
                           if normalize_topic(item.technology) in {"devops", "dev ops"}]
-    if devops_bank and (devops_allocations or "devops" in normalize_topic(request.domain).split()):
-        bank_levels = {normalize_topic(item.level or request.level) for item in devops_allocations}
-        bank_levels = bank_levels or {normalize_topic(request.level)}
-        if "mixed" in bank_levels:
-            bank_levels.update(("beginner", "intermediate", "advanced"))
-        bank_ids = {record["id"] for record in devops_bank}
-        # Prefer the modular, machine-checked bank over legacy fixed-day DevOps
-        # schedules. Keep other technology records available for mixed requests.
-        records = [record for record in records if
-                   (record["id"] in bank_ids and record.get("level") in bank_levels)
-                   or record.get("domain", "").casefold() != "devops"]
+    requested_level = request.level
+    if len(devops_allocations) == 1 and devops_allocations[0].level:
+        requested_level = devops_allocations[0].level
+    elif len(devops_allocations) > 1:
+        requested_level = "mixed"
+    records = select_level_sources(records, request.domain, requested_level)
     # Reject excluded module titles before matching. Subtopic exclusions are
     # checked again against the generated plan, so broad modules remain usable.
     records = [record for record in records if not any(
@@ -509,6 +550,10 @@ async def generate_reasoned_toc(request, client, settings, db=None):
         "Design a fresh client-specific curriculum from the requirement brief and locally matched dataset examples. "
         "When client_context states a company industry, business workflow, problem, or goal, personalize scenarios, sample data, exercises, and final deliverables to that stated context while teaching the requested technology. Do not infer company facts or claim access to the client's systems; if no usable business context was provided, keep examples neutral and flag that context is missing. "
         "Choose and sequence modules for this audience; do not copy a fixed template or pad days. "
+        "The requested level is a depth ceiling: extra days mean more practice and application at that level, not automatic promotion to higher levels. "
+        "A broad request for a tool does not imply expert administration, internals, high availability or enterprise architecture. "
+        "Prioritize the explicitly requested subtopics and their necessary prerequisites; add other topics only when needed for a stated outcome. "
+        "For short or mixed-level courses, begin with the audience's stated prior knowledge and use a feasible subset; do not promise every depth band. "
         "Keep each trainer-facing day summary to three to five concise subtopics; put procedural detail in module labs, deliverables and acceptance checks, and do not repeat that detail at both levels. "
         "Include every required topic verbatim in a relevant module title or subtopic, exclude forbidden topics, and honor explicit allocations and duration. "
         "Order prerequisites before dependent modules, accounting for prior knowledge. "
