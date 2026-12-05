@@ -21,6 +21,7 @@ import { analyzeVoiceAI, createVoiceAITask, executeVoiceAIAction, getVoiceAINote
 
 const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition
 const PENDING_VOICE_ACTION = 'trainersync_pending_voice_action'
+const VOICE_ACTION_RESULT = 'trainersync_voice_action_result'
 
 const QUICK_PROMPTS = [
   'Find a DevOps trainer for Hyderabad with AWS Docker Kubernetes Jenkins Terraform.',
@@ -121,6 +122,21 @@ export default function VoiceAIAssistant() {
       recognitionRef.current?.abort()
       clearTimeout(speechTimerRef.current)
       if (utteranceRef.current) window.speechSynthesis?.cancel()
+    }
+  }, [])
+
+  useEffect(() => {
+    try {
+      const completed = JSON.parse(sessionStorage.getItem(VOICE_ACTION_RESULT) || 'null')
+      if (!completed || Date.now() - Number(completed.completedAt || 0) > 120000) return
+      sessionStorage.removeItem(VOICE_ACTION_RESULT)
+      setTranscript(completed.transcript || '')
+      transcriptRef.current = completed.transcript || ''
+      setAnalysis(completed.analysis || null)
+      setExecutionResult(completed.result || null)
+      setOutputMode('draft')
+    } catch {
+      sessionStorage.removeItem(VOICE_ACTION_RESULT)
     }
   }, [])
 
