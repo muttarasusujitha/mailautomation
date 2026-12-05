@@ -169,7 +169,7 @@ export default function GlobalVoiceControl({ groups }) {
         <Mic className="h-4 w-4" />
       </button>
       {open && (
-        <div className="fixed right-4 top-16 z-[90] w-[min(24rem,calc(100vw-2rem))] rounded-2xl border border-slate-200 bg-white p-4 shadow-2xl">
+        <div className="fixed right-4 top-16 z-[110] w-[min(24rem,calc(100vw-2rem))] rounded-2xl border border-slate-200 bg-white p-4 shadow-2xl">
           <div className="flex items-center justify-between gap-3">
             <div>
               <h2 className="text-sm font-bold text-slate-900">Voice app control</h2>
