@@ -182,6 +182,8 @@
 
   /* Header */
   .app-header {
+    position: relative;
+    z-index: 70;
     height: var(--header-h);
     display: flex;
     align-items: center;
