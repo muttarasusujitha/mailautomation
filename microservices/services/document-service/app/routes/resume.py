@@ -14,6 +14,7 @@ from motor.motor_asyncio import AsyncIOMotorDatabase
 from shared.database.service import get_db
 from shared.object_storage import delete_object, upload_bytes
 from shared.trainer_experience import extract_domain_experience, extract_experience_years
+from shared.trainer_location import canonical_location
 from app.config import get_settings
 
 router = APIRouter()
@@ -73,14 +74,6 @@ CATEGORY_RULES = [
 ]
 
 EMPTY_CATEGORIES = {"", "-", "unknown", "uncategorised", "uncategorized", "general", "multi-skillset", "not available"}
-COMMON_LOCATION_NAMES = [
-    "Bengaluru", "Bangalore", "Hyderabad", "Chennai", "Pune", "Mumbai", "Delhi",
-    "New Delhi", "Gurugram", "Gurgaon", "Noida", "Kolkata", "Ahmedabad", "Jaipur",
-    "Coimbatore", "Kochi", "Trivandrum", "Thiruvananthapuram", "Indore", "Nagpur",
-    "Chandigarh", "Mysuru", "Mysore", "Visakhapatnam", "Vijayawada", "India",
-]
-
-
 def _extract_pdf_text(file_bytes: bytes) -> str:
     try:
         import fitz  # PyMuPDF
@@ -212,53 +205,42 @@ def _safe_float(value: Any) -> float:
 
 
 def _extract_location(text: str, email: str = "", phone: str = "") -> str:
-    head = "\n".join(str(text or "").splitlines()[:30])
-    if not head:
+    lines = [line.strip() for line in str(text or "").splitlines() if line.strip()]
+    if not lines:
         return ""
 
-    labelled = re.search(
-        r"\b(?:current\s+)?(?:location|city|based\s+in)\b\s*[:\-]\s*([A-Za-z][A-Za-z .,-]{1,80})",
-        head,
-        flags=re.IGNORECASE,
-    )
-    if labelled:
-        value = re.split(r"\s{2,}|\||•|·|;", labelled.group(1).strip())[0].strip(" ,-")
-        if value:
-            return value
+    # Trust explicit current-location fields, not employer/client cities in history.
+    for line in lines[:12]:
+        if re.search(r"\b(client|project|work|office|employer)\s+location\b", line, re.I):
+            continue
+        labelled = re.search(
+            r"\b(?:current(?:ly)?\s+location|location|city|currently\s+based\s+in|based\s+in|residing\s+in|address)\b"
+            r"\s*(?::|\-|is)?\s*([A-Za-z][A-Za-z .,-]{1,80})",
+            line,
+            flags=re.IGNORECASE,
+        )
+        if labelled:
+            value = re.split(r"\s{2,}|\||;", labelled.group(1).strip())[0].strip(" ,-")
+            location = canonical_location(value)
+            if location:
+                return location
 
     email_pattern = re.escape(email) if email else r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"
     phone_pattern = re.escape(phone) if phone else r"\+?\d[\d ().-]{8,20}\d"
-    contact_line = re.search(
-        rf"{email_pattern}[\s|•·,;-]+{phone_pattern}[\s|•·,;-]+([A-Za-z][A-Za-z .,-]{{1,80}})",
-        head,
-        flags=re.IGNORECASE,
-    )
-    if not contact_line:
-        contact_line = re.search(
-            rf"{phone_pattern}[\s|•·,;-]+{email_pattern}[\s|•·,;-]+([A-Za-z][A-Za-z .,-]{{1,80}})",
-            head,
-            flags=re.IGNORECASE,
-        )
-    if contact_line:
-        value = re.split(r"\s{2,}|\||•|·|;", contact_line.group(1).strip())[0].strip(" ,-")
-        value = re.sub(
-            r"\b(?:linkedin|github|portfolio|platform engineer|developer|trainer)\b.*$",
-            "",
-            value,
-            flags=re.IGNORECASE,
-        ).strip(" ,-")
-        if value:
-            return "Bengaluru" if value.lower() == "bangalore" else value
-
-    for line in head.splitlines():
-        clean = _clean_text(line)
-        if not clean:
+    for line in lines[:8]:
+        if not (re.search(email_pattern, line, re.I) or re.search(phone_pattern, line)):
             continue
-        for city in COMMON_LOCATION_NAMES:
-            match = re.search(rf"\b{re.escape(city)}\b(?:\s*,\s*(?:India|IN))?", clean, flags=re.IGNORECASE)
-            if match:
-                found = match.group(0)
-                return "Bengaluru" if found.lower() == "bangalore" else found
+        location = canonical_location(line)
+        if location:
+            return location
+
+    # Unlabelled cities are accepted only in a short header without work-history cues.
+    for line in lines[:6]:
+        if re.search(r"\b(worked|working|project|client|employer|employment|experience|office|based at)\b", line, re.I):
+            continue
+        location = canonical_location(line)
+        if location and location != "India":
+            return location
     return ""
 
 
@@ -367,8 +349,7 @@ def _normalise_profile(profile: Dict[str, Any], raw_text: str) -> Dict[str, Any]
         result["primary_category"] = category
         result["domain"] = category
 
-    if not _clean_text(result.get("location")):
-        result["location"] = _extract_location(raw_text, result.get("email") or "", result.get("phone") or "")
+    result["location"] = _extract_location(raw_text, result.get("email") or "", result.get("phone") or "")
 
     if not _clean_text(result.get("technologies")) and skills:
         result["technologies"] = ", ".join(skills)

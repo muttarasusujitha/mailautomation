@@ -90,6 +90,22 @@ def test_explicit_resume_years_override_conflicting_model_experience():
     assert result['domain_experience'] == {'AWS': 5}
 
 
+def test_current_location_is_canonicalized_from_resume_evidence():
+    result = resume._normalise_profile(
+        {'name': 'Asha Rao', 'location': 'Chennai'},
+        'Asha Rao\nLocation: Bangalore, Karnataka, India\n8 years experience\nAWS trainer',
+    )
+    assert result['location'] == 'Bengaluru'
+
+
+def test_employer_city_and_model_guess_do_not_become_trainer_location():
+    result = resume._normalise_profile(
+        {'name': 'Asha Rao', 'location': 'Chennai'},
+        'Asha Rao\n8 years experience\nWorked at Pune office on AWS projects',
+    )
+    assert result['location'] == ''
+
+
 def test_openai_resume_extraction_is_used_when_configured(monkeypatch):
     class FakeResponses:
         async def create(self, **kwargs):
