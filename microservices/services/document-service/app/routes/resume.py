@@ -173,6 +173,12 @@ def _has_skill_alias(text: str, alias: str) -> bool:
     return re.search(pattern, text, re.IGNORECASE) is not None
 
 
+def _has_keyword(text: str, keyword: str) -> bool:
+    """Match category keywords as words so terms like `go` don't match `Google`."""
+    pattern = rf"(?<![a-z0-9]){re.escape(keyword.lower())}(?![a-z0-9])"
+    return re.search(pattern, text.lower()) is not None
+
+
 def _detected_skills_from_text(text: str) -> List[str]:
     lower = text.lower()
     matches = [
@@ -250,14 +256,14 @@ def _infer_category(skills: List[str], text: str, current: Any = "") -> str:
         return current_text
 
     haystack = f"{' '.join(skills)} {text}".lower()
-    has_frontend = any(keyword in haystack for keyword in ["react", "angular", "vue", "javascript", "typescript", "html", "css"])
-    has_backend = any(keyword in haystack for keyword in ["python", "java", "node", "django", "flask", "fastapi", "spring boot", "api"])
+    has_frontend = any(_has_keyword(haystack, keyword) for keyword in ["react", "angular", "vue", "javascript", "typescript", "html", "css"])
+    has_backend = any(_has_keyword(haystack, keyword) for keyword in ["python", "java", "node", "django", "flask", "fastapi", "spring boot", "api"])
     if has_frontend and has_backend:
         return "Full Stack"
 
     matches = []
     for category, keywords in CATEGORY_RULES:
-        count = sum(1 for keyword in keywords if keyword in haystack)
+        count = sum(1 for keyword in keywords if _has_keyword(haystack, keyword))
         if count:
             matches.append((count, category))
     if matches:
@@ -317,8 +323,12 @@ def _normalise_profile(profile: Dict[str, Any], raw_text: str) -> Dict[str, Any]
     if title and not _clean_text(result.get("role_designation")):
         result["role_designation"] = title
 
+    source_skills = [
+        skill for skill in _clean_list(result.get("skills"))
+        if _has_skill_alias(raw_text[:50000], skill)
+    ]
     skills = _unique_list(
-        _clean_list(result.get("skills"))
+        source_skills
         + _detected_skills_from_text(" ".join([
             raw_text[:50000],
             _clean_text(result.get("name")),
@@ -534,6 +544,16 @@ async def upload_resume(
     if not profile.get("name"):
         profile = _regex_profile(raw_text, file.filename or "resume")
     else:
+        # AI providers sometimes return partial profiles. Backfill missing
+        # basic fields from deterministic extraction when the source supports it.
+        fallback = _regex_profile(raw_text, file.filename or "resume")
+        for key in ("location", "experience_years", "experience_raw", "role_designation"):
+            if not _clean_text(profile.get(key)) and _clean_text(fallback.get(key)):
+                profile[key] = fallback[key]
+        # Keep identity contact data only when it appears in the resume text.
+        profile["email"] = fallback.get("email", "")
+        profile["phone"] = fallback.get("phone", "")
+        profile["skills"] = _clean_list(profile.get("skills")) + _clean_list(fallback.get("skills"))
         profile["extraction_method"] = extraction_method
         profile["needs_review"] = True
     profile = _normalise_profile(profile, raw_text)
