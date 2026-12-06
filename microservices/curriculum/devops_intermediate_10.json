@@ -1,0 +1,521 @@
+[
+  {
+    "day": 1,
+    "topic": "Trunk-Based Development with Short-Lived Branches",
+    "subtopics": [
+      "Short-lived branches",
+      "Small pull requests",
+      "Merge queues"
+    ],
+    "tools": [
+      "Git",
+      "GitHub CLI"
+    ],
+    "lab_task": "Split a large change into small pull requests and merge them through a queue.",
+    "deliverable": "Branch-age report before and after, merge queue rule and three queued merges",
+    "learning_objectives": [
+      "Find branches in the orders-api repository that break the one-day lifetime target and split a large change into stacked pull requests",
+      "Compute the median hours to merge and median changed lines of the last 100 merged pull requests from the GitHub API",
+      "Turn on a merge queue for main that tests every queued pull request on top of the ones ahead of it",
+      "Land a large change to orders-api behind an abstraction in small merges and show the improvement in the branch-age medians"
+    ],
+    "assessment": "Median time to merge in hours and median changed lines are printed",
+    "acceptance_checks": [
+      "Median time to merge in hours and median changed lines are printed",
+      "Three small pull requests merge in queue order.",
+      "A failing required check prevents a merge."
+    ],
+    "prerequisites": [
+      "Access to the course repository and the module tools: Git, GitHub CLI"
+    ],
+    "preparation_requirements": [
+      "Run the starting fixture and verify access to Git, GitHub CLI."
+    ],
+    "minutes": 420,
+    "delivery_steps": [
+      {
+        "activity": "Demonstrate short-lived branches and small pull requests.",
+        "evidence": "Explain how merge queues affects the workflow.",
+        "minutes": 120
+      },
+      {
+        "activity": "Split a large change into small pull requests and merge them through a queue.",
+        "evidence": "Branch-age report before and after, merge queue rule and three queued merges",
+        "minutes": 240
+      },
+      {
+        "activity": "Review the submitted evidence against the success criteria.",
+        "evidence": "Median time to merge in hours and median changed lines are printed",
+        "minutes": 60
+      }
+    ],
+    "content_quality_stage": "confirmed_trainer_agenda"
+  },
+  {
+    "day": 2,
+    "topic": "Feature Flags: Separating Deploy from Release",
+    "subtopics": [
+      "Release flags and kill switches",
+      "Percentage rollouts",
+      "Testing both flag states"
+    ],
+    "tools": [
+      "OpenFeature",
+      "flagd",
+      "pytest"
+    ],
+    "lab_task": "Roll out a feature to a fraction of users and measure how many receive it.",
+    "deliverable": "flags.json, flag-aware code, tests for both states and the measured rollout share",
+    "learning_objectives": [
+      "Classify the flags orders-api needs by type and give each an owner, safe default and expiry date",
+      "Evaluate the new-checkout flag in orders-api through OpenFeature and a flagd container",
+      "Release new-checkout to about 20 percent of users with a fractional rule and measure the share that reaches the new path",
+      "Prove in CI that both flag states work and that orders-api falls back to the safe default when flagd is unavailable"
+    ],
+    "assessment": "About 200 requests, within plus or minus 40, take the new checkout path",
+    "acceptance_checks": [
+      "About 200 requests, within plus or minus 40, take the new checkout path",
+      "Tests pass with the release flag both enabled and disabled.",
+      "Turning the flag off restores the previous response."
+    ],
+    "prerequisites": [
+      "Access to the course repository and the module tools: OpenFeature, flagd, pytest"
+    ],
+    "preparation_requirements": [
+      "Run the starting fixture and verify access to OpenFeature, flagd, pytest."
+    ],
+    "minutes": 420,
+    "delivery_steps": [
+      {
+        "activity": "Demonstrate release flags and kill switches and percentage rollouts.",
+        "evidence": "Explain how testing both flag states affects the workflow.",
+        "minutes": 120
+      },
+      {
+        "activity": "Roll out a feature to a fraction of users and measure how many receive it.",
+        "evidence": "flags.json, flag-aware code, tests for both states and the measured rollout share",
+        "minutes": 240
+      },
+      {
+        "activity": "Review the submitted evidence against the success criteria.",
+        "evidence": "About 200 requests, within plus or minus 40, take the new checkout path",
+        "minutes": 60
+      }
+    ],
+    "content_quality_stage": "confirmed_trainer_agenda"
+  },
+  {
+    "day": 3,
+    "topic": "Pipeline Design: Stages, Parallelism, Caching and Reuse",
+    "subtopics": [
+      "Fail-fast stage ordering",
+      "Parallel jobs",
+      "Caching and reusable workflows"
+    ],
+    "tools": [
+      "GitHub Actions",
+      "Docker Buildx"
+    ],
+    "lab_task": "Redesign a CI workflow and compare its runtime before and after caching.",
+    "deliverable": "Redesigned workflows, a job graph screenshot and a before-and-after timing table",
+    "learning_objectives": [
+      "Measure the current orders-api pipeline and set a feedback-time budget for each stage",
+      "Rebuild ci.yml so independent checks run in parallel, caches are reused and stale runs are cancelled",
+      "Move the image build into a reusable workflow used by both services and show the timing gain"
+    ],
+    "assessment": "The second run logs a cache hit for the pip cache key",
+    "acceptance_checks": [
+      "The second run logs a cache hit for the pip cache key",
+      "The cached run completes faster than the cold run.",
+      "A failed test prevents the publish job from starting."
+    ],
+    "prerequisites": [
+      "Access to the course repository and the module tools: GitHub Actions, Docker Buildx"
+    ],
+    "preparation_requirements": [
+      "Run the starting fixture and verify access to GitHub Actions, Docker Buildx."
+    ],
+    "minutes": 420,
+    "delivery_steps": [
+      {
+        "activity": "Demonstrate fail-fast stage ordering and parallel jobs.",
+        "evidence": "Explain how caching and reusable workflows affects the workflow.",
+        "minutes": 120
+      },
+      {
+        "activity": "Redesign a CI workflow and compare its runtime before and after caching.",
+        "evidence": "Redesigned workflows, a job graph screenshot and a before-and-after timing table",
+        "minutes": 240
+      },
+      {
+        "activity": "Review the submitted evidence against the success criteria.",
+        "evidence": "The second run logs a cache hit for the pip cache key",
+        "minutes": 60
+      }
+    ],
+    "content_quality_stage": "confirmed_trainer_agenda"
+  },
+  {
+    "day": 4,
+    "topic": "Quality Gates: Lint, Coverage Thresholds and Static Analysis",
+    "subtopics": [
+      "Lint and type checks",
+      "New-code coverage",
+      "Blocking quality gates"
+    ],
+    "tools": [
+      "GitHub Actions",
+      "SonarQube"
+    ],
+    "lab_task": "Configure a required check that blocks a pull request when new code falls below the coverage threshold.",
+    "deliverable": "Quality gate definition, scanner workflow step and a pull request blocked by the gate",
+    "learning_objectives": [
+      "Write a gate register for orders-api that names each gate's owner, threshold, type and the real problem it stops",
+      "Scan orders-api in SonarQube from CI with coverage imported",
+      "Block a pull request that adds untested code with a quality gate on new code",
+      "Fail the pipeline on lint errors and type errors in orders-api before tests run"
+    ],
+    "assessment": "Quality Gate status shows Passed with coverage imported",
+    "acceptance_checks": [
+      "Quality Gate status shows Passed with coverage imported",
+      "The baseline change passes all required checks.",
+      "A change below the new-code coverage threshold is blocked."
+    ],
+    "prerequisites": [
+      "Access to the course repository and the module tools: GitHub Actions, SonarQube"
+    ],
+    "preparation_requirements": [
+      "Run the starting fixture and verify access to GitHub Actions, SonarQube."
+    ],
+    "minutes": 420,
+    "delivery_steps": [
+      {
+        "activity": "Demonstrate lint and type checks and new-code coverage.",
+        "evidence": "Explain how blocking quality gates affects the workflow.",
+        "minutes": 120
+      },
+      {
+        "activity": "Configure a required check that blocks a pull request when new code falls below the coverage threshold.",
+        "evidence": "Quality gate definition, scanner workflow step and a pull request blocked by the gate",
+        "minutes": 240
+      },
+      {
+        "activity": "Review the submitted evidence against the success criteria.",
+        "evidence": "Quality Gate status shows Passed with coverage imported",
+        "minutes": 60
+      }
+    ],
+    "content_quality_stage": "confirmed_trainer_agenda"
+  },
+  {
+    "day": 5,
+    "topic": "Shift-Left Code Scanning with SAST in Pull Requests",
+    "subtopics": [
+      "CodeQL and Semgrep scans",
+      "Severity thresholds",
+      "Alert triage"
+    ],
+    "tools": [
+      "CodeQL",
+      "Semgrep"
+    ],
+    "lab_task": "Review a scan finding in a pull request, fix the flagged code and rerun the check.",
+    "deliverable": "CodeQL and Semgrep workflows, a custom rule file and a pull request showing found and fixed alerts",
+    "learning_objectives": [
+      "Run CodeQL on every orders-api pull request and read its alerts in the Security tab",
+      "Report Semgrep findings inline on pull requests and block merges only on high-severity alerts",
+      "Write a team rule that bans requests calls without a timeout, triage the alerts and fix both findings"
+    ],
+    "assessment": "Code scanning reports a SQL injection alert on the changed line",
+    "acceptance_checks": [
+      "Code scanning reports a SQL injection alert on the changed line",
+      "The scan finding identifies the file and rule for review.",
+      "A second scan confirms that the corrected finding has cleared."
+    ],
+    "prerequisites": [
+      "Access to the course repository and the module tools: CodeQL, Semgrep"
+    ],
+    "preparation_requirements": [
+      "Run the starting fixture and verify access to CodeQL, Semgrep."
+    ],
+    "minutes": 420,
+    "delivery_steps": [
+      {
+        "activity": "Demonstrate codeql and semgrep scans and severity thresholds.",
+        "evidence": "Explain how alert triage affects the workflow.",
+        "minutes": 120
+      },
+      {
+        "activity": "Review a scan finding in a pull request, fix the flagged code and rerun the check.",
+        "evidence": "CodeQL and Semgrep workflows, a custom rule file and a pull request showing found and fixed alerts",
+        "minutes": 240
+      },
+      {
+        "activity": "Review the submitted evidence against the success criteria.",
+        "evidence": "Code scanning reports a SQL injection alert on the changed line",
+        "minutes": 60
+      }
+    ],
+    "content_quality_stage": "confirmed_trainer_agenda"
+  },
+  {
+    "day": 6,
+    "topic": "Container Image Scanning and Hardened Base Images",
+    "subtopics": [
+      "Minimal base images",
+      "Multi-stage builds",
+      "Image scanning before push"
+    ],
+    "tools": [
+      "Docker",
+      "Trivy"
+    ],
+    "lab_task": "Harden a Docker image and compare the Trivy findings before and after the change.",
+    "deliverable": "Hardened Dockerfile, scan reports before and after and the gating and nightly workflows",
+    "learning_objectives": [
+      "Record how many high and critical vulnerabilities the current orders-api image has, with and without unfixed ones",
+      "Rebuild orders-api on a minimal Python base with no Hadolint warnings and fewer findings",
+      "Stop CI from pushing an orders-api image that has a fixable critical vulnerability",
+      "Find new CVEs in already-published orders-api and payments-api images every night"
+    ],
+    "assessment": "The hardened image shows fewer findings, with both counts recorded",
+    "acceptance_checks": [
+      "The hardened image shows fewer findings, with both counts recorded",
+      "The rebuilt image runs the same application smoke test.",
+      "The second scan shows which findings were removed."
+    ],
+    "prerequisites": [
+      "Access to the course repository and the module tools: Docker, Trivy"
+    ],
+    "preparation_requirements": [
+      "Run the starting fixture and verify access to Docker, Trivy."
+    ],
+    "minutes": 420,
+    "delivery_steps": [
+      {
+        "activity": "Demonstrate minimal base images and multi-stage builds.",
+        "evidence": "Explain how image scanning before push affects the workflow.",
+        "minutes": 120
+      },
+      {
+        "activity": "Harden a Docker image and compare the Trivy findings before and after the change.",
+        "evidence": "Hardened Dockerfile, scan reports before and after and the gating and nightly workflows",
+        "minutes": 240
+      },
+      {
+        "activity": "Review the submitted evidence against the success criteria.",
+        "evidence": "The hardened image shows fewer findings, with both counts recorded",
+        "minutes": 60
+      }
+    ],
+    "content_quality_stage": "confirmed_trainer_agenda"
+  },
+  {
+    "day": 7,
+    "topic": "Canary Releases with Metric-Based Analysis",
+    "subtopics": [
+      "Canary traffic weights",
+      "Error-rate and latency checks",
+      "Promotion and automatic abort"
+    ],
+    "tools": [
+      "Argo Rollouts",
+      "Prometheus"
+    ],
+    "lab_task": "Release a canary with Argo Rollouts and use Prometheus metrics to decide whether it proceeds.",
+    "deliverable": "Rollout and AnalysisTemplate manifests and recordings of a promoted and an aborted canary",
+    "learning_objectives": [
+      "Replace the orders-api Deployment with a Rollout that moves through 20, 50 and 100 percent with pauses",
+      "Write an AnalysisTemplate that fails when canary pods return more than 1 percent 5xx responses",
+      "Release a good orders-api version to 100 percent and watch a faulty version abort automatically",
+      "Hold a canary at an indefinite pause, promote it by hand and choose pause lengths from traffic volume"
+    ],
+    "assessment": "Status shows Healthy with the new revision at 100 percent",
+    "acceptance_checks": [
+      "Status shows Healthy with the new revision at 100 percent",
+      "A healthy canary advances after the metric check.",
+      "A failed latency check aborts the rollout."
+    ],
+    "prerequisites": [
+      "Access to the course repository and the module tools: Argo Rollouts, Prometheus"
+    ],
+    "preparation_requirements": [
+      "Run the starting fixture and verify access to Argo Rollouts, Prometheus."
+    ],
+    "minutes": 420,
+    "delivery_steps": [
+      {
+        "activity": "Demonstrate canary traffic weights and error-rate and latency checks.",
+        "evidence": "Explain how promotion and automatic abort affects the workflow.",
+        "minutes": 120
+      },
+      {
+        "activity": "Release a canary with Argo Rollouts and use Prometheus metrics to decide whether it proceeds.",
+        "evidence": "Rollout and AnalysisTemplate manifests and recordings of a promoted and an aborted canary",
+        "minutes": 240
+      },
+      {
+        "activity": "Review the submitted evidence against the success criteria.",
+        "evidence": "Status shows Healthy with the new revision at 100 percent",
+        "minutes": 60
+      }
+    ],
+    "content_quality_stage": "confirmed_trainer_agenda"
+  },
+  {
+    "day": 8,
+    "topic": "Infrastructure Pipelines: Plan on Pull Request, Apply on Merge",
+    "subtopics": [
+      "Terraform validation",
+      "Plan review on pull requests",
+      "Applying the approved plan"
+    ],
+    "tools": [
+      "Terraform",
+      "GitHub Actions"
+    ],
+    "lab_task": "Build a workflow that posts a Terraform plan for review and applies that saved plan after merge.",
+    "deliverable": "Infrastructure workflow, a pull request with a plan comment and a drift-check run",
+    "learning_objectives": [
+      "Write Terraform for an orders artifacts bucket against LocalStack with separate state for dev and prod",
+      "Show the Terraform plan for every infrastructure pull request as a comment",
+      "Apply on merge exactly the plan an approver reviewed, with locked state and no parallel applies",
+      "Detect manual changes to the orders bucket every night"
+    ],
+    "assessment": "A bot comment shows Plan: 1 to add, 0 to change, 0 to destroy.",
+    "acceptance_checks": [
+      "A bot comment shows Plan: 1 to add, 0 to change, 0 to destroy.",
+      "The pull request shows a saved plan without applying it.",
+      "The merged workflow applies the same reviewed plan."
+    ],
+    "prerequisites": [
+      "Access to the course repository and the module tools: Terraform, GitHub Actions"
+    ],
+    "preparation_requirements": [
+      "Run the starting fixture and verify access to Terraform, GitHub Actions."
+    ],
+    "minutes": 420,
+    "delivery_steps": [
+      {
+        "activity": "Demonstrate terraform validation and plan review on pull requests.",
+        "evidence": "Explain how applying the approved plan affects the workflow.",
+        "minutes": 120
+      },
+      {
+        "activity": "Build a workflow that posts a Terraform plan for review and applies that saved plan after merge.",
+        "evidence": "Infrastructure workflow, a pull request with a plan comment and a drift-check run",
+        "minutes": 240
+      },
+      {
+        "activity": "Review the submitted evidence against the success criteria.",
+        "evidence": "A bot comment shows Plan: 1 to add, 0 to change, 0 to destroy.",
+        "minutes": 60
+      }
+    ],
+    "content_quality_stage": "confirmed_trainer_agenda"
+  },
+  {
+    "day": 9,
+    "topic": "Observability-Driven Releases: Release Markers and SLO Gates",
+    "subtopics": [
+      "Grafana release markers",
+      "Latency by version",
+      "SLO-based rollback decisions"
+    ],
+    "tools": [
+      "Grafana",
+      "Prometheus"
+    ],
+    "lab_task": "Annotate a deployment in Grafana and use its service-level objective to decide whether to roll back.",
+    "deliverable": "Annotated dashboard, the verification script and two release runs with their SLO results",
+    "learning_objectives": [
+      "Tag orders-api metrics and traces with the running version so old and new versions can be compared",
+      "Mark every orders-api release on Grafana dashboards and check the remaining error budget before deploying",
+      "Fail a release job when orders-api breaks the 99 percent success or 300 ms p95 SLO in the ten minutes after deploy"
+    ],
+    "assessment": "An annotation with the version and commit SHA appears at the deploy time",
+    "acceptance_checks": [
+      "An annotation with the version and commit SHA appears at the deploy time",
+      "The dashboard distinguishes latency by release version.",
+      "The verification run records a rollback decision for a breached objective."
+    ],
+    "prerequisites": [
+      "Access to the course repository and the module tools: Grafana, Prometheus"
+    ],
+    "preparation_requirements": [
+      "Run the starting fixture and verify access to Grafana, Prometheus."
+    ],
+    "minutes": 420,
+    "delivery_steps": [
+      {
+        "activity": "Demonstrate grafana release markers and latency by version.",
+        "evidence": "Explain how slo-based rollback decisions affects the workflow.",
+        "minutes": 120
+      },
+      {
+        "activity": "Annotate a deployment in Grafana and use its service-level objective to decide whether to roll back.",
+        "evidence": "Annotated dashboard, the verification script and two release runs with their SLO results",
+        "minutes": 240
+      },
+      {
+        "activity": "Review the submitted evidence against the success criteria.",
+        "evidence": "An annotation with the version and commit SHA appears at the deploy time",
+        "minutes": 60
+      }
+    ],
+    "content_quality_stage": "confirmed_trainer_agenda"
+  },
+  {
+    "day": 10,
+    "topic": "Intermediate Capstone: Secure GitOps Delivery Pipeline with Canary Releases",
+    "subtopics": [
+      "CI quality and security checks",
+      "GitOps promotion by image digest",
+      "Canary release evidence"
+    ],
+    "tools": [
+      "GitHub Actions",
+      "Argo CD",
+      "Argo Rollouts"
+    ],
+    "lab_task": "Demonstrate a GitOps release and show the recorded evidence for an automatic canary abort.",
+    "deliverable": "Working pipeline and GitOps repositories, a recorded canary abort, DORA report and a 10-minute demo",
+    "learning_objectives": [
+      "Plan the delivery flow for a new orders-api feature from flagged commit to prod canary and record baseline DORA metrics",
+      "Build the full pipeline so a merged feature pull request reaches prod through Argo CD and the canary steps with no manual kubectl",
+      "Prove the delivery flow stops a faulty release and a non-compliant infrastructure change",
+      "Present the delivery flow, the before-and-after DORA metrics and a short postmortem of the aborted canary in 10 minutes"
+    ],
+    "assessment": "All gates pass and the digest reaches prod through the canary steps without manual kubectl commands",
+    "acceptance_checks": [
+      "All gates pass and the digest reaches prod through the canary steps without manual kubectl commands",
+      "The pipeline promotes the tested image digest.",
+      "The capstone evidence includes the abort event and the restored stable revision."
+    ],
+    "prerequisites": [
+      "Access to the course repository and the module tools: GitHub Actions, Argo CD, Argo Rollouts"
+    ],
+    "preparation_requirements": [
+      "Run the starting fixture and verify access to GitHub Actions, Argo CD, Argo Rollouts."
+    ],
+    "minutes": 420,
+    "delivery_steps": [
+      {
+        "activity": "Demonstrate ci quality and security checks and gitops promotion by image digest.",
+        "evidence": "Explain how canary release evidence affects the workflow.",
+        "minutes": 120
+      },
+      {
+        "activity": "Demonstrate a GitOps release and show the recorded evidence for an automatic canary abort.",
+        "evidence": "Working pipeline and GitOps repositories, a recorded canary abort, DORA report and a 10-minute demo",
+        "minutes": 240
+      },
+      {
+        "activity": "Review the submitted evidence against the success criteria.",
+        "evidence": "All gates pass and the digest reaches prod through the canary steps without manual kubectl commands",
+        "minutes": 60
+      }
+    ],
+    "content_quality_stage": "confirmed_trainer_agenda"
+  }
+]
