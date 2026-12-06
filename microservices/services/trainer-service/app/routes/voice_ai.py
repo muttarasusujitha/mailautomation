@@ -76,6 +76,10 @@ def _extract_skills(text: str) -> List[str]:
 
 
 def _extract_location(text: str) -> str:
+    # Speech recognition can transcribe the city name Pune as "pony". Treat it
+    # as Pune only when it is spoken as a location after a location preposition.
+    if _contains_word(text, "pony") and re.search(r"\b(?:from|in|near|at)\s+pony\b", text, re.I):
+        return "Pune"
     for location in LOCATIONS:
         if _contains_word(text, location.lower()):
             if location == "Bangalore":

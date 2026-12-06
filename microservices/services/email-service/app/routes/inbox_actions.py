@@ -153,7 +153,7 @@ HIDDEN_DEFAULT_SENDER_REGEX = (
     r"recommendationnc|onlinecourses|@linkedin\.com$|@naukri\.com$|"
     r"@googlemail\.com$|@alison\.com$|@reliancedigital\.in$|@nptel\.iitm\.ac\.in$"
 )
-HIDDEN_DEFAULT_CATEGORIES = ["bounce", "system", "newsletter", "marketing", "job_alert"]
+HIDDEN_DEFAULT_CATEGORIES = ["bounce", "system", "system_notification", "newsletter", "marketing", "job_alert"]
 CLIENT_REQUEST_SIGNAL = {
     "$or": [
         {"extracted.is_training_request": True},
