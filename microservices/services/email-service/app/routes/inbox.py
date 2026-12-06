@@ -36,6 +36,7 @@ from app.calendar_client import (
 )
 from shared.database.service import get_db
 from shared.trainer_identity import linkedin_profile_url
+from shared.trainer_certifications import extract_certification_requirements
 from app.gmail_client import check_gmail_api_replies, check_imap_replies, generate_message_id, send_email_async
 from app.routes.templates import (
     GenericSimpleRequest,
@@ -2564,6 +2565,9 @@ def _extract_requirement_from_email(subject: str, body: str, sender_email: str =
     business_challenges = _field_block_value(text, ["Business Challenges", "Client Challenges", "Current Challenges", "Pain Points"])
     topics = _field_block_value(text, ["Topics to be Covered", "Topics", "Tools", "Scope", "Scope of the delivery", "Table of Content", "TOC"])
     requested_skills = _extract_required_scope_skills(subject, field_body, technology, topics)
+    certification_requirements = extract_certification_requirements(
+        f"{subject}\n{latest_body_text or body_text}"
+    )
 
     participants = None
     participant_text = _field_value(text, [
@@ -2750,6 +2754,7 @@ def _extract_requirement_from_email(subject: str, body: str, sender_email: str =
         "technology": technology,
         "domain": technology,
         "required_skills": requested_skills,
+        **certification_requirements,
         "requested_topics": requested_skills[1:],
         "mode": mode,
         "location": location,
@@ -2839,6 +2844,9 @@ def _merge_existing_requirement_context(
         "technology",
         "domain",
         "required_skills",
+        "required_certifications",
+        "preferred_certifications",
+        "certification_required",
         "mode",
         "delivery_mode",
         "audience_level",
@@ -2872,6 +2880,13 @@ def _merge_existing_requirement_context(
             previous_value = previous.get(field)
             if previous_value not in (None, "", []):
                 merged[field] = previous_value
+
+    # Keep previously extracted credentials when a follow-up email omits them.
+    for field in ("required_certifications", "preferred_certifications"):
+        merged[field] = _merge_unique_detail_values(previous.get(field), merged.get(field))
+    merged["certification_required"] = bool(
+        previous.get("certification_required") or merged.get("certification_required")
+    )
 
     # A client may add a ToC, lab-cost, or other request in a later reply.
     # Retain the entire thread's requested deliverables rather than replacing
@@ -2929,6 +2944,9 @@ async def _merge_requirement_record_context(
         "technology": "technology_needed",
         "domain": "domain",
         "required_skills": "required_skills",
+        "required_certifications": "required_certifications",
+        "preferred_certifications": "preferred_certifications",
+        "certification_required": "certification_required",
         "mode": "mode",
         "delivery_mode": "mode",
         "audience_level": "audience_level",
@@ -12128,6 +12146,9 @@ def _requirement_payload_from_email(email_doc: Dict[str, Any], extracted: Dict[s
         "technology_needed": technology,
         "domain": technology,
         "required_skills": extracted.get("required_skills") or [technology],
+        "required_certifications": extracted.get("required_certifications") or [],
+        "preferred_certifications": extracted.get("preferred_certifications") or [],
+        "certification_required": bool(extracted.get("certification_required")),
         "mode": extracted.get("mode"),
         "location": extracted.get("location") or extracted.get("preferred_location"),
         "preferred_location": extracted.get("preferred_location") or extracted.get("location"),

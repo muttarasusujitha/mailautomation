@@ -21,6 +21,7 @@ from shared.object_storage import download_bytes
 from shared.generation_mode import application_ai_enabled
 from shared.trainer_identity import linkedin_profile_url
 from shared.trainer_documents import document_request_text, requested_documents, matching_document, requires_issuer_check
+from shared.trainer_certifications import certification_matches, trainer_certification_evidence
 from app.config import get_settings
 from app.toc_pdf_template import build_toc_html
 
@@ -1957,9 +1958,23 @@ def _score_trainer(trainer: Dict[str, Any], requirement: Dict[str, Any]) -> Opti
         + _as_list(requirement.get("custom_topics"))
     ))
     preferred_skills = _as_list(requirement.get("preferred_skills"))
+    required_certifications = _as_list(requirement.get("required_certifications"))
+    preferred_certifications = _as_list(requirement.get("preferred_certifications"))
     required_terms = [term for term in [technology, *required_skills] if term]
 
     profile = _profile_text(trainer)
+    certification_evidence = trainer_certification_evidence(trainer)
+    matched_required_certifications = [
+        cert for cert in required_certifications if certification_matches(cert, certification_evidence)
+    ]
+    matched_preferred_certifications = [
+        cert for cert in preferred_certifications if certification_matches(cert, certification_evidence)
+    ]
+    certification_required = bool(requirement.get("certification_required"))
+    if len(matched_required_certifications) != len(required_certifications):
+        return None
+    if certification_required and not certification_evidence:
+        return None
     category = _category_text(trainer)
     score = 0.0
     breakdown: Dict[str, Any] = {}
@@ -1986,6 +2001,8 @@ def _score_trainer(trainer: Dict[str, Any], requirement: Dict[str, Any]) -> Opti
     breakdown["skills"] = round(skill_score, 2)
     breakdown["matched_required_skills"] = required_matches
     breakdown["matched_preferred_skills"] = preferred_matches
+    breakdown["matched_required_certifications"] = matched_required_certifications
+    breakdown["matched_preferred_certifications"] = matched_preferred_certifications
 
     min_exp = _safe_float(requirement.get("min_experience_years"), 0.0)
     exp = _trainer_experience(trainer)
@@ -1998,6 +2015,10 @@ def _score_trainer(trainer: Dict[str, Any], requirement: Dict[str, Any]) -> Opti
         return None
     if len(required_matches) != len(required_skills):
         return None
+    cert_preference_score = min(4.0, 2.0 * len(matched_preferred_certifications))
+    score += cert_preference_score
+    breakdown["preferred_certifications"] = cert_preference_score
+    breakdown["certification_required"] = certification_required
     exp_score = 15.0 if min_exp and exp >= min_exp else min(exp * 1.5, 15.0)
     score += exp_score
     breakdown["experience"] = round(exp_score, 2)

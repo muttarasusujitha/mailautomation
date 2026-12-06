@@ -572,21 +572,21 @@ def _score_trainer(trainer: Dict[str, Any], requirement: Dict[str, Any]) -> Opti
     ))
     preferred_skills = _as_list(requirement.get("preferred_skills"))
     required_certifications = _as_list(requirement.get("required_certifications"))
+    preferred_certifications = _as_list(requirement.get("preferred_certifications"))
     required_terms = [term for term in [technology, *required_skills] if term]
 
     profile = _profile_text(trainer)
-    matched_certifications: List[str] = []
-    if required_certifications:
-        certification_evidence = _norm([
-            trainer.get("certifications"),
-            trainer.get("certification"),
-            trainer.get("certificates"),
-            trainer.get("licenses"),
-            trainer.get("summary"),
-            trainer.get("combined_text", "")[:8000] if isinstance(trainer.get("combined_text"), str) else "",
-            trainer.get("resume", "")[:5000] if isinstance(trainer.get("resume"), str) else "",
-        ])
-        matched_certifications = _term_matches(required_certifications, certification_evidence)
+    from shared.trainer_certifications import certification_matches, trainer_certification_evidence
+    certification_evidence = trainer_certification_evidence(trainer)
+    matched_certifications = [
+        cert for cert in required_certifications if certification_matches(cert, certification_evidence)
+    ]
+    matched_preferred_certifications = [
+        cert for cert in preferred_certifications if certification_matches(cert, certification_evidence)
+    ]
+    certification_required = bool(requirement.get("certification_required"))
+    if certification_required and not certification_evidence:
+        return None
     category = _category_text(trainer)
     score = 0.0
     breakdown: Dict[str, Any] = {}
@@ -621,6 +621,7 @@ def _score_trainer(trainer: Dict[str, Any], requirement: Dict[str, Any]) -> Opti
     breakdown["matched_required_skills"] = required_matches
     breakdown["matched_preferred_skills"] = preferred_matches
     breakdown["matched_required_certifications"] = matched_certifications
+    breakdown["matched_preferred_certifications"] = matched_preferred_certifications
 
     min_exp = _safe_float(requirement.get("min_experience_years"), 0.0)
     exp = _trainer_experience(trainer)
@@ -635,6 +636,10 @@ def _score_trainer(trainer: Dict[str, Any], requirement: Dict[str, Any]) -> Opti
         return None
     if len(matched_certifications) != len(required_certifications):
         return None
+    certification_preference_score = min(4.0, 2.0 * len(matched_preferred_certifications))
+    score += certification_preference_score
+    breakdown["preferred_certifications"] = certification_preference_score
+    breakdown["certification_required"] = certification_required
     if min_exp > 0:
         exp_score = 15.0 if exp >= min_exp else 10.0 * (exp / max(min_exp, 1.0))
     else:
@@ -702,6 +707,8 @@ def _normalise_requirement_payload(payload: Dict[str, Any], existing: Optional[D
     data["required_skills"] = _as_list(data.get("required_skills") or data.get("skills") or [technology])
     data["preferred_skills"] = _as_list(data.get("preferred_skills"))
     data["required_certifications"] = _as_list(data.get("required_certifications"))
+    data["preferred_certifications"] = _as_list(data.get("preferred_certifications"))
+    data["certification_required"] = bool(data.get("certification_required", False))
     data["client_name"] = _clean(data.get("client_name") or data.get("client_company"))
     data["client_company"] = _clean(data.get("client_company") or data.get("client_name"))
     data["client_email"] = _clean(data.get("client_email"))

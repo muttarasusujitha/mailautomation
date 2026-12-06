@@ -300,6 +300,10 @@ def _profile_score(profile: Dict[str, Any]) -> int:
 
 def _normalise_profile(profile: Dict[str, Any], raw_text: str) -> Dict[str, Any]:
     result = dict(profile or {})
+    # Credential fields produced by the model are claims, not evidence. Keep
+    # only credentials that can be found in the source resume itself.
+    from shared.trainer_certifications import extract_resume_certifications
+    result["certifications"] = extract_resume_certifications(raw_text)
     from shared.trainer_identity import linkedin_profile_url
     # Identity URLs are extracted from source evidence, never accepted from AI.
     source_text = re.sub(r"(?<![\w/.-])((?:www\.)?linkedin\.com/(?:in|pub)/)", r"https://\1", raw_text, flags=re.I)
@@ -384,6 +388,7 @@ def _normalise_profile(profile: Dict[str, Any], raw_text: str) -> Dict[str, Any]
 
 
 def _regex_profile(text: str, filename: str) -> Dict[str, Any]:
+    from shared.trainer_certifications import extract_resume_certifications
     email_m = re.search(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", text[:12000])
     phone_m = re.search(r"\+?\d[\d ().-]{8,20}\d", text[:12000])
     li_m = re.search(r"(?:https?://)?(?:www\.)?linkedin\.com/in/[^\s,;)>]{1,120}", text[:12000], re.IGNORECASE)
@@ -432,6 +437,7 @@ def _regex_profile(text: str, filename: str) -> Dict[str, Any]:
         "experience_raw": f"{parsed_experience:g} years (resume text)" if parsed_experience is not None else "",
         "role_designation": title,
         "skills": skills,
+        "certifications": extract_resume_certifications(text),
         "extraction_method": "regex_fallback",
         "needs_review": True,
     }
