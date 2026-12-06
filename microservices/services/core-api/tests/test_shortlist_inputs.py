@@ -1,4 +1,5 @@
 from app.routes.requirements import _normalise_requirement_payload, _score_trainer
+from shared.trainer_location import locations_match
 
 
 def test_experience_and_location_cannot_qualify_unrelated_trainer():
@@ -58,6 +59,27 @@ def test_shortlist_trusts_resume_over_conflicting_stored_years():
         'required_skills': ['Docker', 'Kubernetes'],
         'min_experience_years': 5,
     }) is None
+
+
+def test_shortlist_requires_minimum_experience_and_requested_location():
+    requirement = {
+        'technology_needed': 'DevOps',
+        'required_skills': ['Docker'],
+        'min_experience_years': 5,
+        'preferred_location': 'Bengaluru',
+    }
+    trainer = {
+        'technology_category': 'DevOps',
+        'skills': ['Docker'],
+        'experience_years': 5,
+        'location': 'Bangalore, Karnataka, India',
+    }
+    assert _score_trainer(trainer, requirement) is not None
+    assert _score_trainer({**trainer, 'experience_years': 4}, requirement) is None
+    assert _score_trainer({**trainer, 'location': 'Pune'}, requirement) is None
+    assert _score_trainer({**trainer, 'location': ''}, requirement) is None
+    assert not locations_match('Delhi, India', 'Bengaluru, Karnataka, India')
+    assert locations_match('Bengaluru', 'Bangalore, Karnataka, India')
 
 
 def test_client_proposal_wording_beats_tentative_schedule_details():

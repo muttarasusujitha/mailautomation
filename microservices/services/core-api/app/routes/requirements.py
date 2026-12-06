@@ -643,10 +643,13 @@ def _score_trainer(trainer: Dict[str, Any], requirement: Dict[str, Any]) -> Opti
     breakdown["experience"] = round(exp_score, 2)
 
     preferred_location = _clean(requirement.get("preferred_location") or requirement.get("location"))
-    trainer_location = _clean(trainer.get("location"))
+    trainer_location = _clean(trainer.get("location") or trainer.get("current_location") or trainer.get("base_location"))
     location_score = 0.0
-    if preferred_location and trainer_location:
-        location_score = 10.0 if _norm(preferred_location) in _norm(trainer_location) else 0.0
+    if preferred_location:
+        from shared.trainer_location import locations_match
+        if not locations_match(preferred_location, trainer_location):
+            return None
+        location_score = 10.0
     score += location_score
     breakdown["location"] = round(location_score, 2)
 

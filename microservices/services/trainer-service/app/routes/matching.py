@@ -54,7 +54,11 @@ def _score_trainer(
             return 0
     score += min(experience * 1.5, 15.0)
 
-    if location and location.lower() in str(trainer.get("location") or "").lower():
+    if location:
+        from shared.trainer_location import locations_match
+        candidate_location = trainer.get("location") or trainer.get("current_location") or trainer.get("base_location")
+        if not locations_match(location, candidate_location):
+            return 0.0
         score += 5.0
 
     rank = number(trainer.get("resume_rank_score"), 100)

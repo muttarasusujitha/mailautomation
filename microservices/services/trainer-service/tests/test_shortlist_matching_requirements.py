@@ -1,4 +1,4 @@
-from app.routes.shortlists import _location_balanced_trainers, _score_trainer
+from app.routes.shortlists import _location_filtered_trainers, _score_trainer
 
 
 def test_shortlist_requires_minimum_experience_and_every_required_topic():
@@ -16,6 +16,25 @@ def test_shortlist_requires_minimum_experience_and_every_required_topic():
     assert _score_trainer(trainer, requirement) is not None
     assert _score_trainer({**trainer, "experience_years": 4}, requirement) is None
     assert _score_trainer({**trainer, "skills": ["Docker"]}, requirement) is None
+
+
+def test_shortlist_requires_requested_location_and_minimum_experience():
+    requirement = {
+        "technology_needed": "DevOps",
+        "required_skills": ["Docker", "Kubernetes"],
+        "min_experience_years": 5,
+        "preferred_location": "Bengaluru",
+    }
+    trainer = {
+        "technology_category": "DevOps",
+        "skills": ["Docker", "Kubernetes"],
+        "experience_years": 5,
+        "location": "Bangalore, Karnataka, India",
+    }
+    assert _score_trainer(trainer, requirement) is not None
+    assert _score_trainer({**trainer, "experience_years": 4}, requirement) is None
+    assert _score_trainer({**trainer, "location": "Pune"}, requirement) is None
+    assert _score_trainer({**trainer, "location": ""}, requirement) is None
 
 
 def test_shortlist_uses_resume_experience_when_parsed_number_is_zero():
@@ -48,7 +67,7 @@ def test_shortlist_excludes_resume_below_minimum_despite_higher_stored_number():
     }) is None
 
 
-def test_shortlist_uses_five_local_and_five_other_location_trainers():
+def test_location_filter_returns_only_trainers_in_requested_city():
     local = [
         {"trainer_id": f"L{index}", "location": "Bengaluru", "match_score": 100 - index}
         for index in range(7)
@@ -57,19 +76,18 @@ def test_shortlist_uses_five_local_and_five_other_location_trainers():
         {"trainer_id": f"O{index}", "location": "Chennai", "match_score": 90 - index}
         for index in range(7)
     ]
-    chosen = _location_balanced_trainers(local + other, "Bengaluru")
+    chosen = _location_filtered_trainers(local + other, "Bengaluru")
 
-    assert len(chosen) == 10
-    assert [trainer["trainer_id"] for trainer in chosen[:5]] == ["L0", "L1", "L2", "L3", "L4"]
-    assert [trainer["trainer_id"] for trainer in chosen[5:]] == ["O0", "O1", "O2", "O3", "O4"]
+    assert len(chosen) == 7
+    assert [trainer["trainer_id"] for trainer in chosen] == [f"L{index}" for index in range(7)]
 
 
-def test_shortlist_fills_missing_local_places_with_other_qualified_trainers():
+def test_location_filter_does_not_fill_missing_local_results_with_other_cities():
     scored = [
         {"trainer_id": "L1", "current_location": "Bengaluru"},
         *[{"trainer_id": f"O{index}", "location": "Chennai"} for index in range(9)],
     ]
-    chosen = _location_balanced_trainers(scored, "Bengaluru")
+    chosen = _location_filtered_trainers(scored, "Bengaluru")
 
-    assert len(chosen) == 10
-    assert sum(trainer["trainer_id"].startswith("L") for trainer in chosen) == 1
+    assert len(chosen) == 1
+    assert chosen[0]["trainer_id"] == "L1"
