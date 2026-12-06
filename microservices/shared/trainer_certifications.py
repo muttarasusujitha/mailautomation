@@ -47,6 +47,18 @@ def _clean_credential(value: str) -> str:
     value = re.sub(r"\s*\([^)]*\)\s*$", "", value)
     return value.strip(" ,.;:")
 
+
+def _canonical_credential(value: str) -> str:
+    normalized = re.sub(r"[^a-z0-9+#]+", " ", value.lower()).strip()
+    for canonical, aliases in _CERTIFICATION_CATALOG.items():
+        if any(
+            normalized == re.sub(r"[^a-z0-9+#]+", " ", option.lower()).strip()
+            for option in (canonical, *aliases)
+        ):
+            return canonical
+    return value.strip()
+
+
 def extract_resume_certifications(text: object) -> List[str]:
     """Extract awarded credentials from a resume certification/license section."""
     lines = str(text or "").splitlines()
@@ -134,7 +146,7 @@ def extract_certification_requirements(text: object) -> Dict[str, Any]:
         clean = re.sub(r"\b(?:certifications?|certificates?|credentials?)\b", "", value, flags=re.I)
         clean = re.sub(r"\b(?:required|required\s+for|mandatory|preferred|preferable|preferred\s+qualification)\b", "", clean, flags=re.I)
         for item in re.split(r"\s*(?:,|;|/|\band\b|\bor\b)\s*", clean):
-            item = item.strip(" .:-–—")
+            item = item.strip(" .:-\u2013\u2014")
             normalized_item = re.sub(r"[^a-z0-9+#]+", " ", item.lower()).strip()
             canonical = next(
                 (
