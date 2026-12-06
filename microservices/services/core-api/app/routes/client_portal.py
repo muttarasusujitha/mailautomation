@@ -14,6 +14,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, Field
 from pymongo.errors import DuplicateKeyError
 from shared.database.service import get_db
+from shared.trainer_certifications import extract_certification_requirements
 from app.config import get_settings
 from app.routes.requirements import _build_shortlist_for_requirement, _normalise_requirement_payload
 from shared.client_communication import client_communication_signal
@@ -67,6 +68,9 @@ class ClientRequest(BaseModel):
     request_text: str = Field(min_length=20, max_length=12000)
     domain: str = Field(default='', max_length=120)
     required_skills: list[str] = Field(default_factory=list, max_length=30)
+    required_certifications: list[str] = Field(default_factory=list, max_length=20)
+    preferred_certifications: list[str] = Field(default_factory=list, max_length=20)
+    certification_required: bool = False
     min_experience_years: int = Field(default=0, ge=0, le=70)
     duration_days: Optional[int] = Field(default=None, ge=1, le=365)
     participant_count: Optional[int] = Field(default=None, ge=1, le=100000)
@@ -118,6 +122,7 @@ def _date_from_text(text):
 
 def parse_client_request_text(text):
     normalized = re.sub(r'\r', '', text).strip()
+    certification_requirements = extract_certification_requirements(normalized)
     domain_match = re.search(r'^\s*domain\s*:\s*(.+?)\s*$', normalized, re.I | re.M)
     domain = domain_match.group(1).strip(' .') if domain_match else ''
     if not domain:
@@ -149,6 +154,7 @@ def parse_client_request_text(text):
     return {
         'domain': domain,
         'required_skills': skills,
+        **certification_requirements,
         'duration_days': duration,
         'timeline_start': start,
         'delivery_mode': mode,
@@ -283,6 +289,9 @@ async def create_client_request(payload: ClientRequest, x_authenticated_user_id:
         'requirement_id': req_id,
         'title': f'{domain} Trainer', 'technology_needed': domain, 'domain': domain,
         'required_skills': skills, 'preferred_skills': [],
+        'required_certifications': payload.required_certifications,
+        'preferred_certifications': payload.preferred_certifications,
+        'certification_required': payload.certification_required,
         'min_experience_years': payload.min_experience_years,
         'duration_days': payload.duration_days,
         'participant_count': payload.participant_count,
