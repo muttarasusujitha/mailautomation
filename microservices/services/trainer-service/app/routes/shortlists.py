@@ -4563,6 +4563,12 @@ async def send_shortlist_mail(
                 elif payload.mail_type in ("mail1", "first") and payload.requirement_id:
                     base_key = f"trainer-mail1:{payload.requirement_id}:{trainer_id or trainer_email.lower()}"
                     send_payload["idempotency_key"] = base_key
+                elif payload.mail_type in {"mail7", "mail7_confirm", "training_confirmation"} and payload.requirement_id:
+                    # Selection automation may retry after a browser/network
+                    # restart; the email service owns a stable key so retries
+                    # cannot send duplicate training coordination messages.
+                    base_key = f"trainer-mail7-confirm:{payload.requirement_id}:{trainer_id or trainer_email.lower()}"
+                    send_payload["idempotency_key"] = base_key
                 r = await _post_with_local_fallback(client, f"{EMAIL_SVC}/api/v1/email/send", json=send_payload)
                 try:
                     email_result = r.json() or {}
