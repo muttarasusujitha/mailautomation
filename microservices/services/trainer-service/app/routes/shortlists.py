@@ -4034,6 +4034,9 @@ async def send_shortlist_mail(
             "trainer_id": payload.trainer_id or "",
             "email": payload.to_email,
             "name": payload.to_name or payload.trainer_name or matched.get("name") or matched.get("trainer_name") or "Trainer",
+            "selected": matched.get("selected") is True,
+            "selection_status": matched.get("selection_status") or "",
+            "pipeline_status": matched.get("pipeline_status") or "",
         }]
     elif payload.trainer_ids:
         targets = [t for t in top_trainers if t.get("trainer_id") in payload.trainer_ids]
@@ -4217,7 +4220,18 @@ async def send_shortlist_mail(
         attempted_recipients.add(recipient_key)
 
         guarded_mail_type = (payload.mail_type or "").strip()
-        trainer_selected = bool(t.get("selected") or t.get("selection_status") == "selected")
+        selected_trainer_id = _clean(
+            requirement.get("selected_trainer_id") or shortlist.get("selected_trainer_id")
+        )
+        explicit_trainer_selection = bool(
+            t.get("selected") is True
+            or _clean(t.get("selection_status") or t.get("pipeline_status")).lower() == "selected"
+        )
+        trainer_selected = (
+            selected_trainer_id == str(trainer_id)
+            if selected_trainer_id
+            else explicit_trainer_selection
+        )
         if guarded_mail_type in {"mail5", "mail5_ok", "mail5_selection"}:
             results.append({
                 "trainer_id": trainer_id,
