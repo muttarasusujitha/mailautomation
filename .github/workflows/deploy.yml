@@ -324,6 +324,10 @@ jobs:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           XAI_API_KEY: ${{ secrets.XAI_API_KEY }}
           AI_PROVIDER: ${{ vars.AI_PROVIDER }}
+          OLLAMA_URL: ${{ secrets.OLLAMA_URL || vars.OLLAMA_URL || 'http://host.docker.internal:11434/api/generate' }}
+          OLLAMA_MODEL: ${{ vars.OLLAMA_MODEL || 'qwen3:8b' }}
+          OLLAMA_TOC_TIMEOUT_SECONDS: ${{ vars.OLLAMA_TOC_TIMEOUT_SECONDS || '300' }}
+          OLLAMA_EMAIL_TIMEOUT_SECONDS: ${{ vars.OLLAMA_EMAIL_TIMEOUT_SECONDS || '300' }}
           OPENAI_MODEL: ${{ vars.OPENAI_MODEL }}
           GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
           XAI_MODEL: ${{ vars.XAI_MODEL }}
@@ -406,6 +410,10 @@ jobs:
           set_env AIMLAPI_API_KEY "$AIMLAPI_API_KEY"
           set_env AIMLAPI_BASE_URL "$AIMLAPI_BASE_URL"
           set_env AIMLAPI_MODEL "$AIMLAPI_MODEL"
+          set_env OLLAMA_URL "$OLLAMA_URL"
+          set_env OLLAMA_MODEL "$OLLAMA_MODEL"
+          set_env OLLAMA_TOC_TIMEOUT_SECONDS "$OLLAMA_TOC_TIMEOUT_SECONDS"
+          set_env OLLAMA_EMAIL_TIMEOUT_SECONDS "$OLLAMA_EMAIL_TIMEOUT_SECONDS"
           set_env OPENAI_API_KEY "$OPENAI_API_KEY"
           set_env XAI_API_KEY "$XAI_API_KEY"
           set_env OPENAI_MODEL "${OPENAI_MODEL:-gpt-5.5}"
