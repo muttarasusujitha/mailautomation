@@ -420,7 +420,7 @@ async def approve_and_send_invoice(finance_id: str, payload: FinanceApproveReque
                 "subject": f"Invoice {invoice_id} - Clahan Technologies",
                 "body": finance_body,
                 "mail_type": "finance_invoice",
-                "idempotency_key": f"finance-invoice:{finance_id}",
+                "idempotency_key": f"finance-invoice:{invoice_id}:{payload.client_email.strip().lower()}",
                 "attachments": [{"filename": f"{invoice_id}.pdf", "content_base64": base64.b64encode(pdf.content).decode(), "subtype": "pdf"}],
                 "ai_generate": await application_ai_enabled(db),
                 "ai_context": {
@@ -437,9 +437,10 @@ async def approve_and_send_invoice(finance_id: str, payload: FinanceApproveReque
             if mail.json().get("success") is not True:
                 raise HTTPException(502, "Invoice email delivery is not confirmed")
     except Exception as exc:
-        await db["finance_approvals"].update_one({"finance_id": finance_id}, {"$set": {"status": "approved_invoice_send_failed", "error": str(exc), "updated_at": datetime.utcnow()}})
+        await db["finance_approvals"].update_one({"finance_id": finance_id}, {"$set": {"status": "approved_invoice_send_failed", "error": str(exc), "po_id": po_id, "invoice_id": invoice_id, "updated_at": datetime.utcnow()}})
         raise HTTPException(502, f"Invoice created but email failed: {exc}")
-    await db["invoices"].update_one({"invoice_id": invoice_id}, {"$set": {"status": "sent", "sent_to": payload.client_email, "sent_at": datetime.utcnow()}})
-    await db["finance_approvals"].update_one({"finance_id": finance_id}, {"$set": {"status": "invoice_sent", "po_id": po_id, "invoice_id": invoice_id, "reviewed_at": datetime.utcnow(), "updated_at": datetime.utcnow()}})
+    email_id = _clean((mail.json() or {}).get("email_id"))
+    await db["invoices"].update_one({"invoice_id": invoice_id}, {"$set": {"status": "sent", "sent_to": payload.client_email, "email_id": email_id, "sent_at": datetime.utcnow()}})
+    await db["finance_approvals"].update_one({"finance_id": finance_id}, {"$set": {"status": "invoice_sent", "po_id": po_id, "invoice_id": invoice_id, "email_id": email_id, "sent_to": payload.client_email, "reviewed_at": datetime.utcnow(), "updated_at": datetime.utcnow()}})
     await _mark_batch_confirmed_and_pipeline_complete(db, approval)
-    return {"success": True, "finance_id": finance_id, "po_id": po_id, "invoice_id": invoice_id, "status": "invoice_sent", "batch_confirmed": True, "pipeline_status": "completed"}
+    return {"success": True, "finance_id": finance_id, "po_id": po_id, "invoice_id": invoice_id, "email_id": email_id, "sent_to": payload.client_email, "status": "invoice_sent", "batch_confirmed": True, "pipeline_status": "completed"}
