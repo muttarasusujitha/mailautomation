@@ -3615,7 +3615,7 @@ async def get_thread_states(db: AsyncIOMotorDatabase = Depends(get_db)):
 
 
 INTERVIEW_DOWNSTREAM_STAGES = {
-    "selected", "rejected", "stopped_selected", "toc_requested", "toc_received_pending",
+    "interview_completed", "selected", "rejected", "stopped_selected", "toc_requested", "toc_received_pending",
     "training_confirmed", "po_requested", "client_po_received", "invoice_generated", "invoice_sent",
 }
 
@@ -3626,6 +3626,8 @@ def _apply_interview_schedule(trainer: Dict[str, Any], schedule: Dict[str, Any])
     date = schedule.get("interview_date") or schedule.get("date_time_text") or schedule.get("interview_at")
     link = _clean(schedule.get("interview_link") or schedule.get("meet_link"))
     changed = False
+    meet_bot_status = _clean(schedule.get("meet_bot_status")).lower()
+    interview_completed = meet_bot_status == "completed" or bool(schedule.get("interview_completed_at"))
     updates = {
         "interview_scheduled": True,
         "interview_date": date,
@@ -3633,11 +3635,21 @@ def _apply_interview_schedule(trainer: Dict[str, Any], schedule: Dict[str, Any])
         "meet_link": link,
         "interview_scheduled_at": schedule.get("updated_at") or schedule.get("created_at"),
     }
+    if interview_completed:
+        updates["interview_completed"] = True
+        updates["interview_completed_at"] = (
+            schedule.get("interview_completed_at")
+            or schedule.get("meet_bot_left_at")
+            or schedule.get("updated_at")
+        )
     for key, value in updates.items():
         if value is not None and trainer.get(key) != value:
             trainer[key] = value
             changed = True
-    if stage not in INTERVIEW_DOWNSTREAM_STAGES:
+    if interview_completed and stage not in INTERVIEW_DOWNSTREAM_STAGES:
+        trainer["pipeline_status"] = "interview_completed"
+        changed = True
+    elif stage not in INTERVIEW_DOWNSTREAM_STAGES:
         if stage != "interview_scheduled":
             trainer["pipeline_status"] = "interview_scheduled"
             changed = True
@@ -3661,6 +3673,7 @@ async def _sync_scheduled_interviews(db: AsyncIOMotorDatabase, requirement_id: s
         return doc
 
     changed = False
+    completed_at = None
     for trainer in trainers:
         trainer_id = _clean(trainer.get("trainer_id"))
         trainer_email = _clean(trainer.get("email") or trainer.get("trainer_email")).lower()
@@ -3675,12 +3688,27 @@ async def _sync_scheduled_interviews(db: AsyncIOMotorDatabase, requirement_id: s
             ), None)
         if schedule:
             changed = _apply_interview_schedule(trainer, schedule) or changed
+            if (
+                _clean(schedule.get("meet_bot_status")).lower() == "completed"
+                or schedule.get("interview_completed_at")
+            ):
+                completed_at = (
+                    schedule.get("interview_completed_at")
+                    or schedule.get("meet_bot_left_at")
+                    or schedule.get("updated_at")
+                    or datetime.utcnow()
+                )
 
     if changed:
         doc["updated_at"] = datetime.utcnow()
         await db["shortlists"].update_one(
             {"requirement_id": requirement_id},
             {"$set": {"top_trainers": trainers, "updated_at": doc["updated_at"]}},
+        )
+    if completed_at:
+        await db["requirements"].update_one(
+            {"requirement_id": requirement_id},
+            {"$set": {"interview_status": "completed", "interview_completed_at": completed_at}},
         )
     return doc
 
