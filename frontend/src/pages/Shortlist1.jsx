@@ -3252,8 +3252,17 @@ function TrainerCard({ trainer, rank, state, req, onStatusUpdate, onRequirementP
 
     if (stage === 'selected') {
       return renderPostSelectionTools({
-        note: 'Trainer selected. Confirm the offline venue and travel/stay terms before bookings; the ToC was already included in Mail 1 and client handoff.',
-        children: <OfflineTravelAgent trainer={trainer} req={req} />,
+        note: 'Trainer selected. Confirm the training details and request the client PO to move this pipeline forward. Check the schedule and contact details before sending.',
+        children: <>
+          <button
+            type="button"
+            onClick={() => setMailModal('mail7_confirm')}
+            className={clsx(BTN, 'mt-2 bg-emerald-700 hover:bg-emerald-800')}
+          >
+            <CheckCircle2 className="h-3.5 w-3.5" /> Confirm training & request PO
+          </button>
+          <OfflineTravelAgent trainer={trainer} req={req} />
+        </>,
       })
     }
 
