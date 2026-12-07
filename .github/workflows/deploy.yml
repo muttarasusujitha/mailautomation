@@ -298,6 +298,60 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Verify Ollama runtime when selected
+        env:
+          AI_PROVIDER: ${{ vars.AI_PROVIDER }}
+          TRAINER_SERVICE_AI_PROVIDER: ${{ vars.TRAINER_SERVICE_AI_PROVIDER }}
+          EMAIL_SERVICE_AI_PROVIDER: ${{ vars.EMAIL_SERVICE_AI_PROVIDER }}
+          OLLAMA_URL: ${{ secrets.OLLAMA_URL || vars.OLLAMA_URL || 'http://host.docker.internal:11434/api/generate' }}
+          OLLAMA_MODEL: ${{ vars.OLLAMA_MODEL || 'qwen3:8b' }}
+        run: |
+          set -euo pipefail
+          uses_ollama=false
+          for provider in "$AI_PROVIDER" "$TRAINER_SERVICE_AI_PROVIDER" "$EMAIL_SERVICE_AI_PROVIDER"; do
+            if [[ "${provider,,}" == "ollama" ]]; then
+              uses_ollama=true
+              break
+            fi
+          done
+          if [[ "$uses_ollama" != "true" ]]; then
+            echo "Ollama is not selected; skipping the Ollama runtime check."
+            exit 0
+          fi
+
+          tags_url="${OLLAMA_URL%/api/generate}/api/tags"
+          host_tags_url="${tags_url/host.docker.internal/127.0.0.1}"
+          if ! tags_json="$(curl --fail --silent --max-time 15 "$host_tags_url" 2>/dev/null)"; then
+            echo "Ollama is selected but the EC2 host did not respond. Start Ollama and verify its local API is listening on port 11434."
+            exit 1
+          fi
+          if ! printf '%s' "$tags_json" | python3 -c 'import json,sys; data=json.load(sys.stdin); names={str(m.get("name", "")) for m in data.get("models", [])}; wanted=sys.argv[1]; aliases={wanted, wanted + ":latest"} if ":" not in wanted else {wanted}; print("Ollama model available:", wanted) if names & aliases else sys.exit("Configured Ollama model is not pulled on EC2; run `ollama pull " + wanted + "` before enabling it.")' "$OLLAMA_MODEL"; then
+            exit 1
+          fi
+          if [[ "$(docker inspect --format '{{.State.Running}}' ts-intelligence-service 2>/dev/null || true)" == "true" ]]; then
+            if ! docker exec -i -e OLLAMA_URL="$OLLAMA_URL" -e OLLAMA_MODEL="$OLLAMA_MODEL" ts-intelligence-service python - <<'PY'
+          import json
+          import os
+          import urllib.request
+
+          endpoint = os.environ["OLLAMA_URL"]
+          tags_url = endpoint.rsplit("/api/", 1)[0] + "/api/tags"
+          request = urllib.request.Request(tags_url, headers={"Accept": "application/json"})
+          try:
+              with urllib.request.urlopen(request, timeout=15) as response:
+                  models = {str(item.get("name", "")) for item in json.load(response).get("models", [])}
+          except Exception:
+              raise SystemExit("Ollama host API is not reachable from the application container. Set OLLAMA_HOST=0.0.0.0:11434 on EC2 and restart Ollama.")
+          wanted = os.environ["OLLAMA_MODEL"]
+          if wanted not in models and wanted + ":latest" not in models:
+              raise SystemExit("Configured Ollama model is not available to the application container.")
+          print("Ollama model is reachable from the application container:", wanted)
+          PY
+            then
+              exit 1
+            fi
+          fi
+
       - name: Create Backend .env
         working-directory: ${{ github.workspace }}/microservices
         env:
