@@ -598,15 +598,48 @@ jobs:
           docker compose -f microservices/docker-compose.yml -f microservices/docker-compose.registry.yml pull
           docker compose -f docker-compose.yml -f docker-compose.registry.yml pull frontend
 
+      - name: Recover MongoDB health before backend startup
+        working-directory: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          mongo_status="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}missing{{end}}' ts-mongo 2>/dev/null || echo missing)"
+          if [[ "$mongo_status" == "unhealthy" ]]; then
+            echo "MongoDB was already unhealthy before Compose startup; collecting diagnostics before one safe container restart."
+            docker inspect --format '{{json .State.Health}}' ts-mongo || true
+            docker logs --tail 100 ts-mongo 2>&1 || true
+            docker restart ts-mongo
+          fi
+
+          deadline=$((SECONDS + 180))
+          while (( SECONDS < deadline )); do
+            mongo_status="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}missing{{end}}' ts-mongo 2>/dev/null || echo missing)"
+            if [[ "$mongo_status" == "healthy" ]]; then
+              echo "MongoDB is healthy; continuing backend startup."
+              exit 0
+            fi
+            if [[ "$mongo_status" == "missing" ]]; then
+              echo "MongoDB container is missing; Compose will create it during backend startup."
+              exit 0
+            fi
+            sleep 5
+          done
+
+          echo "MongoDB did not become healthy before backend startup."
+          docker inspect --format '{{json .State.Health}}' ts-mongo || true
+          docker logs --tail 150 ts-mongo 2>&1 || true
+          exit 1
+
       - name: Start Backend
         working-directory: ${{ github.workspace }}
         run: |
           compose_files=(-f microservices/docker-compose.yml -f microservices/docker-compose.registry.yml)
           if ! docker compose "${compose_files[@]}" up -d --no-build --pull never --wait --wait-timeout 300; then
             echo "Backend container health states:"
-            for container in ts-meet-bot ts-celery-beat; do
+            for container in ts-mongo ts-redis ts-meet-bot ts-celery-beat; do
               docker inspect --format "{{.Name}} {{json .State.Health}}" "$container" || true
             done
+            echo "MongoDB startup logs (last 150 lines):"
+            docker logs --tail 150 ts-mongo 2>&1 || true
             echo "Meet bot startup logs (last 150 lines):"
             docker logs --tail 150 ts-meet-bot 2>&1 || true
             echo "Celery beat health state:"
