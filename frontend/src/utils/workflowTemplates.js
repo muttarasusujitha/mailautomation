@@ -137,7 +137,9 @@ export function mailTrainingConfirmedTemplate(trainer, req, contactName, contact
     rows([['Technology', domain(req)], ['Training dates', trainingDate || req.training_dates || 'To be confirmed'],
       ['Training time', req.training_time || req.timing || req.session_timing || 'To be confirmed'],
       ['Mode', req.mode || 'To be confirmed'], ['Venue / joining details', venue || 'To be confirmed'],
-      ['Coordinator', contactName], ['Phone', contactPhone], ['Email', contactEmail]]),
+      ['Coordinator', contactName || req.training_contact_name || req.client_contact_name || 'To be confirmed'],
+      ['Phone', contactPhone || req.training_contact_phone || req.client_contact_phone || 'To be confirmed'],
+      ['Email', contactEmail || req.training_contact_email || req.client_contact_email || 'To be confirmed']]),
     'Please acknowledge the arrangements and report any outstanding prerequisites before delivery.',
   ])
 }
