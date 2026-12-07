@@ -264,8 +264,8 @@ const STAGES = {
   waiting_reply2:       { label: 'Waiting for Reply ',  color: 'bg-sky-100 text-sky-700',         step: 2 },
   slot_booked:          { label: 'Slot Booked 📅',        color: 'bg-amber-100 text-amber-700',     step: 3 },
   interview_scheduled:  { label: 'Interview Scheduled', color: 'bg-purple-100 text-purple-700',  step: 4 },
-  interview_completed:  { label: 'Interview Completed', color: 'bg-indigo-100 text-indigo-700',  step: 4 },
-  selected:             { label: 'Selected ✅',            color: 'bg-emerald-100 text-emerald-700', step: 5 },
+  interview_completed:  { label: 'Interview Completed', color: 'bg-indigo-100 text-indigo-700',  step: 5 },
+  selected:             { label: 'Selected ✅',            color: 'bg-emerald-100 text-emerald-700', step: 6 },
   rejected:             { label: 'Not Selected ',        color: 'bg-red-100 text-red-600',         step: 5 },
   stopped_selected:     { label: 'Stopped - Role Filled', color: 'bg-slate-100 text-slate-500',     step: 0 },
   toc_requested:        { label: 'ToC Sent',               color: 'bg-teal-100 text-teal-700',       step: 3 },
@@ -406,17 +406,17 @@ const PIPELINE_STAGE_RANK = {
   waiting_reply2: 3,
   details_received: 4,
   slot_booked: 5,
-  interview_scheduled: 6,
+  interview_scheduled: 5,
   interview_completed: 6,
   selected: 7,
-  toc_requested: 5,
-  toc_received_pending: 5,
-  po_requested: 8,
-  client_po_received: 9,
-  training_confirmed: 10,
-  invoice_generated: 11,
-  invoice_draft_sent_for_review: 12,
-  invoice_sent: 12,
+  toc_requested: 8,
+  toc_received_pending: 8,
+  training_confirmed: 9,
+  po_requested: 10,
+  client_po_received: 11,
+  invoice_generated: 12,
+  invoice_draft_sent_for_review: 13,
+  invoice_sent: 14,
   rejected: 99,
   stopped_selected: 99,
 }
@@ -473,6 +473,11 @@ function backendAuthoritativeStage(trainer, req) {
     if (trainerStage && trainerStage !== 'stopped_selected') return trainerStage
     return 'selected'
   }
+  if (
+    trainer?.interview_completed === true ||
+    trainerStage === 'interview_completed' ||
+    String(req?.interview_status || '').trim().toLowerCase() === 'completed'
+  ) return 'interview_completed'
   if (commercialStage && ['training_confirmed', 'po_requested', 'client_po_received', 'invoice_generated', 'invoice_draft_sent_for_review', 'invoice_sent'].includes(trainerStage)) {
     return commercialStage
   }
@@ -496,9 +501,6 @@ function backendAuthoritativeStage(trainer, req) {
   // Handoff delivery is stronger evidence than a stale/replayed trainer
   // reply status.  The inbox can reprocess a Gmail thread after sending the
   // client-slots email, so keep the visual pipeline at client handoff.
-  if (String(req?.interview_status || '').trim().toLowerCase() === 'completed') {
-    return 'interview_completed'
-  }
   if (trainer?.client_slots_sent || String(trainer?.slot_status || '').toLowerCase() === 'sent_to_client') {
     return 'slot_booked'
   }
@@ -2712,13 +2714,14 @@ function PipelineProgressSummary({ stage, req, trainer }) {
   )
   // Trainer details/three slots are not the end of the workflow.  The client
   // must select a slot and the Meet link must be delivered to both parties.
-  const selectionDelivered = afterTraining || ['interview_scheduled', 'selected', 'toc_requested', 'toc_received_pending', 'training_confirmed'].includes(stage)
+  const selectionDelivered = afterTraining || ['interview_scheduled', 'interview_completed', 'selected', 'toc_requested', 'toc_received_pending', 'training_confirmed'].includes(stage)
   const progressPct = stage === 'rejected' ? 100 : stage === 'invoice_sent' ? 100 :
     stage === 'invoice_generated' ? 95 :
     stage === 'invoice_draft_sent_for_review' ? 94 :
     stage === 'client_po_received' ? 88 :
     stage === 'po_requested' ? 82 :
     stage === 'training_confirmed' ? 75 :
+    stage === 'interview_completed' ? 63 :
     ['selected', 'toc_requested', 'toc_received_pending'].includes(stage) ? 68 :
     stage === 'interview_scheduled' ? 65 :
     clientSlotsSent ? 50 :
@@ -2743,7 +2746,7 @@ function PipelineProgressSummary({ stage, req, trainer }) {
               ? 'Waiting for client PO'
               : ['selected', 'toc_requested', 'toc_received_pending'].includes(stage)
                 ? 'Training confirmation is next'
-                : stage === 'interview_scheduled'
+              : ['interview_scheduled', 'interview_completed'].includes(stage)
                   ? 'Waiting for the client decision'
                   : clientSlotsSent
                     ? 'Waiting for the client to select a slot'
