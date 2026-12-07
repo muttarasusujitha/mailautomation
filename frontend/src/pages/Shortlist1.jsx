@@ -508,20 +508,9 @@ function backendAuthoritativeStage(trainer, req) {
 function HiringDoneStamp({ requirement, trainerName }) {
   const domain = requirement?.technology_needed || 'This Domain'
   return (
-    <div className="pointer-events-none fixed inset-0 z-30 flex items-center justify-center px-6">
-      <div className="absolute right-6 top-24 rounded-full border border-emerald-300 bg-emerald-50/95 px-4 py-2 text-sm font-black uppercase tracking-wide text-emerald-800 shadow-lg">
-        Domain Closed
-      </div>
-      <div className="select-none translate-x-10 rounded-2xl border-[5px] border-emerald-600/40 bg-white/55 px-8 py-4 text-center text-emerald-800/35 shadow-[0_0_0_8px_rgba(16,185,129,0.10)] backdrop-blur-[1px] md:translate-x-24 md:px-12 md:py-5">
-        <p className="text-4xl font-black uppercase tracking-[0.18em] md:text-6xl">Hiring Done</p>
-        <p className="mt-1.5 text-sm font-black uppercase tracking-[0.2em] text-emerald-900/45 md:text-lg">No More Outreach</p>
-        <p className="mt-1.5 text-base font-extrabold uppercase tracking-[0.14em] md:text-xl">{domain}</p>
-        {trainerName && (
-          <p className="mt-1.5 text-xs font-bold uppercase tracking-[0.12em] md:text-sm">
-            Selected: {trainerName}
-          </p>
-        )}
-      </div>
+    <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-emerald-950">
+      <p className="text-sm font-bold">Trainer selected{trainerName ? `: ${trainerName}` : ''} · {domain}</p>
+      <p className="mt-1 text-xs text-emerald-900">No further trainer outreach. Client confirmation, PO, and invoice steps may still be pending.</p>
     </div>
   )
 }
