@@ -45,6 +45,12 @@ def build_bank(course: dict) -> dict:
                                or any(not str(value).strip() for value in scenario) for scenario in scenarios)):
                     raise ValueError(f"{level} day {day_number} module {module_number} is incomplete or too broad")
                 source_locator = f"datasets_levels/devops.json#levels.{level}.days.{day_number}.modules.{module_number}"
+                minutes = int(module["minutes"])
+                explanation_minutes = max(5, round(minutes * 0.25 / 5) * 5)
+                review_minutes = max(5, round(minutes * 0.15 / 5) * 5)
+                lab_minutes = minutes - explanation_minutes - review_minutes
+                if lab_minutes < 10:
+                    raise ValueError(f"{level} day {day_number} module {module_number} leaves no useful lab time")
                 record = {
                     "id": hashlib.sha256(source_locator.encode("utf-8")).hexdigest()[:24],
                     "topic": module["title"],
@@ -56,7 +62,17 @@ def build_bank(course: dict) -> dict:
                     "deliverable": module["deliverable"],
                     "assessment": module["success_measure"],
                     "learning_objectives": [module["objective"]],
-                    "minutes": int(module["minutes"]),
+                    "minutes": minutes,
+                    "delivery_steps": [
+                        {"method": "Concept explanation and demonstration", "minutes": explanation_minutes,
+                         "activity": "Explain and demonstrate " + ", ".join(module["subtopics"][:2]),
+                         "evidence": "Working example and participant notes"},
+                        {"method": "Hands-on lab", "minutes": lab_minutes,
+                         "activity": module["lab"], "evidence": module["deliverable"]},
+                        {"method": "Scenario review", "minutes": review_minutes,
+                         "activity": "Check a failure or edge case from the module scenarios",
+                         "evidence": module["success_measure"]},
+                    ],
                     "prerequisites": list(day.get("prerequisites") or track.get("prerequisites") or []),
                     "preparation_requirements": list(day.get("preparation") or []),
                     "acceptance_checks": [
@@ -98,7 +114,7 @@ def main() -> None:
     encoded = (json.dumps(bank, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
     counts = {level: sum(topic["level"] == level for topic in bank["topic_bank"]) for level in LEVELS}
     if args.check:
-        if not TARGET.exists() or TARGET.read_bytes() != encoded:
+        if not TARGET.exists() or TARGET.read_bytes().replace(b"\r\n", b"\n") != encoded:
             raise SystemExit("DevOps topic bank is missing or stale; run with --write")
     elif args.write:
         TARGET.parent.mkdir(parents=True, exist_ok=True)

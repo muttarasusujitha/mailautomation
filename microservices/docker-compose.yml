@@ -17,6 +17,8 @@ x-common-env: &common-env
   REDIS_URL: redis://redis:6379
   AWS_REGION: ${AWS_REGION:-eu-north-1}
   S3_REGION: ${S3_REGION:-eu-north-1}
+  BEDROCK_REGION: ${BEDROCK_REGION:-eu-north-1}
+  BEDROCK_MODEL_ID: ${BEDROCK_MODEL_ID:-global.openai.gpt-6-luna}
   CURRICULUM_S3_BUCKET: ${CURRICULUM_S3_BUCKET:-trainersync-toc-datasets-856114195130-eu-north-1}
   CURRICULUM_S3_KEY: ${CURRICULUM_S3_KEY:-toc-datasets/current.zip}
   RESUME_S3_BUCKET: ${RESUME_S3_BUCKET:-trainersync-toc-datasets-856114195130-eu-north-1}
@@ -84,8 +86,8 @@ services:
     container_name: ts-mongo
     restart: unless-stopped
     init: true
-    # Keep WiredTiger from consuming most of the 8 GiB EC2 runner host. The
-    # Mongo volume remains persistent; this only bounds cache and container RAM.
+    # Keep WiredTiger from consuming most of the EC2 host's RAM. The named
+    # volume stays intact; this only bounds MongoDB's cache and container use.
     command: ["mongod", "--wiredTigerCacheSizeGB", "1"]
     mem_limit: 2g
     logging: *default-logging
@@ -235,14 +237,15 @@ services:
       AIMLAPI_MODEL: ${AIMLAPI_MODEL:-}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
+      XAI_API_KEY: ${XAI_API_KEY:-}
+      XAI_MODEL: ${XAI_MODEL:-grok-4.7}
       CLOUDFLARE_ACCOUNT_ID: ${CLOUDFLARE_ACCOUNT_ID:-}
       CLOUDFLARE_API_TOKEN: ${CLOUDFLARE_API_TOKEN:-}
       CLOUDFLARE_MODEL: ${CLOUDFLARE_MODEL:-@cf/meta/llama-3.1-8b-instruct-fp8-fast}
       CLOUDFLARE_DAILY_REQUEST_LIMIT: ${CLOUDFLARE_DAILY_REQUEST_LIMIT:-20}
       CLOUDFLARE_MAX_OUTPUT_TOKENS: ${CLOUDFLARE_MAX_OUTPUT_TOKENS:-1000}
       BEDROCK_MODEL_ID: ${BEDROCK_MODEL_ID:-global.openai.gpt-6-luna}
-      AWS_REGION: ${AWS_REGION:-eu-north-1}
-      AI_PROVIDER: ollama
+      AI_PROVIDER: ${EMAIL_SERVICE_AI_PROVIDER:-ollama}
       OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434/api/generate}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:8b}
       OLLAMA_EMAIL_TIMEOUT_SECONDS: ${OLLAMA_EMAIL_TIMEOUT_SECONDS:-300}
@@ -330,6 +333,8 @@ services:
       AMADEUS_API_BASE_URL: ${AMADEUS_API_BASE_URL:-https://test.api.amadeus.com}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_MODEL: ${GEMINI_MODEL:-}
+      XAI_API_KEY: ${XAI_API_KEY:-}
+      XAI_MODEL: ${XAI_MODEL:-grok-4.7}
       CLOUDFLARE_ACCOUNT_ID: ${CLOUDFLARE_ACCOUNT_ID:-}
       CLOUDFLARE_API_TOKEN: ${CLOUDFLARE_API_TOKEN:-}
       CLOUDFLARE_MODEL: ${CLOUDFLARE_MODEL:-@cf/meta/llama-3.1-8b-instruct-fp8-fast}
@@ -343,7 +348,7 @@ services:
       AIMLAPI_BASE_URL: ${AIMLAPI_BASE_URL:-https://api.aimlapi.com/v1}
       AIMLAPI_MODEL: ${AIMLAPI_MODEL:-}
       TOC_EMBEDDING_MODEL: ${TOC_EMBEDDING_MODEL:-text-embedding-3-small}
-      AI_PROVIDER: ollama
+      AI_PROVIDER: ${TRAINER_SERVICE_AI_PROVIDER:-ollama}
       OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434/api/generate}
       OLLAMA_MODEL: ${TRAINER_SERVICE_OLLAMA_MODEL:-${OLLAMA_MODEL:-qwen3:8b}}
       OLLAMA_TOC_TIMEOUT_SECONDS: ${OLLAMA_TOC_TIMEOUT_SECONDS:-300}
@@ -375,12 +380,13 @@ services:
       ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_MODEL: ${GEMINI_MODEL:-}
+      XAI_API_KEY: ${XAI_API_KEY:-}
+      XAI_MODEL: ${XAI_MODEL:-grok-4.7}
       BEDROCK_MODEL_ID: ${BEDROCK_MODEL_ID:-global.openai.gpt-6-luna}
-      AWS_REGION: ${AWS_REGION:-eu-north-1}
+      AI_PROVIDER: ${TRAINER_SERVICE_AI_PROVIDER:-ollama}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENAI_MODEL: ${OPENAI_MODEL:-}
       OPENAI_API_BASE: ${OPENAI_API_BASE:-}
-      AI_PROVIDER: ollama
       OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434/api/generate}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:8b}
       OLLAMA_BINARY: ${OLLAMA_BINARY:-ollama}
@@ -425,6 +431,9 @@ services:
       MONGODB_DB_NAME: ${DOCUMENT_SERVICE_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_MODEL: ${GEMINI_MODEL:-}
+      XAI_API_KEY: ${XAI_API_KEY:-}
+      XAI_MODEL: ${XAI_MODEL:-grok-4.7}
+      AI_PROVIDER: ${AI_PROVIDER:-openai}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENAI_MODEL: ${OPENAI_MODEL:-}
       MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-10485760}

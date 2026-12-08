@@ -106,14 +106,41 @@ def _fallback_analysis(requirement: Dict[str, Any], trainer: Dict[str, Any]) -> 
 
 async def _ai_analysis(requirement: Dict[str, Any], trainer: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     settings = get_settings()
-    api_key = str(getattr(settings, "OPENAI_API_KEY", "") or "").strip()
+    provider = str(getattr(settings, "AI_PROVIDER", "openai") or "openai").strip().lower()
+    api_key = str(getattr(settings, "XAI_API_KEY" if provider == "xai" else "OPENAI_API_KEY", "") or "").strip()
+    if provider == "bedrock":
+        try:
+            from shared.bedrock_client import async_llm_client
+            async with async_llm_client(settings) as client:
+                response = await client.responses.create(
+                    model=settings.BEDROCK_MODEL_ID,
+                    instructions=(
+                        "Compare the client requirement with the trainer's original profile. Return JSON only with "
+                        "confirmed_skills, missing_skills, and suggestions. Each suggestion must include id, skill, "
+                        "evidence_status (confirmed, related, or missing), resume_evidence, source_section, "
+                        "match_strength (strong, partial, confirmation_required, or not_available), experience_depth, "
+                        "suggested_bullet, and requires_trainer_confirmation. Quote or clearly identify profile evidence. "
+                        "Never invent employers, dates, clients, certifications, projects, metrics, or experience. "
+                        "Mark unsupported requirements missing and require trainer confirmation."
+                    ),
+                    input=(
+                        "CLIENT REQUIREMENT:\n" + _requirement_text(requirement)[:12000]
+                        + "\n\nORIGINAL TRAINER PROFILE:\n" + _resume_text(trainer)[:30000]
+                    ),
+                    text={"format": {"type": "json_object"}},
+                    max_output_tokens=3000,
+                    temperature=0,
+                )
+            return json.loads(response.output_text)
+        except Exception:
+            return None
     if not api_key:
         return None
     try:
-        from openai import AsyncOpenAI
-        client = AsyncOpenAI(api_key=api_key)
+        from shared.bedrock_client import async_llm_client, llm_model
+        client = async_llm_client(settings)
         response = await client.responses.create(
-            model=str(getattr(settings, "OPENAI_MODEL", "gpt-5.5") or "gpt-5.5"),
+            model=llm_model(settings),
             reasoning={"effort": "low"},
             text={
                 "format": {

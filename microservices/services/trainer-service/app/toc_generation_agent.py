@@ -22,10 +22,17 @@ GROUP_RULES = [
 
 
 CONTENT_LEVELS = {"beginner", "intermediate", "advanced", "mixed"}
+_STARTING_FROM_ZERO = re.compile(
+    r"\b(?:zero|0)[\s-]+to[\s-]+hero\b|\b(?:learners?|beginners?) starting from scratch\b|"
+    r"\b(?:no|zero|without) (?:prior |previous )?(?:(?:devops|technical|programming) )?(?:experience|knowledge)\b",
+    re.I,
+)
 
 
 def _normalize_level(level: str) -> str:
     value = str(level or "").strip().lower()
+    if _STARTING_FROM_ZERO.fullmatch(value):
+        return "beginner"
     aliases = {
         "basic": "beginner",
         "foundation": "beginner",
@@ -67,6 +74,8 @@ def _content_band(value: str) -> str:
                   " ", text)
     if re.search(r"\bmix(ed)?\b", text):
         return "mixed"
+    if _STARTING_FROM_ZERO.search(text):
+        return "beginner"
     named = [band for band, pattern in _LEVEL_WORDS.items() if re.search(pattern, text)]
     if "beginner" in named and len(named) > 1 and not re.search(r"\b(beginners?|novices?|entry[- ]level|freshers?)\b", text):
         # "Mid-level engineers with basic Python": "basic" describes a skill, not the group.
@@ -759,11 +768,10 @@ def _day_entry(domain: dict, item: dict, day_number: int, total_days: int, notes
     source_subtopics = list(deepcopy(item.get("subtopics") or [])) if preserve_content else _enrich_daily_subtopics(
         str(domain.get("name") or "Training"), topic_name, list(item.get("subtopics") or [])
     )
-    if "devops" in str(domain.get("name") or "").lower():
-        # Keep the trainer-facing day summary scannable. Full practice detail
-        # stays in module labs, checks, and nested module topic lists.
-        source_subtopics = source_subtopics[:5]
     subtopics = list(source_subtopics)
+    trainer_facing_subtopics = subtopics[:5] if "devops" in str(domain.get("name") or "").lower() else None
+    if trainer_facing_subtopics and item.get("course_level") == "beginner":
+        trainer_facing_subtopics = trainer_facing_subtopics[:3]
     fallback_topics = [
         f"{topic_name} hands-on implementation",
         f"{topic_name} troubleshooting scenarios",
@@ -784,8 +792,10 @@ def _day_entry(domain: dict, item: dict, day_number: int, total_days: int, notes
         topic_name = "Capstone Project + Certification Roadmap"
         lab = "Final project implementation, demo, retrospective, and certification roadmap review"
         jira_focus = "Final sprint review, retrospective, release notes, and stakeholder demo"
+    agenda_topics = trainer_facing_subtopics or subtopics
+
     def covered(*indexes: int) -> str:
-        selected = [subtopics[index] for index in indexes if index < len(subtopics)]
+        selected = [agenda_topics[index] for index in indexes if index < len(agenda_topics)]
         return ", ".join(selected) if selected else f"{topic_name} guided practice"
 
     morning_1 = covered(0, 1, 2)
@@ -803,6 +813,7 @@ def _day_entry(domain: dict, item: dict, day_number: int, total_days: int, notes
         "title": title,
         "focus_area": topic_name,
         "subtopics": subtopics,
+        **({"trainer_facing_subtopics": trainer_facing_subtopics} if trainer_facing_subtopics is not None else {}),
         "tools": " + ".join(tools),
         "lab": lab,
         "jira_focus": jira_focus,
@@ -854,6 +865,7 @@ def _day_entry(domain: dict, item: dict, day_number: int, total_days: int, notes
     entry.setdefault("preparation_requirements", [f"Prepare a starter workspace, expected result, and one exception case for {topic_name}"])
     entry.setdefault("minutes", 420)
     entry.setdefault("duration_basis", "Proposed seven-hour module budget within the daily training schedule")
+    entry.setdefault("proposed_fields", [])
     entry.setdefault("delivery_steps", [
         {"activity": f"Explain and demonstrate the core {topic_name} workflow", "evidence": "Participant notes and demonstrated starting state", "minutes": 120},
         {"activity": f"Guide participants through the {topic_name} hands-on implementation", "evidence": "Working implementation and command or action log", "minutes": 150},

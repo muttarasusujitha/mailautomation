@@ -2335,12 +2335,26 @@ async def _invoke_mail_model(instructions: str, prompt: str) -> str:
             max_output_tokens=650,
         )
         output_text = getattr(response, "output_text", "")
-    elif ai_provider == "openai":
-        if not _clean(settings.OPENAI_API_KEY):
+    elif ai_provider == "bedrock":
+        from shared.bedrock_client import async_llm_client
+        async with async_llm_client(settings) as client:
+            response = await client.responses.create(
+                model=settings.BEDROCK_MODEL_ID,
+                reasoning={"effort": "low"},
+                text={"verbosity": "low"},
+                instructions=instructions,
+                input=prompt,
+                max_output_tokens=650,
+                temperature=0.35,
+            )
+        output_text = getattr(response, "output_text", "")
+    elif ai_provider in {"openai", "xai"}:
+        provider_key = settings.XAI_API_KEY if ai_provider == "xai" else settings.OPENAI_API_KEY
+        if not _clean(provider_key):
             raise HTTPException(502, "AI email generation is not configured. Select Template mode or configure AI.")
-        from openai import AsyncOpenAI
-        response = await AsyncOpenAI(api_key=settings.OPENAI_API_KEY).responses.create(
-            model=settings.OPENAI_MODEL or "gpt-5.5",
+        from shared.bedrock_client import async_llm_client, llm_model
+        response = await async_llm_client(settings).responses.create(
+            model=llm_model(settings),
             reasoning={"effort": "low"},
             text={"verbosity": "low"},
             instructions=instructions,
@@ -5523,15 +5537,17 @@ async def send_client_slots(
                 lab_mappings[checked["cloud_provider"]] = mapping
             if handoff_generation_mode == "ai":
                 try:
-                    from openai import AsyncOpenAI
                     from shared.lab_planning import plan_resources
-                    async with AsyncOpenAI(api_key=settings.OPENAI_API_KEY) as planner:
+                    from shared.bedrock_client import async_llm_client, llm_model
+                    planner_context = async_llm_client(settings)
+                    planner_model = llm_model(settings)
+                    async with planner_context as planner:
                         for checked in checked_provider_inputs:
                             lab_mappings[checked["cloud_provider"]] = await plan_resources('ai', lab_toc, {
                                 "participant_count": participant_count,
                                 "hours_per_day": lab_hours_per_day,
                                 "cloud_provider": checked["cloud_provider"],
-                            }, planner, settings.OPENAI_MODEL)
+                            }, planner, planner_model)
                 except Exception as exc:
                     logger.warning("AI lab planning failed; using the approved baseline mapping: %s", exc)
             async with httpx.AsyncClient(timeout=180) as client:

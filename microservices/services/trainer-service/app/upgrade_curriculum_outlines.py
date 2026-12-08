@@ -36,6 +36,8 @@ def _write(path: Path, document) -> None:
 
 def clean_document(document) -> dict:
     """Clean one compact dataset in place and return what changed."""
+    if document.get("content_kind") == "modular_topic_bank":
+        return {"days": 0, "days_changed": 0, "subtopics_removed": 0}
     days = [day for day in document.get("days") or [] if isinstance(day, dict)]
     repeated = repeated_items(days)
     stats = {"days": len(days), "days_changed": 0, "subtopics_removed": 0}
