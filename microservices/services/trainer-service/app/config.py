@@ -50,7 +50,7 @@ class Settings(BaseSettings):
     AIMLAPI_MODEL: str = ""
     BEDROCK_MODEL_ID: str = "global.openai.gpt-6-luna"
     TOC_EMBEDDING_MODEL: str = "text-embedding-3-small"
-    AI_PROVIDER: str = "openai"
+    AI_PROVIDER: str = "ollama"
     OLLAMA_URL: str = "http://localhost:11434/api/generate"
     OLLAMA_MODEL: str = "qwen3:8b"
     OLLAMA_TOC_TIMEOUT_SECONDS: int = 300

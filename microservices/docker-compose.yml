@@ -242,7 +242,7 @@ services:
       CLOUDFLARE_MAX_OUTPUT_TOKENS: ${CLOUDFLARE_MAX_OUTPUT_TOKENS:-1000}
       BEDROCK_MODEL_ID: ${BEDROCK_MODEL_ID:-global.openai.gpt-6-luna}
       AWS_REGION: ${AWS_REGION:-eu-north-1}
-      AI_PROVIDER: ${EMAIL_SERVICE_AI_PROVIDER:-${AI_PROVIDER:-openai}}
+      AI_PROVIDER: ollama
       OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434/api/generate}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:8b}
       OLLAMA_EMAIL_TIMEOUT_SECONDS: ${OLLAMA_EMAIL_TIMEOUT_SECONDS:-300}
@@ -343,7 +343,7 @@ services:
       AIMLAPI_BASE_URL: ${AIMLAPI_BASE_URL:-https://api.aimlapi.com/v1}
       AIMLAPI_MODEL: ${AIMLAPI_MODEL:-}
       TOC_EMBEDDING_MODEL: ${TOC_EMBEDDING_MODEL:-text-embedding-3-small}
-      AI_PROVIDER: ${TRAINER_SERVICE_AI_PROVIDER:-${AI_PROVIDER:-openai}}
+      AI_PROVIDER: ollama
       OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434/api/generate}
       OLLAMA_MODEL: ${TRAINER_SERVICE_OLLAMA_MODEL:-${OLLAMA_MODEL:-qwen3:8b}}
       OLLAMA_TOC_TIMEOUT_SECONDS: ${OLLAMA_TOC_TIMEOUT_SECONDS:-300}
@@ -380,8 +380,8 @@ services:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENAI_MODEL: ${OPENAI_MODEL:-}
       OPENAI_API_BASE: ${OPENAI_API_BASE:-}
-      AI_PROVIDER: ${AI_PROVIDER:-openai}
-      OLLAMA_URL: ${OLLAMA_URL:-}
+      AI_PROVIDER: ollama
+      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434/api/generate}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:8b}
       OLLAMA_BINARY: ${OLLAMA_BINARY:-ollama}
       OLLAMA_SONNET_MODEL: ${OLLAMA_SONNET_MODEL:-}
