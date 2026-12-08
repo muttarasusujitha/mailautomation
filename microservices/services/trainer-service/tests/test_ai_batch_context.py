@@ -53,9 +53,10 @@ def test_aimlapi_provider_generates_trainer_mail(monkeypatch):
 
 
 @pytest.mark.parametrize('page,proposal', [('shortlist', True), ('shortlist1', False)])
-def test_explicit_batch_flow_wins_over_stale_page_target():
-    assert shortlists._is_proposal_requirement({'pipeline_target': 'shortlist1', 'batch_flow': 'proposal'}) is True
-    assert shortlists._is_proposal_requirement({'pipeline_target': 'shortlist', 'batch_flow': 'confirmed'}) is False
+def test_explicit_batch_flow_wins_over_stale_page_target(page, proposal):
+    stale_target = 'shortlist1' if page == 'shortlist' else 'shortlist'
+    batch_flow = 'proposal' if proposal else 'confirmed'
+    assert shortlists._is_proposal_requirement({'pipeline_target': stale_target, 'batch_flow': batch_flow}) is proposal
 
 
 def test_client_proposal_intent_overrides_incorrect_confirmed_batch_fields():
