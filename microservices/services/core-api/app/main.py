@@ -19,6 +19,7 @@ from app.routes import (
     agent_orchestrator,
     client_portal,
     trainer_membership,
+    review_queue,
 )
 
 settings = get_settings()
@@ -102,6 +103,7 @@ app.include_router(dashboard.router,       prefix="/api/v1/dashboard",       tag
 app.include_router(client_pipeline.router, prefix="/api/v1/client-pipeline", tags=["client-pipeline"])
 app.include_router(database.router,        prefix="/api/v1/database",        tags=["database"])
 app.include_router(agent_orchestrator.router, prefix="/api/v1/agent-orchestrator", tags=["agent-orchestrator"])
+app.include_router(review_queue.router)
 
 
 @app.get("/health")
