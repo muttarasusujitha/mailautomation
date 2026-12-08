@@ -155,9 +155,13 @@ def prepare_records(document, source):
             rows.append(({**day, "prerequisites": day.get("prerequisites") or track.get("prerequisites", [])}, level))
     records = []
     for item, level in rows:
+        item = dict(item)
         title = str(item.get("topic") or item.get("focus_area") or item.get("title") or "").strip()
         if not title:
             continue
+        if item.get("lab") or item.get("lab_task"):
+            from app.enrich_curriculum_catalog import enrich_entry
+            item = enrich_entry(item)
         record = {
             "domain": domain, "title": title, "level": item.get("level") or level,
             "subtopics": _strings(item.get("subtopics")), "tools": _strings(item.get("tools")),
