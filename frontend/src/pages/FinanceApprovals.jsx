@@ -34,6 +34,11 @@ function formFor(item = {}) {
   }
 }
 
+function approvalStatusLabel(status = '') {
+  if (status === 'invoice_sent') return 'Email accepted; inbox delivery unconfirmed'
+  return status.replaceAll('_', ' ')
+}
+
 export default function FinanceApprovals() {
   const [searchParams] = useSearchParams()
   const requestedFinanceId = searchParams.get('finance_id') || ''
@@ -105,7 +110,7 @@ export default function FinanceApprovals() {
         gst_rate: Number(form.gst_rate || 0),
       })
       if (data?.status !== 'invoice_sent' || data.success !== true) throw new Error('Invoice send was not confirmed')
-      toast.success(`Invoice ${data.invoice_id} sent to ${form.client_email}`)
+      toast.success(`Invoice ${data.invoice_id} was accepted by the email service for ${data.sent_to || form.client_email}. Inbox delivery is not confirmed.`)
       await load()
     } catch (error) { toast.error(error.message || 'Could not approve the PO') }
     finally { setBusy('') }
@@ -202,7 +207,7 @@ export default function FinanceApprovals() {
             <button key={item.finance_id} type="button" onClick={() => setSelectedId(item.finance_id)} className={clsx('block w-full border-b border-slate-100 px-4 py-3 text-left hover:bg-slate-50', item.finance_id === selected?.finance_id && 'bg-blue-50')}>
               <span className="block truncate text-sm font-semibold text-slate-900">{item.trainer_name || item.client_name || item.client_email || 'Finance item'}</span>
               <span className="mt-1 block truncate text-xs text-slate-500">{item.extracted_po_fields?.po_number || item.subject || item.finance_id}</span>
-              <span className="mt-1 block text-xs text-slate-500">{item.status?.replaceAll('_', ' ')}</span>
+              <span className="mt-1 block text-xs text-slate-500">{approvalStatusLabel(item.status)}</span>
             </button>
           )) : <div className="p-6 text-sm text-slate-500">No PO or invoice approvals yet.</div>}
         </aside>

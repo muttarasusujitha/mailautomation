@@ -37,6 +37,18 @@ def test_matching_uses_resume_years_when_stored_number_conflicts():
     assert _score_trainer(candidate, ["Docker", "Kubernetes"], "DevOps", "", 5) == 0
 
 
+def test_matching_requires_requested_location_in_addition_to_minimum_experience():
+    candidate = {
+        "technology_category": "DevOps",
+        "skills": ["Docker", "Kubernetes"],
+        "experience_years": 5,
+        "location": "Bangalore, Karnataka, India",
+    }
+    assert _score_trainer(candidate, ["Docker", "Kubernetes"], "DevOps", "Bengaluru", 5) > 0
+    assert _score_trainer({**candidate, "experience_years": 4}, ["Docker", "Kubernetes"], "DevOps", "Bengaluru", 5) == 0
+    assert _score_trainer({**candidate, "location": "Chennai"}, ["Docker", "Kubernetes"], "DevOps", "Bengaluru", 5) == 0
+
+
 def test_profile_mentions_require_experience_confirmation():
     result = _fallback_analysis({"required_skills": ["Python"]}, {"resume": "Python is listed in the skills section."})
     assert result["suggestions"]

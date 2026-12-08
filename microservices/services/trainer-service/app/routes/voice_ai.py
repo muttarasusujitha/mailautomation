@@ -76,6 +76,10 @@ def _extract_skills(text: str) -> List[str]:
 
 
 def _extract_location(text: str) -> str:
+    # Speech recognition can transcribe the city name Pune as "pony". Treat it
+    # as Pune only when it is spoken as a location after a location preposition.
+    if _contains_word(text, "pony") and re.search(r"\b(?:from|in|near|at)\s+pony\b", text, re.I):
+        return "Pune"
     for location in LOCATIONS:
         if _contains_word(text, location.lower()):
             if location == "Bangalore":
@@ -108,6 +112,18 @@ def _extract_amount(text: str) -> float:
 def _extract_duration_hours(text: str) -> float:
     match = re.search(r"\b(\d+(?:\.\d+)?)\s*(?:hours?|hrs?|hr)\b", text, flags=re.I)
     return float(match.group(1)) if match else 0.0
+
+
+def _extract_experience_years(text: str) -> int:
+    patterns = (
+        r"\b(?:at least|min(?:imum)?\s*)?(\d{1,2})\s*\+?\s*(?:years?|yrs?)(?:\s+of)?\s+(?:work\s+)?experience\b",
+        r"\b(?:experience|exp)\D{0,20}(\d{1,2})\s*\+?\s*(?:years?|yrs?)\b",
+    )
+    for pattern in patterns:
+        match = re.search(pattern, text, flags=re.I)
+        if match:
+            return int(match.group(1))
+    return 0
 
 
 def _extract_participants(text: str) -> int:
@@ -163,6 +179,7 @@ def _requirement_payload(payload: VoiceExecuteRequest, analysis: Dict[str, Any])
 
     budget = _extract_amount(transcript)
     duration_hours = _extract_duration_hours(transcript)
+    min_experience_years = _extract_experience_years(transcript)
     participants = _extract_participants(transcript)
     from shared.trainer_targets import TRAINER_RESULT_TARGET
     top_n = TRAINER_RESULT_TARGET
@@ -194,6 +211,8 @@ def _requirement_payload(payload: VoiceExecuteRequest, analysis: Dict[str, Any])
         requirement["budget"] = budget
     if duration_hours:
         requirement["duration_hours"] = duration_hours
+    if min_experience_years:
+        requirement["min_experience_years"] = min_experience_years
     if participants:
         requirement["participant_count"] = participants
         requirement["participants"] = participants

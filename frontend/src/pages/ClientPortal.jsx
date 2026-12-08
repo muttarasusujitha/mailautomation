@@ -6,7 +6,6 @@ import api from '../utils/api'
 import BrandMark from '../components/BrandMark'
 
 const RAZORPAY_CHECKOUT_URL = 'https://checkout.razorpay.com/v1/checkout.js'
-const SAMPLE_REQUEST = `Dear TrainerSync,\n\nWe have a confirmed requirement for a 20-day offline DevOps training batch starting from 20 September 2026.\n\nTraining Details:\n- Domain: DevOps\n- Duration: 20 Days\n- Start Date: 20 September 2026\n- Mode: Offline\n- Commercial: ₹8,80,000\n- Training: Conceptual sessions along with extensive hands-on activities\n- Hands-on Lab: 3 hours per day\n\nPlease share the following at the earliest:\n1. Trainer Profile / Updated CV\n2. Detailed Day-wise ToC (Table of Contents)\n3. 10-day lab cost separately for 3 hours of hands-on lab per day\n\nRegards,\n[Your name]`
 
 function loadRazorpay() {
   if (window.Razorpay) return Promise.resolve()
@@ -20,7 +19,7 @@ function loadRazorpay() {
   })
 }
 
-const emptyParsed = () => ({ domain: '', required_skills: [], duration_days: '', timeline_start: '', timeline_end: '', delivery_mode: '', commercial_amount: '', lab_hours_per_day: '', training_approach: '', business_context: '', requested_deliverables: [], min_experience_years: 0, participant_count: '', timing: '', location: '' })
+const emptyParsed = () => ({ domain: '', required_skills: [], required_certifications: [], preferred_certifications: [], certification_required: false, duration_days: '', timeline_start: '', timeline_end: '', delivery_mode: '', commercial_amount: '', lab_hours_per_day: '', training_approach: '', business_context: '', requested_deliverables: [], min_experience_years: 0, participant_count: '', timing: '', location: '' })
 const REQUEST_STAGES = ['Received', 'Matching', 'Team review', 'Client review', 'Confirmed', 'Closed']
 
 function RequestProgress({ request }) {
@@ -160,6 +159,8 @@ export default function ClientPortal({ onLogout, user }) {
         request_text: requestText,
         ...parsed,
         required_skills: Array.isArray(parsed.required_skills) ? parsed.required_skills : String(parsed.required_skills || '').split(/[,;\n]/).map(value => value.trim()).filter(Boolean),
+        required_certifications: Array.isArray(parsed.required_certifications) ? parsed.required_certifications : String(parsed.required_certifications || '').split(/[,;\n]/).map(value => value.trim()).filter(Boolean),
+        preferred_certifications: Array.isArray(parsed.preferred_certifications) ? parsed.preferred_certifications : String(parsed.preferred_certifications || '').split(/[,;\n]/).map(value => value.trim()).filter(Boolean),
         requested_deliverables: Array.isArray(parsed.requested_deliverables) ? parsed.requested_deliverables : String(parsed.requested_deliverables || '').split(/[,;\n]/).map(value => value.trim()).filter(Boolean),
         duration_days: parsed.duration_days === '' ? null : Number(parsed.duration_days),
         commercial_amount: parsed.commercial_amount === '' ? null : Number(parsed.commercial_amount),
@@ -216,7 +217,6 @@ export default function ClientPortal({ onLogout, user }) {
             <div className="mb-4"><h2 className="text-lg font-bold">Training request</h2><p className="mt-1 text-sm text-slate-500">The parser identifies the domain, duration, dates, mode, commercial, lab hours, and requested documents. Review and correct them before submitting.</p></div>
             <textarea rows="11" maxLength="12000" value={requestText} onChange={event => setRequestText(event.target.value)} placeholder="Paste the full client request email or type your request here…" className="w-full rounded-xl border border-slate-300 p-4 text-sm leading-6 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100" />
             <div className="mt-3 flex flex-wrap items-center justify-between gap-3"><span className="text-xs text-slate-500">You can parse and review before subscribing.</span><button disabled={busy || requestText.trim().length < 20} onClick={parseRequest} className="rounded-xl border border-blue-200 px-4 py-2.5 text-sm font-semibold text-blue-700 hover:bg-blue-50 disabled:opacity-50">{busy ? 'Reading request…' : 'Read and extract details'}</button></div>
-            <details className="mt-4 rounded-xl bg-slate-50 p-3"><summary className="cursor-pointer text-sm font-semibold text-slate-700">Show example request email</summary><pre className="mt-3 whitespace-pre-wrap font-sans text-xs leading-5 text-slate-600">{SAMPLE_REQUEST}</pre><button type="button" onClick={() => { setRequestText(SAMPLE_REQUEST); setParsed(null) }} className="mt-3 text-xs font-semibold text-blue-700">Use this example</button></details>
           </section>
 
           {parsed && <section className="space-y-4 rounded-2xl border border-blue-200 bg-white p-5 shadow-sm sm:p-7">
@@ -231,6 +231,9 @@ export default function ClientPortal({ onLogout, user }) {
               <label className="text-sm font-semibold">Hands-on lab hours per day<input type="number" min="0" max="24" step="0.5" value={parsed.lab_hours_per_day} onChange={event => setField('lab_hours_per_day', event.target.value)} className="mt-1.5 w-full rounded-xl border border-slate-300 p-3 font-normal" /></label>
               <label className="text-sm font-semibold">Minimum trainer experience (years)<input type="number" min="0" max="70" value={parsed.min_experience_years} onChange={event => setField('min_experience_years', event.target.value)} className="mt-1.5 w-full rounded-xl border border-slate-300 p-3 font-normal" /></label>
               <label className="text-sm font-semibold sm:col-span-2">Skills / subskills<input value={(parsed.required_skills || []).join(', ')} onChange={event => setField('required_skills', event.target.value.split(/[,;\n]/).map(value => value.trim()).filter(Boolean))} placeholder="DevOps, Kubernetes, CI/CD" className="mt-1.5 w-full rounded-xl border border-slate-300 p-3 font-normal" /></label>
+              <label className="text-sm font-semibold sm:col-span-2">Required certifications<input value={(parsed.required_certifications || []).join(', ')} onChange={event => setField('required_certifications', event.target.value.split(/[,;\n]/).map(value => value.trim()).filter(Boolean))} placeholder="AWS Solutions Architect, CKA" className="mt-1.5 w-full rounded-xl border border-slate-300 p-3 font-normal" /></label>
+              <label className="text-sm font-semibold sm:col-span-2">Preferred certifications<input value={(parsed.preferred_certifications || []).join(', ')} onChange={event => setField('preferred_certifications', event.target.value.split(/[,;\n]/).map(value => value.trim()).filter(Boolean))} placeholder="Useful extras; these improve ranking but are not required" className="mt-1.5 w-full rounded-xl border border-slate-300 p-3 font-normal" /></label>
+              <label className="flex items-center gap-2 text-sm font-semibold sm:col-span-2"><input type="checkbox" checked={Boolean(parsed.certification_required)} onChange={event => setField('certification_required', event.target.checked)} />Must hold at least one relevant certification</label>
               <label className="text-sm font-semibold sm:col-span-2">Training approach<textarea rows="2" value={parsed.training_approach || ''} onChange={event => setField('training_approach', event.target.value)} placeholder="Conceptual sessions and hands-on activities" className="mt-1.5 w-full rounded-xl border border-slate-300 p-3 font-normal" /></label>
               <label className="text-sm font-semibold sm:col-span-2">Company industry / business use case (optional)<textarea rows="3" maxLength="1200" value={parsed.business_context || ''} onChange={event => setField('business_context', event.target.value)} placeholder="For example: banking operations, retail demand forecasting, or the workflow your team wants to improve with this training." className="mt-1.5 w-full rounded-xl border border-slate-300 p-3 font-normal" /><span className="mt-1 block text-xs font-normal text-slate-500">This helps tailor the ToC, examples, and labs. Enter only details the client has shared.</span></label>
               <label className="text-sm font-semibold sm:col-span-2">Requested deliverables<input value={(parsed.requested_deliverables || []).join(', ')} onChange={event => setField('requested_deliverables', event.target.value.split(/[,;\n]/).map(value => value.trim()).filter(Boolean))} placeholder="Trainer profile / updated CV, detailed day-wise ToC, lab cost" className="mt-1.5 w-full rounded-xl border border-slate-300 p-3 font-normal" /></label>

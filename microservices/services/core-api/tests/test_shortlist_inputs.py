@@ -1,4 +1,5 @@
 from app.routes.requirements import _normalise_requirement_payload, _public_doc, _score_trainer
+from shared.trainer_location import locations_match
 
 
 def test_experience_and_location_cannot_qualify_unrelated_trainer():
@@ -60,30 +61,26 @@ def test_shortlist_trusts_resume_over_conflicting_stored_years():
     }) is None
 
 
-def test_client_proposal_intent_overrides_conflicting_confirmed_routing_fields():
-    fields = {
-        'batch_flow': 'confirmed',
-        'batch_type': 'confirmed',
-        'requirement_type': 'confirmed_batch',
-        'pipeline_target': 'shortlist1',
-        'pipeline_page': 'shortlist1',
-        'client_requirement_text': 'Please share trainer profiles and a proposal for DevOps.',
+def test_shortlist_requires_minimum_experience_and_requested_location():
+    requirement = {
+        'technology_needed': 'DevOps',
+        'required_skills': ['Docker'],
+        'min_experience_years': 5,
+        'preferred_location': 'Bengaluru',
     }
-    normalized = _normalise_requirement_payload(fields)
-    public = _public_doc({'requirement_id': 'REQ-proposal', **fields})
+    trainer = {
+        'technology_category': 'DevOps',
+        'skills': ['Docker'],
+        'experience_years': 5,
+        'location': 'Bangalore, Karnataka, India',
+    }
+    assert _score_trainer(trainer, requirement) is not None
+    assert _score_trainer({**trainer, 'experience_years': 4}, requirement) is None
+    assert _score_trainer({**trainer, 'location': 'Pune'}, requirement) is None
+    assert _score_trainer({**trainer, 'location': ''}, requirement) is None
+    assert not locations_match('Delhi, India', 'Bengaluru, Karnataka, India')
+    assert locations_match('Bengaluru', 'Bangalore, Karnataka, India')
 
-    for result in (normalized, public):
-        assert result['batch_flow'] == 'proposal'
-        assert result['requirement_type'] == 'proposal_batch'
-        assert result['pipeline_target'] == 'shortlist'
-
-def test_purchase_order_confirmation_does_not_get_downgraded_by_proposal_wording():
-    result = _normalise_requirement_payload({
-        'batch_flow': 'confirmed',
-        'pipeline_target': 'shortlist1',
-        'client_requirement_text': 'Proposal accepted. Purchase order number PO 123 is issued for confirmed training.',
-    })
-    assert result['batch_flow'] == 'confirmed'
 
 def test_client_proposal_wording_beats_tentative_schedule_details():
     result = _normalise_requirement_payload({
@@ -123,3 +120,30 @@ def test_real_schedule_or_commercial_can_identify_confirmed_batch():
         assert result['batch_flow'] == 'confirmed'
         assert result['requirement_type'] == 'confirmed_batch'
         assert result['pipeline_target'] == 'shortlist1'
+
+
+def test_client_proposal_intent_overrides_conflicting_confirmed_routing_fields():
+    fields = {
+        'batch_flow': 'confirmed',
+        'batch_type': 'confirmed',
+        'requirement_type': 'confirmed_batch',
+        'pipeline_target': 'shortlist1',
+        'pipeline_page': 'shortlist1',
+        'client_requirement_text': 'Please share trainer profiles and a proposal for DevOps.',
+    }
+    normalized = _normalise_requirement_payload(fields)
+    public = _public_doc({'requirement_id': 'REQ-proposal', **fields})
+
+    for result in (normalized, public):
+        assert result['batch_flow'] == 'proposal'
+        assert result['requirement_type'] == 'proposal_batch'
+        assert result['pipeline_target'] == 'shortlist'
+
+
+def test_purchase_order_confirmation_does_not_get_downgraded_by_proposal_wording():
+    result = _normalise_requirement_payload({
+        'batch_flow': 'confirmed',
+        'pipeline_target': 'shortlist1',
+        'client_requirement_text': 'Proposal accepted. Purchase order number PO 123 is issued for confirmed training.',
+    })
+    assert result['batch_flow'] == 'confirmed'

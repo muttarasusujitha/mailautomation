@@ -333,15 +333,6 @@ export default function Login({ onLogin, initialRole = 'admin', allowSignup = tr
             </ul>
           </div>
 
-          {/* Stats row */}
-          <div className="flex gap-8 pt-6 border-t border-white/15">
-            {[['500+', 'Trainers'], ['98%', 'Match Rate'], ['3×', 'Faster']].map(([v, l]) => (
-              <div key={l}>
-                <p className="text-2xl font-bold text-white tracking-tight">{v}</p>
-                <p className="text-xs text-white/55 mt-0.5 font-medium">{l}</p>
-              </div>
-            ))}
-          </div>
         </div>
       </div>
 

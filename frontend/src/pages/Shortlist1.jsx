@@ -167,16 +167,20 @@ function showSendStatusToast({ trainerName, result, title = 'Message sent' }) {
 
 function showBulkSendStatusToast({ title = 'Bulk messages sent', results = [] }) {
   const countOk = (items, pick) => items.filter(item => pick(item)?.success === true).length
-  const emailOk = results.filter(item => isSendMailDelivered(item.result)).length
+  const emailOk = results.filter(item => isSendMailNewlyDelivered(item.result)).length
+  const emailAlreadySent = results.filter(item => isSendMailAlreadySent(item.result)).length
   const emailPending = results.filter(item => firstSendMailResult(item.result)?.status === 'sending').length
-  if (emailOk + emailPending < results.length) title = title.replace(/sent$/i, emailOk ? 'partially sent' : 'failed')
+  if (emailOk + emailAlreadySent + emailPending < results.length) title = title.replace(/sent$/i, emailOk ? 'partially sent' : 'failed')
   else if (emailPending) title = title.replace(/sent$/i, 'still processing')
+  else if (emailAlreadySent === results.length && results.length) title = title.replace(/sent$/i, 'already sent')
+  else if (emailAlreadySent) title = title.replace(/sent$/i, 'sent (some already sent)')
   const whatsappOk = countOk(results, item => item.result?.whatsapp)
   const teamsDirectOk = countOk(results, item => item.result?.teams_direct)
   const teamsOk = countOk(results, item => item.result?.teams)
   const rows = [
     { label: 'Trainers', value: results.length, tone: 'muted' },
-    { label: 'Email sent', value: `${emailOk}/${results.length}`, tone: emailOk === results.length ? 'ok' : 'warn' },
+    { label: 'Email sent now', value: `${emailOk}/${results.length}`, tone: emailOk + emailAlreadySent === results.length ? 'ok' : 'warn' },
+    { label: 'Email already sent', value: `${emailAlreadySent}/${results.length}`, tone: 'muted' },
     { label: 'Email processing', value: `${emailPending}/${results.length}`, tone: emailPending ? 'warn' : 'muted' },
     { label: 'WhatsApp queued', value: `${whatsappOk}/${results.length}`, tone: whatsappOk === results.length ? 'ok' : 'warn' },
     { label: 'Teams DM sent', value: `${teamsDirectOk}/${results.length}`, tone: teamsDirectOk ? 'ok' : 'muted' },
@@ -219,9 +223,20 @@ function firstSendMailResult(result = {}) {
   return Array.isArray(result?.results) ? result.results[0] : null
 }
 
-function isSendMailDelivered(result = {}) {
+function isSendMailAlreadySent(result = {}) {
+  return firstSendMailResult(result)?.status === 'skipped_already_sent'
+}
+
+function isSendMailNewlyDelivered(result = {}) {
   const firstResult = firstSendMailResult(result)
   if (firstResult) return firstResult.status === 'sent'
+  if (typeof result?.sent === 'number') return result.sent > 0
+  return result?.success === true
+}
+
+function isSendMailDelivered(result = {}) {
+  const firstResult = firstSendMailResult(result)
+  if (firstResult) return firstResult.status === 'sent' || firstResult.status === 'skipped_already_sent'
   if (typeof result?.sent === 'number') return result.sent > 0
   return result?.success === true
 }
@@ -493,20 +508,9 @@ function backendAuthoritativeStage(trainer, req) {
 function HiringDoneStamp({ requirement, trainerName }) {
   const domain = requirement?.technology_needed || 'This Domain'
   return (
-    <div className="pointer-events-none fixed inset-0 z-30 flex items-center justify-center px-6">
-      <div className="absolute right-6 top-24 rounded-full border border-emerald-300 bg-emerald-50/95 px-4 py-2 text-sm font-black uppercase tracking-wide text-emerald-800 shadow-lg">
-        Domain Closed
-      </div>
-      <div className="select-none translate-x-10 rounded-2xl border-[5px] border-emerald-600/40 bg-white/55 px-8 py-4 text-center text-emerald-800/35 shadow-[0_0_0_8px_rgba(16,185,129,0.10)] backdrop-blur-[1px] md:translate-x-24 md:px-12 md:py-5">
-        <p className="text-4xl font-black uppercase tracking-[0.18em] md:text-6xl">Hiring Done</p>
-        <p className="mt-1.5 text-sm font-black uppercase tracking-[0.2em] text-emerald-900/45 md:text-lg">No More Outreach</p>
-        <p className="mt-1.5 text-base font-extrabold uppercase tracking-[0.14em] md:text-xl">{domain}</p>
-        {trainerName && (
-          <p className="mt-1.5 text-xs font-bold uppercase tracking-[0.12em] md:text-sm">
-            Selected: {trainerName}
-          </p>
-        )}
-      </div>
+    <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-emerald-950">
+      <p className="text-sm font-bold">Trainer selected{trainerName ? `: ${trainerName}` : ''} · {domain}</p>
+      <p className="mt-1 text-xs text-emerald-900">No further trainer outreach. Client confirmation, PO, and invoice steps may still be pending.</p>
     </div>
   )
 }
@@ -2721,12 +2725,14 @@ function PipelineProgressSummary({ stage, req, trainer }) {
           : stage === 'invoice_draft_sent_for_review'
             ? 'Draft invoice sent for review; final invoice is pending confirmation'
           : stage === 'training_confirmed'
-            ? 'PO request is next'
+            ? 'Client PO request is automatic'
           : stage === 'client_po_received'
             ? 'Invoice is next'
             : stage === 'po_requested'
               ? 'Waiting for client PO'
-              : ['selected', 'toc_requested', 'toc_received_pending'].includes(stage)
+              : stage === 'selected'
+                ? 'Training coordination and PO request are automatic'
+              : ['toc_requested', 'toc_received_pending'].includes(stage)
                 ? 'Training confirmation is next'
                 : stage === 'interview_scheduled'
                   ? 'Waiting for the client decision'
@@ -2794,6 +2800,7 @@ function PipelineProgressSummary({ stage, req, trainer }) {
 function useAutoPilot({ trainers, req, states, onStatusUpdate, enabled, allowReminders = false }) {
   const runningRef = useRef(false)
   const statesRef  = useRef(states)
+  const poRetryRef = useRef({})
   // Remember a declined first-outreach batch so the background poll does not
   // repeatedly show the same confirmation every refresh.
   const firstOutreachDecisionRef = useRef('')
@@ -2813,6 +2820,33 @@ function useAutoPilot({ trainers, req, states, onStatusUpdate, enabled, allowRem
         const setStage = (trainer, status, extra = {}) => {
           nextStates[trainer.trainer_id] = { ...(nextStates[trainer.trainer_id] || {}), status, ...extra }
           onStatusUpdate(trainer.trainer_id, status, extra)
+        }
+        const requestClientPo = async trainer => {
+          const retryKey = `${req.requirement_id}:${trainer.trainer_id}`
+          const retry = poRetryRef.current[retryKey] || { attempts: 0, retryAt: 0 }
+          if (Date.now() < retry.retryAt) return false
+          try {
+            const poRes = await api.post(`/requirements/${req.requirement_id}/request-client-po`, {
+              trainer_id: trainer.trainer_id,
+              trainer_name: trainer.name,
+              client_email: req.client_email,
+              client_name: req.client_name || req.client_company || '',
+              training_dates: req.training_dates || req.preferred_dates || req.timeline_start || '',
+            })
+            setStage(trainer, 'po_requested', {
+              clientPoRequestedAt: Date.now(),
+              clientPoRequestEmailId: poRes.data?.email_id,
+            })
+            delete poRetryRef.current[retryKey]
+            toast.success(`Auto: client PO request sent to ${poRes.data?.to_email || req.client_email}`)
+            return true
+          } catch (error) {
+            const attempts = retry.attempts + 1
+            const delayMs = Math.min(60_000 * (2 ** Math.min(attempts - 1, 5)), 30 * 60_000)
+            poRetryRef.current[retryKey] = { attempts, retryAt: Date.now() + delayMs }
+            toast.error(`Client PO request failed; automatic retry in ${Math.ceil(delayMs / 60_000)} min. ${error.response?.data?.detail || error.message || ''}`)
+            return false
+          }
         }
         const waitForMail1Slots = async (trainer, extraStage = {}) => {
           // Mail 1 already asks for exactly three dated slots. The mailbox
@@ -2908,10 +2942,65 @@ function useAutoPilot({ trainers, req, states, onStatusUpdate, enabled, allowRem
           toast(`Auto: commercials sent to ${req.client_name || 'client'} for approval.`, { icon: 'INR', duration: 5000 })
           return true
         }
-        // The browser stops after the client decision.  The service workflow
-        // records PO/final confirmation and invoice events; it must not send
-        // the retired post-selection ToC or training-confirmation emails.
-        if (trainers.some(t => ['selected', 'toc_requested', 'toc_received_pending', 'training_confirmed', 'po_requested', 'client_po_received', 'invoice_generated', 'invoice_draft_sent_for_review', 'invoice_sent'].includes(getStage(t)))) {
+        const selectedTrainerId = String(req.selected_trainer_id || '')
+        const selectedTrainer = trainers.find(trainer =>
+          getStage(trainer) === 'selected' && (!selectedTrainerId || String(trainer.trainer_id) === selectedTrainerId)
+        )
+        if (selectedTrainer) {
+          const attemptBucket = Math.floor(Date.now() / 60_000)
+          const attemptKey = `training-coordination:${req.requirement_id}:${selectedTrainer.trainer_id}:${attemptBucket}`
+          if (shouldSendOnce(attemptKey)) {
+            try {
+              const trainingDate = req.training_dates || req.preferred_dates || req.timeline_start || ''
+              const venue = req.training_venue || req.location || req.preferred_location || ''
+              const { subject, body } = mailTrainingConfirmedTemplate(
+                selectedTrainer,
+                req,
+                req.training_contact_name || req.client_contact_name || '',
+                req.training_contact_phone || req.client_contact_phone || '',
+                req.training_contact_email || req.client_contact_email || '',
+                trainingDate,
+                venue,
+              )
+              const mailRes = await api.post('/shortlists/send-mail', {
+                trainer_id: selectedTrainer.trainer_id,
+                trainer_name: selectedTrainer.name,
+                to_email: selectedTrainer.email,
+                requirement_id: req.requirement_id,
+                subject,
+                body,
+                mail_type: 'mail7_confirm',
+              })
+              if (!isSendMailDelivered(mailRes?.data)) {
+                throw new Error(sendMailError(mailRes?.data, 'Training coordination email was not delivered'))
+              }
+              setStage(selectedTrainer, 'training_confirmed', {
+                trainingDate,
+                venue,
+                trainingConfirmationSentAt: Date.now(),
+              })
+              toast.success(`Auto: training coordination sent to ${selectedTrainer.name}`)
+              await requestClientPo(selectedTrainer)
+            } catch (error) {
+              toast.error(`Automatic training coordination failed; it will retry. ${error.response?.data?.detail || error.message || ''}`)
+            }
+          }
+          runningRef.current = false
+          return
+        }
+
+        const trainingConfirmedTrainer = trainers.find(trainer =>
+          getStage(trainer) === 'training_confirmed' && (!selectedTrainerId || String(trainer.trainer_id) === selectedTrainerId)
+        )
+        if (trainingConfirmedTrainer) {
+          await requestClientPo(trainingConfirmedTrainer)
+          runningRef.current = false
+          return
+        }
+
+        // Post-selection coordination is automatic. Later stages wait for the
+        // client PO, then continue through the invoice workflow.
+        if (trainers.some(t => ['toc_requested', 'toc_received_pending', 'po_requested', 'client_po_received', 'invoice_generated', 'invoice_draft_sent_for_review', 'invoice_sent'].includes(getStage(t)))) {
           runningRef.current = false
           return
         }
@@ -2980,15 +3069,17 @@ function useAutoPilot({ trainers, req, states, onStatusUpdate, enabled, allowRem
             }
           }
           showBulkSendStatusToast({ title: 'Mail 1 batch sent', results: sentResults })
-          const deliveredCount = sentResults.filter(item => {
-            return isSendMailDelivered(item.result)
-          }).length
+          const deliveredCount = sentResults.filter(item => isSendMailNewlyDelivered(item.result)).length
+          const alreadySentCount = sentResults.filter(item => isSendMailAlreadySent(item.result)).length
           const processingCount = sentResults.filter(item => firstSendMailResult(item.result)?.status === 'sending').length
-          const failedCount = pendingTrainers.length - deliveredCount - processingCount
+          const failedCount = pendingTrainers.length - deliveredCount - alreadySentCount - processingCount
           if (failedCount) {
-            toast.error(`Sent ${deliveredCount} of ${pendingTrainers.length} emails. ${failedCount} failed; ${processingCount} still processing.`)
+            toast.error(`Sent ${deliveredCount} of ${pendingTrainers.length} emails; ${alreadySentCount} already sent. ${failedCount} failed; ${processingCount} still processing.`)
           } else if (processingCount) {
-            toast(`Sent ${deliveredCount} of ${pendingTrainers.length} emails; ${processingCount} still processing.`, { duration: 6000 })
+            toast(`Sent ${deliveredCount} of ${pendingTrainers.length} emails; ${alreadySentCount} already sent; ${processingCount} still processing.`, { duration: 6000 })
+          } else if (alreadySentCount) {
+            const sentText = deliveredCount ? `Sent ${deliveredCount} email${deliveredCount === 1 ? '' : 's'}; ` : ''
+            toast.success(`${sentText}${alreadySentCount} already sent. No duplicate emails were sent.`, { duration: 6000 })
           } else {
             toast.success(`Sent ${deliveredCount} email${deliveredCount === 1 ? '' : 's'} successfully.`, { duration: 5000 })
           }
@@ -3235,7 +3326,7 @@ function TrainerCard({ trainer, rank, state, req, onStatusUpdate, onRequirementP
 
     if (stage === 'selected') {
       return renderPostSelectionTools({
-        note: 'Trainer selected. Confirm the offline venue and travel/stay terms before bookings; the ToC was already included in Mail 1 and client handoff.',
+        note: 'Trainer selected. Training coordination and the client PO request are sent automatically.',
         children: <OfflineTravelAgent trainer={trainer} req={req} />,
       })
     }
@@ -4219,7 +4310,9 @@ export default function Shortlist1() {
     req: selectedReq,
     states,
     onStatusUpdate: handleStatusUpdate,
-    enabled: autoMode && !!selectedReq && !!selectedReq.client_email,
+    enabled: !!selectedReq && (autoMode || trainers.some(trainer =>
+      ['selected', 'training_confirmed'].includes(resolveTrainerStage(trainer, selectedReq, states[trainer.trainer_id]))
+    )),
     allowReminders: allowAutoReminders,
   })
 

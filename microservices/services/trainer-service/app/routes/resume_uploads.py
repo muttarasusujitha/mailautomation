@@ -31,8 +31,10 @@ class BulkConfirmRequest(BaseModel):
 PROFILE_FIELDS = {
     "name", "email", "phone", "location", "linkedin", "role_designation",
     "experience_years", "experience_raw", "skills", "technologies",
-    "technology_category", "primary_category", "domain", "summary",
+    "technology_category", "primary_category", "secondary_categories", "category", "domain", "summary",
+    "education", "domain_experience", "experience_by_domain",
     "certifications", "training_count", "past_clients", "day_rate", "hourly_rate",
+    "profile_score", "resume_rank_score", "trainer_rating", "score_breakdown",
 }
 
 

@@ -324,6 +324,10 @@ jobs:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           XAI_API_KEY: ${{ secrets.XAI_API_KEY }}
           AI_PROVIDER: ${{ vars.AI_PROVIDER }}
+          OLLAMA_URL: ${{ secrets.OLLAMA_URL || vars.OLLAMA_URL || 'http://host.docker.internal:11434/api/generate' }}
+          OLLAMA_MODEL: ${{ vars.OLLAMA_MODEL || 'qwen3:8b' }}
+          OLLAMA_TOC_TIMEOUT_SECONDS: ${{ vars.OLLAMA_TOC_TIMEOUT_SECONDS || '300' }}
+          OLLAMA_EMAIL_TIMEOUT_SECONDS: ${{ vars.OLLAMA_EMAIL_TIMEOUT_SECONDS || '300' }}
           OPENAI_MODEL: ${{ vars.OPENAI_MODEL }}
           GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
           XAI_MODEL: ${{ vars.XAI_MODEL }}
@@ -406,6 +410,10 @@ jobs:
           set_env AIMLAPI_API_KEY "$AIMLAPI_API_KEY"
           set_env AIMLAPI_BASE_URL "$AIMLAPI_BASE_URL"
           set_env AIMLAPI_MODEL "$AIMLAPI_MODEL"
+          set_env OLLAMA_URL "$OLLAMA_URL"
+          set_env OLLAMA_MODEL "$OLLAMA_MODEL"
+          set_env OLLAMA_TOC_TIMEOUT_SECONDS "$OLLAMA_TOC_TIMEOUT_SECONDS"
+          set_env OLLAMA_EMAIL_TIMEOUT_SECONDS "$OLLAMA_EMAIL_TIMEOUT_SECONDS"
           set_env OPENAI_API_KEY "$OPENAI_API_KEY"
           set_env XAI_API_KEY "$XAI_API_KEY"
           set_env OPENAI_MODEL "${OPENAI_MODEL:-gpt-5.5}"
@@ -508,6 +516,26 @@ jobs:
           python3 scripts/prepare_devops_topic_bank.py --check
           python3 scripts/publish_curriculum_s3.py
 
+      - name: Publish trainer-ready DevOps workbook to S3
+        working-directory: ${{ github.workspace }}/microservices
+        env:
+          AWS_REGION: eu-north-1
+          CURRICULUM_S3_BUCKET: trainersync-toc-datasets-856114195130-eu-north-1
+        run: |
+          set -euo pipefail
+          key="toc-datasets/devops/DevOps_Confirmed_Batch_TOC_Trainer_Ready.xlsx"
+          aws s3 cp \
+            "curriculum/DevOps_Confirmed_Batch_TOC_Trainer_Ready.xlsx" \
+            "s3://${CURRICULUM_S3_BUCKET}/${key}" \
+            --region "$AWS_REGION" \
+            --content-type "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" \
+            --sse AES256
+          aws s3api head-object \
+            --bucket "$CURRICULUM_S3_BUCKET" \
+            --key "$key" \
+            --region "$AWS_REGION" \
+            --query ContentLength --output text >/dev/null
+
       - name: Verify Bedrock inference from the application runtime
         if: ${{ vars.AI_PROVIDER == 'bedrock' || vars.TRAINER_SERVICE_AI_PROVIDER == 'bedrock' || vars.EMAIL_SERVICE_AI_PROVIDER == 'bedrock' }}
         env:
@@ -578,15 +606,48 @@ jobs:
           docker compose -f microservices/docker-compose.yml -f microservices/docker-compose.registry.yml pull
           docker compose -f docker-compose.yml -f docker-compose.registry.yml pull frontend
 
+      - name: Recover MongoDB health before backend startup
+        working-directory: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          mongo_status="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}missing{{end}}' ts-mongo 2>/dev/null || echo missing)"
+          if [[ "$mongo_status" == "unhealthy" ]]; then
+            echo "MongoDB was already unhealthy before Compose startup; collecting diagnostics before one safe container restart."
+            docker inspect --format '{{json .State.Health}}' ts-mongo || true
+            docker logs --tail 100 ts-mongo 2>&1 || true
+            docker restart ts-mongo
+          fi
+
+          deadline=$((SECONDS + 180))
+          while (( SECONDS < deadline )); do
+            mongo_status="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}missing{{end}}' ts-mongo 2>/dev/null || echo missing)"
+            if [[ "$mongo_status" == "healthy" ]]; then
+              echo "MongoDB is healthy; continuing backend startup."
+              exit 0
+            fi
+            if [[ "$mongo_status" == "missing" ]]; then
+              echo "MongoDB container is missing; Compose will create it during backend startup."
+              exit 0
+            fi
+            sleep 5
+          done
+
+          echo "MongoDB did not become healthy before backend startup."
+          docker inspect --format '{{json .State.Health}}' ts-mongo || true
+          docker logs --tail 150 ts-mongo 2>&1 || true
+          exit 1
+
       - name: Start Backend
         working-directory: ${{ github.workspace }}
         run: |
           compose_files=(-f microservices/docker-compose.yml -f microservices/docker-compose.registry.yml)
           if ! docker compose "${compose_files[@]}" up -d --no-build --pull never --wait --wait-timeout 300; then
             echo "Backend container health states:"
-            for container in ts-meet-bot ts-celery-beat; do
+            for container in ts-mongo ts-redis ts-meet-bot ts-celery-beat; do
               docker inspect --format "{{.Name}} {{json .State.Health}}" "$container" || true
             done
+            echo "MongoDB startup logs (last 150 lines):"
+            docker logs --tail 150 ts-mongo 2>&1 || true
             echo "Meet bot startup logs (last 150 lines):"
             docker logs --tail 150 ts-meet-bot 2>&1 || true
             echo "Celery beat health state:"

@@ -18,6 +18,9 @@ STOP_WORDS = {"and", "or", "the", "a", "an", "in", "with", "for", "to", "of", "o
 def _score_trainer(
     trainer: Dict[str, Any], skills: List[str], domain: str, location: str,
     min_experience_years: float = 0,
+    required_certifications: Optional[List[str]] = None,
+    preferred_certifications: Optional[List[str]] = None,
+    certification_required: bool = False,
 ) -> float:
     from shared.toc_quality import topic_is_covered
     score = 0.0
@@ -39,6 +42,13 @@ def _score_trainer(
     experience = profile_experience_years(trainer) or 0.0
     if experience < min_experience_years:
         return 0.0
+    from shared.trainer_certifications import certification_matches, trainer_certification_evidence
+    certification_evidence = trainer_certification_evidence(trainer)
+    required_certifications = required_certifications or []
+    if any(not certification_matches(cert, certification_evidence) for cert in required_certifications):
+        return 0.0
+    if certification_required and not certification_evidence:
+        return 0.0
     for skill in matched_skills:
         if skill:
             score += 10.0
@@ -53,8 +63,15 @@ def _score_trainer(
         except (TypeError, ValueError):
             return 0
     score += min(experience * 1.5, 15.0)
+    score += min(4.0, 2.0 * sum(
+        certification_matches(cert, certification_evidence) for cert in (preferred_certifications or [])
+    ))
 
-    if location and location.lower() in str(trainer.get("location") or "").lower():
+    if location:
+        from shared.trainer_location import locations_match
+        candidate_location = trainer.get("location") or trainer.get("current_location") or trainer.get("base_location")
+        if not locations_match(location, candidate_location):
+            return 0.0
         score += 5.0
 
     rank = number(trainer.get("resume_rank_score"), 100)
@@ -69,6 +86,9 @@ class MatchRequest(BaseModel):
     domain: Optional[str] = ""
     location: Optional[str] = ""
     min_experience_years: Optional[float] = Field(None, ge=0)
+    required_certifications: List[str] = []
+    preferred_certifications: List[str] = []
+    certification_required: bool = False
     # `budget` remains a backwards-compatible per-day ceiling. New callers
     # should say explicitly whether their ceiling is daily or for the course.
     budget: Optional[float] = Field(None, ge=0)
@@ -142,6 +162,9 @@ async def match_trainers(
         except (TypeError, ValueError):
             min_experience_years = 0.0
     budget_limit, budget_basis = _budget_per_day(payload, req)
+    required_certifications = payload.required_certifications or req.get("required_certifications") or []
+    preferred_certifications = payload.preferred_certifications or req.get("preferred_certifications") or []
+    certification_required = bool(payload.certification_required or req.get("certification_required"))
     budget_basis_unresolved = budget_basis in {"total_missing_duration", "invalid_budget"}
 
     # Parsed profiles enter matching automatically. Rejected profiles remain excluded.
@@ -153,7 +176,10 @@ async def match_trainers(
     scored = []
     unpriced = []
     for t in trainers:
-        s = _score_trainer(t, skills, domain, location, min_experience_years)
+        s = _score_trainer(
+            t, skills, domain, location, min_experience_years,
+            required_certifications, preferred_certifications, certification_required,
+        )
         if s > 0:
             try:
                 day_rate = float(t.get("day_rate")) if t.get("day_rate") is not None else None

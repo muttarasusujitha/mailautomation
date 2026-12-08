@@ -946,8 +946,11 @@ export default function ClientRequests() {
                           <span className={clsx('rounded-full border px-2 py-1 text-xs font-semibold', statusClass(status.tone))}>
                             {status.label}
                           </span>
-                          <span className={clsx('rounded-full border px-2 py-1 text-xs font-semibold', confidenceTone(confidence))}>
-                            {Math.round(confidence * 100)}% confidence
+                          <span
+                            title="Heuristic extraction score only. It does not verify the sender's identity or prove the request is legitimate."
+                            className={clsx('rounded-full border px-2 py-1 text-xs font-semibold', confidenceTone(confidence))}
+                          >
+                            {Math.round(confidence * 100)}% extraction score
                           </span>
                         </div>
                       </td>

@@ -1,6 +1,7 @@
 const RETRYABLE_METHODS = new Set(['get', 'head', 'options'])
 const RETRYABLE_STATUSES = new Set([500, 502, 503, 504])
 const RETRYABLE_NETWORK_CODES = new Set(['ERR_NETWORK', 'ECONNRESET', 'ECONNREFUSED', 'EAI_AGAIN', 'ENOTFOUND'])
+const LONG_GENERATION_TIMEOUT_MS = 480000
 
 export function requestTimeout(config = {}) {
   const explicit = Number(config.timeout)
@@ -10,6 +11,9 @@ export function requestTimeout(config = {}) {
   // One domain needs several minutes. Aborting at five minutes cancelled a
   // search that was still collecting trainer profiles.
   if (url.includes('/linkedin-leads/search')) return 600000
+  // AI curriculum generation may run for up to 420 seconds, and lab-cost
+  // workbook creation can wait on document-service generation for 300 seconds.
+  if (url.includes('/toc/generate')) return LONG_GENERATION_TIMEOUT_MS
   return 120000
 }
 

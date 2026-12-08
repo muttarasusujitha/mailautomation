@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
-  Star, ThumbsUp, CheckCircle, ArrowRight, MessageSquare, Zap
+  Star, ThumbsUp, CheckCircle, ArrowRight
 } from 'lucide-react'
 import clsx from 'clsx'
 import { randomBetween, randomInt } from '../utils/random'
@@ -382,119 +382,8 @@ export default function Feedback() {
     setIsModalOpen(false)
   }
 
-  const defaultReviews = [
-    {
-      name: "Priya Sharma",
-      role: "Senior Recruiter",
-      company: "MindTree",
-      loc: "Bengaluru",
-      initials: "PS",
-      cover: "#185FA5",
-      avatarBg: "#B5D4F4",
-      avatarFg: "#042C53",
-      stars: 5,
-      date: "12 May 2026",
-      helpful: 18,
-      verified: true,
-      connections: "500+",
-      quote: "The AI-matched trainer for our React batch had exactly the depth we needed. 94% match score — and it showed on day one of training.",
-      tags: ["React", "Frontend", "Quick hire"]
-    },
-    {
-      name: "Rahul Mehta",
-      role: "L&D Manager",
-      company: "Infosys",
-      loc: "Pune",
-      initials: "RM",
-      cover: "#3B6D11",
-      avatarBg: "#C0DD97",
-      avatarFg: "#173404",
-      stars: 5,
-      date: "8 May 2026",
-      helpful: 24,
-      verified: true,
-      connections: "1.2k",
-      quote: "Three weeks of manual search — TrainerSync matched our Python ML trainer in 4 hours. The shortlist ranked by score made the decision a 10-minute call, not a 3-day committee.",
-      tags: ["Python", "Machine Learning", "Matched fast"]
-    },
-    {
-      name: "Sneha Iyer",
-      role: "Technical Lead",
-      company: "Wipro",
-      loc: "Hyderabad",
-      initials: "SI",
-      cover: "#534AB7",
-      avatarBg: "#CEC9F6",
-      avatarFg: "#26215C",
-      stars: 4,
-      date: "2 May 2026",
-      helpful: 9,
-      verified: false,
-      connections: "340",
-      quote: "Solid experience. Node.js trainer was well prepared. The email thread view showing full conversation history saved our team hours of inbox archaeology.",
-      tags: ["Node.js", "Backend", "Email tracking"]
-    },
-    {
-      name: "Karan Patel",
-      role: "HR Director",
-      company: "TCS",
-      loc: "Mumbai",
-      initials: "KP",
-      cover: "#854F0B",
-      avatarBg: "#FAC775",
-      avatarFg: "#412402",
-      stars: 5,
-      date: "28 Apr 2026",
-      helpful: 31,
-      verified: true,
-      connections: "2.4k",
-      quote: "Placed 3 trainers this month through TrainerSync. The reply tracking and auto follow-up removed the most painful part of recruitment — chasing unresponsive candidates.",
-      tags: ["Multiple placements", "Auto follow-up", "Dashboard"]
-    },
-    {
-      name: "Ananya Roy",
-      role: "Project Manager",
-      company: "HCL",
-      loc: "Chennai",
-      initials: "AR",
-      cover: "#993556",
-      avatarBg: "#F4C0D1",
-      avatarFg: "#4B1528",
-      stars: 5,
-      date: "20 Apr 2026",
-      helpful: 14,
-      verified: true,
-      connections: "780",
-      quote: "Needed a DevOps trainer urgently for an on-site batch. Confirmed within 48 hours. The platform shortlists, emails, tracks — I just approved. That is how recruitment should feel.",
-      tags: ["DevOps", "Urgent", "On-site"]
-    },
-    {
-      name: "Vikram Nair",
-      role: "Talent Acquisition",
-      company: "Cognizant",
-      loc: "Kochi",
-      initials: "VN",
-      cover: "#0F6E56",
-      avatarBg: "#9FE1CB",
-      avatarFg: "#04342C",
-      stars: 3,
-      date: "14 Apr 2026",
-      helpful: 6,
-      verified: false,
-      connections: "210",
-      quote: "Good match quality for our Java requirement. One thing to improve: trainer availability wasn't synced in real time and we needed an extra confirmation round. Platform itself is genuinely impressive.",
-      tags: ["Java", "Availability", "Feedback"]
-    }
-  ]
-
-  const allReviews = [...reviews, ...defaultReviews]
+  const allReviews = reviews
   const filteredReviews = filter === 0 ? allReviews : allReviews.filter(r => r.stars === filter)
-
-  const _stats = [
-    { value: "4.8", label: "Average rating", subtitle: "★★★★★", icon: Star, color: "bg-gradient-to-br from-yellow-400 to-orange-400" },
-    { value: "128", label: "Total reviews", subtitle: "from verified users", icon: MessageSquare, color: "bg-gradient-to-br from-blue-500 to-cyan-500" },
-    { value: "96%", label: "Would recommend", subtitle: "to a colleague", icon: CheckCircle, color: "bg-gradient-to-br from-green-500 to-emerald-500" }
-  ]
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-50 via-white to-blue-50 relative overflow-hidden">
@@ -527,7 +416,7 @@ export default function Feedback() {
             </h1>
 
             <p className="text-lg text-slate-600 max-w-2xl animate-fade-in-up" style={{ animationDelay: '400ms' }}>
-              Trusted by 200+ recruiters across India's top IT firms. Read real experiences from professionals who have transformed their hiring process.
+              Share feedback about your experience with TrainerSync.
             </p>
 
             <div className="flex flex-col sm:flex-row gap-4 animate-fade-in-up" style={{ animationDelay: '600ms' }}>
@@ -542,26 +431,6 @@ export default function Feedback() {
           <div className="relative animate-slide-in-left lg:mt-0 mt-8 flex justify-center items-center" style={{ animationDelay: '300ms' }}>
             {/* Main image container - with gradient border matching website colors */}
             <div className="relative rounded-[2rem] overflow-visible shadow-2xl bg-gradient-to-br from-blue-100 via-cyan-50 to-blue-50 w-full max-w-sm" style={{ aspectRatio: '3/4' }}>
-              {/* Top stat badge - Trusted Feedback Verified */}
-              <div className="absolute -top-6 left-6 z-30 animate-bounce-in" style={{ animationDelay: '600ms' }}>
-                <div className="bg-white rounded-2xl shadow-xl border-2 border-blue-300 p-3 flex items-center gap-2 backdrop-blur-sm">
-                  <div className="w-8 h-8 rounded-full bg-gradient-to-br from-green-400 to-emerald-500 flex items-center justify-center text-white font-bold text-xs">✓</div>
-                  <div>
-                    <p className="text-xs text-slate-500">Trusted</p>
-                    <p className="text-xs font-semibold text-slate-900">Feedback verified</p>
-                  </div>
-                </div>
-              </div>
-
-              {/* Rating badge - Top right corner like message */}
-              <div className="absolute -top-4 -right-4 z-30 animate-bounce-in" style={{ animationDelay: '700ms' }}>
-                <div className="bg-gradient-to-br from-blue-500 to-cyan-500 text-white rounded-2xl shadow-xl border-2 border-white p-3 flex flex-col items-center backdrop-blur-sm">
-                  <Star className="w-5 h-5 text-yellow-300 fill-yellow-300 mb-1" />
-                  <p className="text-lg font-bold">4.8</p>
-                  <p className="text-xs font-medium">★★★★★</p>
-                </div>
-              </div>
-
               {/* Main image */}
               <img
                 src="/images/office-girl.png"
@@ -569,27 +438,6 @@ export default function Feedback() {
                 className="w-full h-full object-cover rounded-[2rem]"
               />
 
-              {/* Bottom left stat - Real feedback */}
-              <div className="absolute -bottom-6 left-8 z-20 animate-bounce-in" style={{ animationDelay: '800ms' }}>
-                <div className="bg-white rounded-2xl shadow-xl border-2 border-blue-300 px-4 py-3 flex items-center gap-2 backdrop-blur-sm">
-                  <div className="w-8 h-8 rounded-full bg-gradient-to-br from-blue-400 to-cyan-500 flex items-center justify-center text-white font-bold text-xs">📊</div>
-                  <div className="text-left">
-                    <p className="text-xs text-slate-500">128 reviews</p>
-                    <p className="text-xs font-semibold text-slate-900">Real verified</p>
-                  </div>
-                </div>
-              </div>
-
-              {/* Bottom right stat - Recommend */}
-              <div className="absolute -bottom-6 -right-4 z-20 animate-bounce-in" style={{ animationDelay: '900ms' }}>
-                <div className="bg-white rounded-2xl shadow-xl border-2 border-emerald-300 px-4 py-3 flex items-center gap-2 backdrop-blur-sm">
-                  <div className="w-8 h-8 rounded-full bg-gradient-to-br from-emerald-400 to-green-500 flex items-center justify-center text-white font-bold text-xs">96%</div>
-                  <div className="text-left">
-                    <p className="text-xs text-slate-500">Recommend</p>
-                    <p className="text-xs font-semibold text-slate-900">by users</p>
-                  </div>
-                </div>
-              </div>
             </div>
 
             {/* Animated cutout office girl - floating with animation */}
@@ -619,7 +467,7 @@ export default function Feedback() {
               Recruiter Reviews
             </h2>
             <p className="text-lg text-slate-600 max-w-2xl mx-auto">
-              Real feedback from verified recruiters who have successfully hired trainers through our platform.
+              Feedback submitted by recruiters will appear here.
             </p>
           </div>
 
@@ -661,6 +509,7 @@ export default function Feedback() {
             {filteredReviews.map((review, i) => (
               <ReviewCard key={i} review={review} delay={i * 100} />
             ))}
+            {filteredReviews.length === 0 && <p className="col-span-full text-center text-slate-500">No reviews have been submitted yet.</p>}
           </div>
 
           {/* Write Review CTA */}
@@ -689,108 +538,6 @@ export default function Feedback() {
 
       {/* Footer */}
       <PublicFooter />
-      <footer className="hidden">
-        <div className="max-w-6xl mx-auto">
-          {/* Main Footer Content */}
-          <div className="grid grid-cols-1 md:grid-cols-5 gap-8 mb-8">
-            {/* Logo & Brand */}
-            <div>
-              <button onClick={() => navigate('/home')} className="flex items-center gap-2.5 mb-4 hover:opacity-80 transition-opacity duration-200 cursor-pointer">
-                <div className="w-8 h-8 rounded-lg flex items-center justify-center" style={{ background:'linear-gradient(135deg,#2563eb,#06b6d4)' }}>
-                  <Zap style={{ width:16, height:16, color:'white' }}/>
-                </div>
-                <span className="font-bold text-lg text-slate-900">TrainerSync</span>
-              </button>
-              <p className="text-slate-600 text-xs leading-relaxed">AI-powered trainer recruitment platform. Match, email, track, and close — all in one place.</p>
-            </div>
-
-            {/* About Us Column */}
-            <div>
-              <p className="font-semibold text-slate-900 text-sm mb-3">About us</p>
-              <ul className="space-y-2">
-                {[
-                  { label: 'About', path: '/home' },
-                  { label: 'Careers', path: '/contact' },
-                  { label: 'Employer home', path: '/dashboard' },
-                  { label: 'Sitemap', path: '/home' },
-                ].map(({ label, path }) => (
-                  <li key={label}>
-                    <button onClick={() => navigate(path)} className="text-slate-600 hover:text-blue-600 text-xs transition-colors">
-                      {label}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </div>
-
-            {/* Help Center Column */}
-            <div>
-              <p className="font-semibold text-slate-900 text-sm mb-3">Help center</p>
-              <ul className="space-y-2">
-                {[
-                  { label: 'Summons/Notices', path: '/contact' },
-                  { label: 'Grievances', path: '/feedback' },
-                  { label: 'Report issue', path: '/contact' },
-                ].map(({ label, path }) => (
-                  <li key={label}>
-                    <button onClick={() => navigate(path)} className="text-slate-600 hover:text-blue-600 text-xs transition-colors">
-                      {label}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </div>
-
-            {/* Privacy & Policy Column */}
-            <div>
-              <p className="font-semibold text-slate-900 text-sm mb-3">Privacy policy</p>
-              <ul className="space-y-2">
-                {[
-                  { label: 'Privacy policy', path: '/home' },
-                  { label: 'Terms & conditions', path: '/home' },
-                  { label: 'Fraud alert', path: '/contact' },
-                  { label: 'Trust & safety', path: '/contact' },
-                ].map(({ label, path }) => (
-                  <li key={label}>
-                    <button onClick={() => navigate(path)} className="text-slate-600 hover:text-blue-600 text-xs transition-colors">
-                      {label}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </div>
-
-            {/* Connect With Us */}
-            <div>
-              <p className="font-semibold text-slate-900 text-sm mb-3">Connect with us</p>
-              <div className="flex gap-3">
-                <a href="https://facebook.com" target="_blank" rel="noreferrer" 
-                   className="w-8 h-8 flex items-center justify-center rounded-full bg-slate-100 text-slate-600 hover:bg-blue-100 hover:text-blue-600 transition-colors">
-                  <span className="text-sm font-bold">f</span>
-                </a>
-                <a href="https://instagram.com" target="_blank" rel="noreferrer"
-                   className="w-8 h-8 flex items-center justify-center rounded-full bg-slate-100 text-slate-600 hover:bg-pink-100 hover:text-pink-600 transition-colors">
-                  <span className="text-xs font-bold">📷</span>
-                </a>
-                <a href="https://twitter.com" target="_blank" rel="noreferrer"
-                   className="w-8 h-8 flex items-center justify-center rounded-full bg-slate-100 text-slate-600 hover:bg-blue-100 hover:text-blue-600 transition-colors">
-                  <span className="text-xs font-bold">𝕏</span>
-                </a>
-                <a href="https://linkedin.com" target="_blank" rel="noreferrer"
-                   className="w-8 h-8 flex items-center justify-center rounded-full bg-slate-100 text-slate-600 hover:bg-blue-100 hover:text-blue-600 transition-colors">
-                  <span className="text-xs font-bold">in</span>
-                </a>
-              </div>
-            </div>
-          </div>
-
-          {/* Footer Bottom */}
-          <div className="border-t border-slate-200 pt-6 flex flex-col md:flex-row justify-center items-center gap-2">
-            <p className="text-slate-600 text-xs text-center">© 2026 TrainerSync. All rights reserved. | Match. Outreach. Track. Close.</p>
-          </div>
-        </div>
-      </footer>
-
       {/* Write Review Modal */}
       <WriteReviewModal 
         isOpen={isModalOpen}

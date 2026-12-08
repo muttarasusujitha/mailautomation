@@ -2,9 +2,15 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { Mic, MicOff, X } from 'lucide-react'
 import { resolveNavigationRoute } from '../utils/navigation'
+import { executeVoiceAIAction } from '../utils/api'
 
 const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition
 const VOICE_SEARCH_STATE = 'trainersync_voice_search'
+const VOICE_ACTION_RESULT = 'trainersync_voice_action_result'
+
+function isTrainerSearchCommand(text) {
+  return /\b(?:find|search|look for|get me|show me)\b/i.test(text) && /\btrainers?\b/i.test(text)
+}
 
 function visibleSearchInput() {
   return [...document.querySelectorAll('.page-content input:not([type="hidden"]):not([disabled])')]
@@ -46,6 +52,7 @@ export default function GlobalVoiceControl({ groups }) {
   const [listening, setListening] = useState(false)
   const [command, setCommand] = useState('')
   const [message, setMessage] = useState('')
+  const [commandBusy, setCommandBusy] = useState(false)
   const recognitionRef = useRef(null)
   const transcriptRef = useRef('')
   const stopSearchRef = useRef(null)
@@ -60,8 +67,8 @@ export default function GlobalVoiceControl({ groups }) {
     })
   }, [])
 
-  const runCommand = useCallback((spoken) => {
-    const clean = String(spoken || '').trim()
+  const runCommand = useCallback(async (spoken) => {
+    const clean = String(spoken || '').trim().replace(/^(?:hi|hello|hey)[,\s]+/i, '')
     if (!clean) return
     setCommand(clean)
     setMessage('')
@@ -69,6 +76,43 @@ export default function GlobalVoiceControl({ groups }) {
     if (/^(go )?back$/i.test(clean)) {
       navigate(-1)
       setMessage('Going back')
+      return
+    }
+
+    // Handle action phrases before navigation phrases, since users commonly
+    // combine them ("go to the trainer database and find a trainer").
+    if (isTrainerSearchCommand(clean)) {
+      if (commandBusy) return
+      setCommandBusy(true)
+      setMessage('Searching trainer profiles…')
+      try {
+        const response = await executeVoiceAIAction(clean)
+        const data = response.data || {}
+        if (!data.success || !data.result) throw new Error('The search service did not return a completed result.')
+        const resultState = {
+          transcript: clean,
+          analysis: data.analysis,
+          result: data.result,
+          completedAt: Date.now(),
+        }
+        sessionStorage.removeItem('trainersync_pending_voice_action')
+        sessionStorage.setItem(VOICE_ACTION_RESULT, JSON.stringify(resultState))
+        const matches = Number(data.result.total_matched || 0)
+        const shortlisted = Number(data.result.top_trainers || 0)
+        const status = `Search complete: ${matches} matches, ${shortlisted} shortlisted.`
+        setMessage(status)
+        if (window.speechSynthesis && window.SpeechSynthesisUtterance) {
+          window.speechSynthesis.cancel()
+          const utterance = new window.SpeechSynthesisUtterance(`Done, Murali. ${status}`)
+          utterance.lang = 'en-IN'
+          window.speechSynthesis.speak(utterance)
+        }
+        navigate('/voice-ai-assistant')
+      } catch (error) {
+        setMessage(`Trainer search failed: ${error.message || 'Please try again.'}`)
+      } finally {
+        setCommandBusy(false)
+      }
       return
     }
 
@@ -107,7 +151,7 @@ export default function GlobalVoiceControl({ groups }) {
       return
     }
     setMessage('Try "open invoices", "go to trainer database", or "search for AWS".')
-  }, [groups, location.pathname, navigate, searchOnPage])
+  }, [commandBusy, groups, location.pathname, navigate, searchOnPage])
 
   useEffect(() => {
     let pending
@@ -169,7 +213,7 @@ export default function GlobalVoiceControl({ groups }) {
         <Mic className="h-4 w-4" />
       </button>
       {open && (
-        <div className="fixed right-4 top-16 z-[90] w-[min(24rem,calc(100vw-2rem))] rounded-2xl border border-slate-200 bg-white p-4 shadow-2xl">
+        <div className="fixed right-4 top-16 z-[110] w-[min(24rem,calc(100vw-2rem))] rounded-2xl border border-slate-200 bg-white p-4 shadow-2xl">
           <div className="flex items-center justify-between gap-3">
             <div>
               <h2 className="text-sm font-bold text-slate-900">Voice app control</h2>
@@ -187,13 +231,13 @@ export default function GlobalVoiceControl({ groups }) {
               aria-label="Voice command"
               className="input min-w-0 flex-1"
             />
-            <button type="button" onClick={listening ? () => recognitionRef.current?.stop() : startListening} className={listening ? 'btn-danger px-3' : 'btn-primary px-3'} aria-label={listening ? 'Stop listening' : 'Start listening'}>
+            <button type="button" disabled={commandBusy} onClick={listening ? () => recognitionRef.current?.stop() : startListening} className={listening ? 'btn-danger px-3' : 'btn-primary px-3'} aria-label={listening ? 'Stop listening' : 'Start listening'}>
               {listening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
             </button>
           </form>
-          {message && <p role="status" className="mt-2 text-xs text-slate-600">{message}</p>}
-          <p className="mt-3 text-[11px] leading-5 text-slate-400">Examples: "go to trainer database", "open client requests", "search for Kubernetes in trainer database".</p>
-          <p className="mt-2 text-[11px] leading-5 text-amber-700">Voice control only navigates and runs searches. Review and submit emails, approvals, deletions, and other changes in their page.</p>
+          {message && <p role="status" aria-live="polite" className="mt-2 text-xs text-slate-600">{message}</p>}
+          <p className="mt-3 text-[11px] leading-5 text-slate-400">Examples: "open invoices", "search for AWS", or "find an AWS trainer with 5 years experience in Pune".</p>
+          <p className="mt-2 text-[11px] leading-5 text-amber-700">Trainer search runs automatically. Review emails, finance approvals, bookings, and other changes before submitting them.</p>
         </div>
       )}
     </div>

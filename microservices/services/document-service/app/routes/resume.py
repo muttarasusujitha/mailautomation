@@ -14,6 +14,7 @@ from motor.motor_asyncio import AsyncIOMotorDatabase
 from shared.database.service import get_db
 from shared.object_storage import delete_object, upload_bytes
 from shared.trainer_experience import extract_domain_experience, extract_experience_years
+from shared.trainer_location import canonical_location
 from app.config import get_settings
 
 router = APIRouter()
@@ -73,14 +74,6 @@ CATEGORY_RULES = [
 ]
 
 EMPTY_CATEGORIES = {"", "-", "unknown", "uncategorised", "uncategorized", "general", "multi-skillset", "not available"}
-COMMON_LOCATION_NAMES = [
-    "Bengaluru", "Bangalore", "Hyderabad", "Chennai", "Pune", "Mumbai", "Delhi",
-    "New Delhi", "Gurugram", "Gurgaon", "Noida", "Kolkata", "Ahmedabad", "Jaipur",
-    "Coimbatore", "Kochi", "Trivandrum", "Thiruvananthapuram", "Indore", "Nagpur",
-    "Chandigarh", "Mysuru", "Mysore", "Visakhapatnam", "Vijayawada", "India",
-]
-
-
 def _extract_pdf_text(file_bytes: bytes) -> str:
     try:
         import fitz  # PyMuPDF
@@ -180,6 +173,12 @@ def _has_skill_alias(text: str, alias: str) -> bool:
     return re.search(pattern, text, re.IGNORECASE) is not None
 
 
+def _has_keyword(text: str, keyword: str) -> bool:
+    """Match category keywords as words so terms like `go` don't match `Google`."""
+    pattern = rf"(?<![a-z0-9]){re.escape(keyword.lower())}(?![a-z0-9])"
+    return re.search(pattern, text.lower()) is not None
+
+
 def _detected_skills_from_text(text: str) -> List[str]:
     lower = text.lower()
     matches = [
@@ -212,53 +211,42 @@ def _safe_float(value: Any) -> float:
 
 
 def _extract_location(text: str, email: str = "", phone: str = "") -> str:
-    head = "\n".join(str(text or "").splitlines()[:30])
-    if not head:
+    lines = [line.strip() for line in str(text or "").splitlines() if line.strip()]
+    if not lines:
         return ""
 
-    labelled = re.search(
-        r"\b(?:current\s+)?(?:location|city|based\s+in)\b\s*[:\-]\s*([A-Za-z][A-Za-z .,-]{1,80})",
-        head,
-        flags=re.IGNORECASE,
-    )
-    if labelled:
-        value = re.split(r"\s{2,}|\||•|·|;", labelled.group(1).strip())[0].strip(" ,-")
-        if value:
-            return value
+    # Trust explicit current-location fields, not employer/client cities in history.
+    for line in lines[:12]:
+        if re.search(r"\b(client|project|work|office|employer)\s+location\b", line, re.I):
+            continue
+        labelled = re.search(
+            r"\b(?:current(?:ly)?\s+location|location|city|currently\s+based\s+in|based\s+in|residing\s+in|address)\b"
+            r"\s*(?::|\-|is)?\s*([A-Za-z][A-Za-z .,-]{1,80})",
+            line,
+            flags=re.IGNORECASE,
+        )
+        if labelled:
+            value = re.split(r"\s{2,}|\||;", labelled.group(1).strip())[0].strip(" ,-")
+            location = canonical_location(value)
+            if location:
+                return location
 
     email_pattern = re.escape(email) if email else r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"
     phone_pattern = re.escape(phone) if phone else r"\+?\d[\d ().-]{8,20}\d"
-    contact_line = re.search(
-        rf"{email_pattern}[\s|•·,;-]+{phone_pattern}[\s|•·,;-]+([A-Za-z][A-Za-z .,-]{{1,80}})",
-        head,
-        flags=re.IGNORECASE,
-    )
-    if not contact_line:
-        contact_line = re.search(
-            rf"{phone_pattern}[\s|•·,;-]+{email_pattern}[\s|•·,;-]+([A-Za-z][A-Za-z .,-]{{1,80}})",
-            head,
-            flags=re.IGNORECASE,
-        )
-    if contact_line:
-        value = re.split(r"\s{2,}|\||•|·|;", contact_line.group(1).strip())[0].strip(" ,-")
-        value = re.sub(
-            r"\b(?:linkedin|github|portfolio|platform engineer|developer|trainer)\b.*$",
-            "",
-            value,
-            flags=re.IGNORECASE,
-        ).strip(" ,-")
-        if value:
-            return "Bengaluru" if value.lower() == "bangalore" else value
-
-    for line in head.splitlines():
-        clean = _clean_text(line)
-        if not clean:
+    for line in lines[:8]:
+        if not (re.search(email_pattern, line, re.I) or re.search(phone_pattern, line)):
             continue
-        for city in COMMON_LOCATION_NAMES:
-            match = re.search(rf"\b{re.escape(city)}\b(?:\s*,\s*(?:India|IN))?", clean, flags=re.IGNORECASE)
-            if match:
-                found = match.group(0)
-                return "Bengaluru" if found.lower() == "bangalore" else found
+        location = canonical_location(line)
+        if location:
+            return location
+
+    # Unlabelled cities are accepted only in a short header without work-history cues.
+    for line in lines[:6]:
+        if re.search(r"\b(worked|working|project|client|employer|employment|experience|office|based at)\b", line, re.I):
+            continue
+        location = canonical_location(line)
+        if location and location != "India":
+            return location
     return ""
 
 
@@ -268,14 +256,14 @@ def _infer_category(skills: List[str], text: str, current: Any = "") -> str:
         return current_text
 
     haystack = f"{' '.join(skills)} {text}".lower()
-    has_frontend = any(keyword in haystack for keyword in ["react", "angular", "vue", "javascript", "typescript", "html", "css"])
-    has_backend = any(keyword in haystack for keyword in ["python", "java", "node", "django", "flask", "fastapi", "spring boot", "api"])
+    has_frontend = any(_has_keyword(haystack, keyword) for keyword in ["react", "angular", "vue", "javascript", "typescript", "html", "css"])
+    has_backend = any(_has_keyword(haystack, keyword) for keyword in ["python", "java", "node", "django", "flask", "fastapi", "spring boot", "api"])
     if has_frontend and has_backend:
         return "Full Stack"
 
     matches = []
     for category, keywords in CATEGORY_RULES:
-        count = sum(1 for keyword in keywords if keyword in haystack)
+        count = sum(1 for keyword in keywords if _has_keyword(haystack, keyword))
         if count:
             matches.append((count, category))
     if matches:
@@ -318,6 +306,10 @@ def _profile_score(profile: Dict[str, Any]) -> int:
 
 def _normalise_profile(profile: Dict[str, Any], raw_text: str) -> Dict[str, Any]:
     result = dict(profile or {})
+    # Credential fields produced by the model are claims, not evidence. Keep
+    # only credentials that can be found in the source resume itself.
+    from shared.trainer_certifications import extract_resume_certifications
+    result["certifications"] = extract_resume_certifications(raw_text)
     from shared.trainer_identity import linkedin_profile_url
     # Identity URLs are extracted from source evidence, never accepted from AI.
     source_text = re.sub(r"(?<![\w/.-])((?:www\.)?linkedin\.com/(?:in|pub)/)", r"https://\1", raw_text, flags=re.I)
@@ -331,8 +323,12 @@ def _normalise_profile(profile: Dict[str, Any], raw_text: str) -> Dict[str, Any]
     if title and not _clean_text(result.get("role_designation")):
         result["role_designation"] = title
 
+    source_skills = [
+        skill for skill in _clean_list(result.get("skills"))
+        if _has_skill_alias(raw_text[:50000], skill)
+    ]
     skills = _unique_list(
-        _clean_list(result.get("skills"))
+        source_skills
         + _detected_skills_from_text(" ".join([
             raw_text[:50000],
             _clean_text(result.get("name")),
@@ -367,8 +363,7 @@ def _normalise_profile(profile: Dict[str, Any], raw_text: str) -> Dict[str, Any]
         result["primary_category"] = category
         result["domain"] = category
 
-    if not _clean_text(result.get("location")):
-        result["location"] = _extract_location(raw_text, result.get("email") or "", result.get("phone") or "")
+    result["location"] = _extract_location(raw_text, result.get("email") or "", result.get("phone") or "")
 
     if not _clean_text(result.get("technologies")) and skills:
         result["technologies"] = ", ".join(skills)
@@ -403,6 +398,7 @@ def _normalise_profile(profile: Dict[str, Any], raw_text: str) -> Dict[str, Any]
 
 
 def _regex_profile(text: str, filename: str) -> Dict[str, Any]:
+    from shared.trainer_certifications import extract_resume_certifications
     email_m = re.search(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", text[:12000])
     phone_m = re.search(r"\+?\d[\d ().-]{8,20}\d", text[:12000])
     li_m = re.search(r"(?:https?://)?(?:www\.)?linkedin\.com/in/[^\s,;)>]{1,120}", text[:12000], re.IGNORECASE)
@@ -451,6 +447,7 @@ def _regex_profile(text: str, filename: str) -> Dict[str, Any]:
         "experience_raw": f"{parsed_experience:g} years (resume text)" if parsed_experience is not None else "",
         "role_designation": title,
         "skills": skills,
+        "certifications": extract_resume_certifications(text),
         "extraction_method": "regex_fallback",
         "needs_review": True,
     }
@@ -547,6 +544,16 @@ async def upload_resume(
     if not profile.get("name"):
         profile = _regex_profile(raw_text, file.filename or "resume")
     else:
+        # AI providers sometimes return partial profiles. Backfill missing
+        # basic fields from deterministic extraction when the source supports it.
+        fallback = _regex_profile(raw_text, file.filename or "resume")
+        for key in ("location", "experience_years", "experience_raw", "role_designation"):
+            if not _clean_text(profile.get(key)) and _clean_text(fallback.get(key)):
+                profile[key] = fallback[key]
+        # Keep identity contact data only when it appears in the resume text.
+        profile["email"] = fallback.get("email", "")
+        profile["phone"] = fallback.get("phone", "")
+        profile["skills"] = _clean_list(profile.get("skills")) + _clean_list(fallback.get("skills"))
         profile["extraction_method"] = extraction_method
         profile["needs_review"] = True
     profile = _normalise_profile(profile, raw_text)

@@ -39,6 +39,19 @@ def test_skill_boundaries_do_not_confuse_java_and_javascript():
     assert 'SQL' not in _detected_skills_from_text('NoSQL specialist')
 
 
+def test_model_skills_must_be_present_in_resume_text():
+    result = resume._normalise_profile(
+        {'name': 'Asha Rao', 'skills': ['AWS', 'Kubernetes']},
+        'Asha Rao\nAWS trainer',
+    )
+    assert 'AWS' in result['skills']
+    assert 'Kubernetes' not in result['skills']
+
+
+def test_google_does_not_trigger_go_programming_language_category():
+    assert resume._infer_category([], 'Google Cloud trainer') == 'Cloud'
+
+
 def test_regex_resume_retains_identity_and_skill_evidence():
     result = _regex_profile('Suresh Reddy\nsuresh@example.com\n8 years experience\nDevOps, Terraform, Kubernetes, Kafka', 'resume.pdf')
     assert result['name'] == 'Suresh Reddy'
@@ -88,6 +101,22 @@ def test_explicit_resume_years_override_conflicting_model_experience():
     )
     assert result['experience_years'] == 3
     assert result['domain_experience'] == {'AWS': 5}
+
+
+def test_current_location_is_canonicalized_from_resume_evidence():
+    result = resume._normalise_profile(
+        {'name': 'Asha Rao', 'location': 'Chennai'},
+        'Asha Rao\nLocation: Bangalore, Karnataka, India\n8 years experience\nAWS trainer',
+    )
+    assert result['location'] == 'Bengaluru'
+
+
+def test_employer_city_and_model_guess_do_not_become_trainer_location():
+    result = resume._normalise_profile(
+        {'name': 'Asha Rao', 'location': 'Chennai'},
+        'Asha Rao\n8 years experience\nWorked at Pune office on AWS projects',
+    )
+    assert result['location'] == ''
 
 
 def test_openai_resume_extraction_is_used_when_configured(monkeypatch):

@@ -21,6 +21,7 @@ from shared.object_storage import download_bytes
 from shared.generation_mode import application_ai_enabled
 from shared.trainer_identity import linkedin_profile_url
 from shared.trainer_documents import document_request_text, requested_documents, matching_document, requires_issuer_check
+from shared.trainer_certifications import certification_matches, trainer_certification_evidence
 from app.config import get_settings
 from app.toc_pdf_template import build_toc_html
 
@@ -1947,33 +1948,18 @@ def _trainer_location(trainer: Dict[str, Any]) -> str:
 
 
 def _is_same_location(trainer: Dict[str, Any], preferred_location: str) -> bool:
-    preferred = _norm(preferred_location)
-    current = _norm(_trainer_location(trainer))
-    return bool(preferred and current and (preferred in current or current in preferred))
+    from shared.trainer_location import locations_match
+    return locations_match(preferred_location, _trainer_location(trainer))
 
 
-def _location_balanced_trainers(
+def _location_filtered_trainers(
     scored: List[Dict[str, Any]], preferred_location: str, limit: int = 10,
 ) -> List[Dict[str, Any]]:
-    """Prefer five local and five other-location qualified trainers.
-
-    The input remains score-sorted.  If either group contains fewer than five,
-    its unused places are filled by the best remaining qualified trainers so a
-    client can still receive up to ten choices.
-    """
+    """Return only location-qualified trainers when a location was requested."""
     if not _clean(preferred_location):
         return scored[:limit]
     local = [trainer for trainer in scored if _is_same_location(trainer, preferred_location)]
-    other = [trainer for trainer in scored if not _is_same_location(trainer, preferred_location)]
-    chosen = local[:5] + other[:5]
-    chosen_ids = {_clean(trainer.get("trainer_id")) for trainer in chosen}
-    for trainer in scored:
-        if len(chosen) >= limit:
-            break
-        if _clean(trainer.get("trainer_id")) not in chosen_ids:
-            chosen.append(trainer)
-            chosen_ids.add(_clean(trainer.get("trainer_id")))
-    return chosen
+    return local[:limit]
 
 
 def _score_trainer(trainer: Dict[str, Any], requirement: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -1998,9 +1984,23 @@ def _score_trainer(trainer: Dict[str, Any], requirement: Dict[str, Any]) -> Opti
         + _as_list(requirement.get("custom_topics"))
     ))
     preferred_skills = _as_list(requirement.get("preferred_skills"))
+    required_certifications = _as_list(requirement.get("required_certifications"))
+    preferred_certifications = _as_list(requirement.get("preferred_certifications"))
     required_terms = [term for term in [technology, *required_skills] if term]
 
     profile = _profile_text(trainer)
+    certification_evidence = trainer_certification_evidence(trainer)
+    matched_required_certifications = [
+        cert for cert in required_certifications if certification_matches(cert, certification_evidence)
+    ]
+    matched_preferred_certifications = [
+        cert for cert in preferred_certifications if certification_matches(cert, certification_evidence)
+    ]
+    certification_required = bool(requirement.get("certification_required"))
+    if len(matched_required_certifications) != len(required_certifications):
+        return None
+    if certification_required and not certification_evidence:
+        return None
     category = _category_text(trainer)
     score = 0.0
     breakdown: Dict[str, Any] = {}
@@ -2027,6 +2027,8 @@ def _score_trainer(trainer: Dict[str, Any], requirement: Dict[str, Any]) -> Opti
     breakdown["skills"] = round(skill_score, 2)
     breakdown["matched_required_skills"] = required_matches
     breakdown["matched_preferred_skills"] = preferred_matches
+    breakdown["matched_required_certifications"] = matched_required_certifications
+    breakdown["matched_preferred_certifications"] = matched_preferred_certifications
 
     min_exp = _safe_float(requirement.get("min_experience_years"), 0.0)
     exp = _trainer_experience(trainer)
@@ -2039,12 +2041,18 @@ def _score_trainer(trainer: Dict[str, Any], requirement: Dict[str, Any]) -> Opti
         return None
     if len(required_matches) != len(required_skills):
         return None
+    cert_preference_score = min(4.0, 2.0 * len(matched_preferred_certifications))
+    score += cert_preference_score
+    breakdown["preferred_certifications"] = cert_preference_score
+    breakdown["certification_required"] = certification_required
     exp_score = 15.0 if min_exp and exp >= min_exp else min(exp * 1.5, 15.0)
     score += exp_score
     breakdown["experience"] = round(exp_score, 2)
 
     preferred_location = _clean(requirement.get("preferred_location") or requirement.get("location"))
     trainer_location = _trainer_location(trainer)
+    if preferred_location and not _is_same_location(trainer, preferred_location):
+        return None
     location_score = 10.0 if _is_same_location(trainer, preferred_location) else 0.0
     score += location_score
     breakdown["location"] = round(location_score, 2)
@@ -3422,9 +3430,7 @@ async def _sync_shortlist_with_trainers(
         reverse=True,
     )
 
-    # Present up to ten qualified trainers. When a client has supplied a
-    # location, the first five are local and the next five are from other
-    # locations, while retaining the normal scoring within each group.
+    # When a client requests a location, return only trainers matched there.
     top_n = 10
     existing = existing or {}
     old_trainers = existing.get("top_trainers", []) or []
@@ -3434,7 +3440,7 @@ async def _sync_shortlist_with_trainers(
         if trainer.get("trainer_id")
     }
     preferred_location = _clean(requirement.get("preferred_location") or requirement.get("location"))
-    top_trainers = _location_balanced_trainers(scored, preferred_location, top_n)
+    top_trainers = _location_filtered_trainers(scored, preferred_location, top_n)
     # Preserve an already-selected trainer even when the refreshed matching
     # pool no longer contains that profile.  Selection is a workflow state,
     # not something that should be lost during a ranking refresh.
@@ -3453,7 +3459,8 @@ async def _sync_shortlist_with_trainers(
         selected["selected"] = True
         selected["selection_status"] = "selected"
         selected["pipeline_status"] = "selected"
-        top_trainers = [selected]
+        if not preferred_location or _is_same_location(selected, preferred_location):
+            top_trainers = [selected]
     new_ids = {_clean(trainer.get("trainer_id")) for trainer in top_trainers}
     for index, trainer in enumerate(top_trainers, start=1):
         trainer["rank"] = index
@@ -3484,8 +3491,6 @@ async def _sync_shortlist_with_trainers(
     warnings = [] if all_trainers else ["No trainers available in database."]
     if preferred_location and local_count < 5:
         warnings.append(f"Only {local_count} qualified trainer(s) are available in {preferred_location}.")
-    if preferred_location and other_count < 5:
-        warnings.append("Fewer than five qualified trainers are available outside the requested location.")
     doc = {
         "shortlist_id": existing.get("shortlist_id") or f"SL-{uuid.uuid4().hex[:8].upper()}",
         "requirement_id": req_id,
@@ -3494,7 +3499,7 @@ async def _sync_shortlist_with_trainers(
         "total_matched": len(scored),
         "total_trainers_scanned": len(all_trainers),
         "total_available": len(available_trainers),
-        "location_strategy": "five_local_five_other" if preferred_location else "top_ten_by_score",
+        "location_strategy": "strict_requested_location" if preferred_location else "top_ten_by_score",
         "requested_location": preferred_location,
         "local_trainer_count": local_count,
         "other_location_trainer_count": other_count,
@@ -4055,6 +4060,9 @@ async def send_shortlist_mail(
             "trainer_id": payload.trainer_id or "",
             "email": payload.to_email,
             "name": payload.to_name or payload.trainer_name or matched.get("name") or matched.get("trainer_name") or "Trainer",
+            "selected": matched.get("selected") is True,
+            "selection_status": matched.get("selection_status") or "",
+            "pipeline_status": matched.get("pipeline_status") or "",
         }]
     elif payload.trainer_ids:
         targets = [t for t in top_trainers if t.get("trainer_id") in payload.trainer_ids]
@@ -4238,7 +4246,18 @@ async def send_shortlist_mail(
         attempted_recipients.add(recipient_key)
 
         guarded_mail_type = (payload.mail_type or "").strip()
-        trainer_selected = bool(t.get("selected") or t.get("selection_status") == "selected")
+        selected_trainer_id = _clean(
+            requirement.get("selected_trainer_id") or shortlist.get("selected_trainer_id")
+        )
+        explicit_trainer_selection = bool(
+            t.get("selected") is True
+            or _clean(t.get("selection_status") or t.get("pipeline_status")).lower() == "selected"
+        )
+        trainer_selected = (
+            selected_trainer_id == str(trainer_id)
+            if selected_trainer_id
+            else explicit_trainer_selection
+        )
         if guarded_mail_type in {"mail5", "mail5_ok", "mail5_selection"}:
             results.append({
                 "trainer_id": trainer_id,
@@ -4583,6 +4602,12 @@ async def send_shortlist_mail(
                     send_payload["idempotency_key"] = base_key
                 elif payload.mail_type in ("mail1", "first") and payload.requirement_id:
                     base_key = f"trainer-mail1:{payload.requirement_id}:{trainer_id or trainer_email.lower()}"
+                    send_payload["idempotency_key"] = base_key
+                elif payload.mail_type in {"mail7", "mail7_confirm", "training_confirmation"} and payload.requirement_id:
+                    # Selection automation may retry after a browser/network
+                    # restart; the email service owns a stable key so retries
+                    # cannot send duplicate training coordination messages.
+                    base_key = f"trainer-mail7-confirm:{payload.requirement_id}:{trainer_id or trainer_email.lower()}"
                     send_payload["idempotency_key"] = base_key
                 r = await _post_with_local_fallback(client, f"{EMAIL_SVC}/api/v1/email/send", json=send_payload)
                 try:
