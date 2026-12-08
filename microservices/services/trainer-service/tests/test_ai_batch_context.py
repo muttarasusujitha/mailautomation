@@ -53,8 +53,25 @@ def test_aimlapi_provider_generates_trainer_mail(monkeypatch):
 
 
 @pytest.mark.parametrize('page,proposal', [('shortlist', True), ('shortlist1', False)])
-def test_explicit_page_controls_batch_flow(page, proposal):
-    assert shortlists._is_proposal_requirement({'pipeline_target': page, 'batch_flow': 'proposal'}) is proposal
+def test_explicit_batch_flow_wins_over_stale_page_target():
+    assert shortlists._is_proposal_requirement({'pipeline_target': 'shortlist1', 'batch_flow': 'proposal'}) is True
+    assert shortlists._is_proposal_requirement({'pipeline_target': 'shortlist', 'batch_flow': 'confirmed'}) is False
+
+
+def test_client_proposal_intent_overrides_incorrect_confirmed_batch_fields():
+    requirement = {
+        'pipeline_target': 'shortlist1',
+        'batch_flow': 'confirmed',
+        'batch_type': 'confirmed',
+        'client_requirement_text': 'Please share trainer profiles and a proposal for DevOps.',
+    }
+    assert shortlists._is_proposal_requirement(requirement) is True
+    assert shortlists._is_shortlist_proposal_requirement(requirement) is True
+
+
+@pytest.mark.parametrize('page,proposal', [('shortlist', True), ('shortlist1', False)])
+def test_page_target_is_fallback_when_batch_flow_is_missing(page, proposal):
+    assert shortlists._is_proposal_requirement({'pipeline_target': page}) is proposal
 
 
 def test_generate_ai_mail_refuses_template_mode():

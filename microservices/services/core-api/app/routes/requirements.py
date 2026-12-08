@@ -24,15 +24,38 @@ def _public_doc(doc: Optional[dict]) -> Optional[dict]:
     if "_id" in public:
         public["_id"] = str(public["_id"])
         public.setdefault("id", public["_id"])
-    pipeline_page = _clean(public.get("pipeline_page") or public.get("pipeline_target")).lower()
-    if pipeline_page == "shortlist":
+    if _has_explicit_proposal_intent(public):
         public["batch_flow"] = "proposal"
         public["batch_type"] = "proposal"
         public["requirement_type"] = "proposal_batch"
-    elif pipeline_page == "shortlist1":
+        public["pipeline_target"] = "shortlist"
+        public["pipeline_page"] = "shortlist"
+        return public
+    flow_value = _clean(
+        public.get("batch_flow") or public.get("batch_type") or public.get("requirement_type")
+    ).lower()
+    if "proposal" in flow_value:
+        public["batch_flow"] = "proposal"
+        public["batch_type"] = "proposal"
+        public["requirement_type"] = "proposal_batch"
+        public["pipeline_target"] = "shortlist"
+        public["pipeline_page"] = "shortlist"
+    elif "confirmed" in flow_value:
         public["batch_flow"] = "confirmed"
         public["batch_type"] = "confirmed"
         public["requirement_type"] = "confirmed_batch"
+        public["pipeline_target"] = "shortlist1"
+        public["pipeline_page"] = "shortlist1"
+    else:
+        pipeline_page = _clean(public.get("pipeline_page") or public.get("pipeline_target")).lower()
+        if pipeline_page == "shortlist":
+            public["batch_flow"] = "proposal"
+            public["batch_type"] = "proposal"
+            public["requirement_type"] = "proposal_batch"
+        elif pipeline_page == "shortlist1":
+            public["batch_flow"] = "confirmed"
+            public["batch_type"] = "confirmed"
+            public["requirement_type"] = "confirmed_batch"
     return public
 
 
@@ -45,6 +68,24 @@ def _requirement_query(req_id: str) -> dict:
 
 def _clean(value: Any) -> str:
     return str(value or "").strip()
+
+def _has_explicit_proposal_intent(data: Dict[str, Any]) -> bool:
+    """Recognize client requests for profiles/quotes even when routing fields conflict."""
+    metadata = data.get("metadata") if isinstance(data.get("metadata"), dict) else {}
+    intent = " ".join(_clean(value) for value in (
+        data.get("client_requirement_text"), data.get("client_request"),
+        data.get("original_body"), data.get("subject"), metadata.get("original_body"),
+        metadata.get("original_subject"),
+    )).lower()
+    if any(signal in intent for signal in (
+        "confirmed training", "training confirmed", "program confirmation",
+        "purchase order", "purchase order no", "po no", "po number",
+    )):
+        return False
+    return any(signal in intent for signal in (
+        "proposal", "trainer options", "suitable trainer", "share profiles",
+        "trainer profile", "trainer profiles", "quotation", "quote",
+    ))
 
 
 def _has_confirmed_requirement_value(value: Any) -> bool:
@@ -766,14 +807,12 @@ def _normalise_requirement_payload(payload: Dict[str, Any], existing: Optional[D
                 "budget_min", "budget_max", "budget_range", "commercial", "commercials",
             )
         )
-        if "proposal" in batch_raw:
+        if _has_explicit_proposal_intent(data):
+            batch_flow = "proposal"
+        elif "proposal" in batch_raw:
             batch_flow = "proposal"
         elif "confirmed" in batch_raw:
             batch_flow = "confirmed"
-        elif "proposal" in intent_text and not any(signal in intent_text for signal in (
-            "confirmed training", "program confirmation", "purchase order", "po no",
-        )):
-            batch_flow = "proposal"
         elif "shortlist1" in pipeline_raw:
             batch_flow = "confirmed"
         elif "shortlist" in pipeline_raw:
@@ -989,10 +1028,46 @@ async def list_requirements(
     if status:
         query["status"] = status
     pipeline_filter = _clean(pipeline or batch_type).lower()
-    if pipeline_filter in {"proposal", "shortlist"}:
-        query["pipeline_page"] = "shortlist"
-    elif pipeline_filter in {"confirmed", "shortlist1"}:
-        query["pipeline_page"] = "shortlist1"
+    if pipeline_filter in {"proposal", "shortlist", "confirmed", "shortlist1"}:
+        flow = "proposal" if pipeline_filter in {"proposal", "shortlist"} else "confirmed"
+        target = "shortlist" if flow == "proposal" else "shortlist1"
+        missing = {"$in": [None, ""]}
+        query["$or"] = [
+            {"batch_flow": {"$regex": flow, "$options": "i"}},
+            {"batch_flow": missing, "batch_type": {"$regex": flow, "$options": "i"}},
+            {"batch_flow": missing, "batch_type": missing, "requirement_type": {"$regex": flow, "$options": "i"}},
+            {
+                "batch_flow": missing,
+                "batch_type": missing,
+                "requirement_type": missing,
+                "$or": [{"pipeline_page": target}, {"pipeline_target": target}],
+            },
+        ]
+        if flow == "proposal":
+            text_fields = (
+                "client_requirement_text", "client_request", "original_body", "subject",
+                "metadata.original_body", "metadata.original_subject",
+            )
+            query["$or"].append({
+                "$and": [
+                    {"$or": [
+                        {field: {"$regex": signal, "$options": "i"}}
+                        for field in text_fields
+                        for signal in (
+                            "proposal", "trainer options", "suitable trainer", "share profiles",
+                            "trainer profiles?", "quotation", "quote",
+                        )
+                    ]},
+                    {"$nor": [
+                        {field: {"$regex": signal, "$options": "i"}}
+                        for field in text_fields
+                        for signal in (
+                            "confirmed training", "training confirmed", "program confirmation",
+                            "purchase order", "po no", "po number",
+                        )
+                    ]},
+                ]
+            })
     total = await db.requirements.count_documents(query)
     skip = (page - 1) * page_size
     cursor = db.requirements.find(query).skip(skip).limit(page_size).sort("created_at", -1)

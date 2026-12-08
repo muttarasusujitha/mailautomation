@@ -28,15 +28,15 @@ function money(v) {
 }
 
 function requirementFlowType(req = {}) {
-  const explicitTarget = String(req.pipeline_target || req.pipeline_page || '').trim().toLowerCase()
-  if (explicitTarget === 'shortlist') return 'proposal'
-  if (explicitTarget === 'shortlist1') return 'confirmed'
-  if (explicitTarget === 'linkedin-pipeline' || explicitTarget === 'linkedin_pipeline') return 'linkedin'
-
   const raw = String(req.batch_flow || req.batch_type || req.requirement_type || req.training_status || req.source || req.metadata?.source || '').toLowerCase()
   if (raw.includes('linkedin')) return 'linkedin'
   if (raw.includes('proposal')) return 'proposal'
   if (raw.includes('confirmed')) return 'confirmed'
+
+  const explicitTarget = String(req.pipeline_target || req.pipeline_page || '').trim().toLowerCase()
+  if (explicitTarget === 'shortlist') return 'proposal'
+  if (explicitTarget === 'shortlist1') return 'confirmed'
+  if (explicitTarget === 'linkedin-pipeline' || explicitTarget === 'linkedin_pipeline') return 'linkedin'
 
   const text = [
     req.title,

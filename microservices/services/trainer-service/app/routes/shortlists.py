@@ -406,6 +406,15 @@ def _trainer_mail1_commercial_text(requirement: Dict[str, Any]) -> str:
 
 def _is_shortlist_proposal_requirement(requirement: Dict[str, Any]) -> bool:
     """The fixed ₹12k–₹14k policy is exclusive to the Shortlist proposal page."""
+    if _has_explicit_proposal_intent(requirement):
+        return True
+    flow_value = _clean(
+        requirement.get("batch_flow") or requirement.get("batch_type") or requirement.get("requirement_type")
+    ).lower()
+    if "proposal" in flow_value:
+        return True
+    if "confirmed" in flow_value:
+        return False
     target = _clean(requirement.get("pipeline_target") or requirement.get("pipeline_page")).lower().strip("/")
     return target == "shortlist"
 
@@ -1022,21 +1031,38 @@ def _client_email_from_requirement(requirement: Dict[str, Any], shortlist: Dict[
     )
 
 
+def _has_explicit_proposal_intent(requirement: Dict[str, Any]) -> bool:
+    metadata = requirement.get("metadata") if isinstance(requirement.get("metadata"), dict) else {}
+    intent = " ".join(_clean(value) for value in (
+        requirement.get("client_requirement_text"), requirement.get("client_request"),
+        requirement.get("original_body"), requirement.get("subject"),
+        metadata.get("original_body"), metadata.get("original_subject"),
+    )).lower()
+    if any(signal in intent for signal in (
+        "confirmed training", "training confirmed", "program confirmation",
+        "purchase order", "purchase order no", "po no", "po number",
+    )):
+        return False
+    return any(signal in intent for signal in (
+        "proposal", "trainer options", "suitable trainer", "share profiles",
+        "trainer profile", "trainer profiles", "quotation", "quote",
+    ))
+
 def _is_proposal_requirement(requirement: Dict[str, Any]) -> bool:
-    target = _clean(requirement.get("pipeline_target") or requirement.get("pipeline_page")).lower().strip("/")
+    if _has_explicit_proposal_intent(requirement):
+        return True
     flow_value = _clean(
         requirement.get("batch_flow")
         or requirement.get("batch_type")
         or requirement.get("requirement_type")
     ).lower()
-    # An explicit page target takes precedence over a stale batch_flow value.
-    # The legacy shortlist1 page is the confirmed workflow, not the proposal page.
-    if target in {"shortlist", "shortlist1"}:
-        return target == "shortlist"
     if "proposal" in flow_value:
         return True
     if "confirmed" in flow_value:
         return False
+    target = _clean(requirement.get("pipeline_target") or requirement.get("pipeline_page")).lower().strip("/")
+    if target in {"shortlist", "shortlist1"}:
+        return target == "shortlist"
     # Explicit workflow classification is authoritative.  Client prose such
     # as "upcoming corporate training" must not downgrade a confirmed batch
     # and suppress the mandatory Mail 1 ToC attachment.
