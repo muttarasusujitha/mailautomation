@@ -149,6 +149,10 @@ def prepare_records(document, source):
             for item in doc.get("topic_bank", doc.get("modules", doc.get("days", []))) if isinstance(item, dict)]
     for level, items in (doc.get("level_map") or {}).items():
         rows.extend((item, level) for item in items if isinstance(item, dict))
+    for level, track in (doc.get("levels") or {}).items():
+        for day in track.get("days", []):
+            # Technology courses carry their level on the enclosing track.
+            rows.append(({**day, "prerequisites": day.get("prerequisites") or track.get("prerequisites", [])}, level))
     records = []
     for item, level in rows:
         title = str(item.get("topic") or item.get("focus_area") or item.get("title") or "").strip()
@@ -196,14 +200,32 @@ def prepare_records(document, source):
 def builtin_records():
     records = []
     from app.config import get_settings
-    if get_settings().ENVIRONMENT.strip().lower() == "production":
-        from app.s3_curriculum_catalog import load_curriculum_documents
-        documents = load_curriculum_documents()
-    else:
-        documents = [
+
+    def local_documents():
+        paths = sorted([
+            *DATASETS.glob("*.json"),
+            *(DATASETS.parent / "reference_curricula").glob("*.json"),
+            *(DATASETS.parent / "datasets_levels").glob("*.json"),
+        ])
+        return [
             (path.name, json.loads(path.read_text(encoding="utf-8-sig")))
-            for path in sorted([*DATASETS.glob("*.json"), *(DATASETS.parent / "reference_curricula").glob("*.json")])
+            for path in paths
         ]
+
+    if get_settings().ENVIRONMENT.strip().lower() == "production":
+        from app.s3_curriculum_catalog import load_curriculum_documents, load_level_curriculum_documents
+        try:
+            documents = load_curriculum_documents() + load_level_curriculum_documents()
+        except Exception as exc:
+            documents = local_documents()
+            if not documents:
+                raise
+            logger.warning(
+                "Could not load the S3 curriculum archive; using %d bundled curriculum files: %s",
+                len(documents), exc,
+            )
+    else:
+        documents = local_documents()
         if not documents:
             from app.s3_curriculum_catalog import load_curriculum_documents
             documents = load_curriculum_documents()
