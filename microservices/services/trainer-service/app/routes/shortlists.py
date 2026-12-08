@@ -407,6 +407,8 @@ def _trainer_mail1_commercial_text(requirement: Dict[str, Any]) -> str:
 
 def _is_shortlist_proposal_requirement(requirement: Dict[str, Any]) -> bool:
     """The fixed ₹12k–₹14k policy is exclusive to the Shortlist proposal page."""
+    if _has_explicit_proposal_intent(requirement):
+        return True
     target = _clean(requirement.get("pipeline_target") or requirement.get("pipeline_page")).lower().strip("/")
     return target == "shortlist"
 

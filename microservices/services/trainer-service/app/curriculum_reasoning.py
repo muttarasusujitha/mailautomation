@@ -159,7 +159,9 @@ def prepare_records(document, source):
         title = str(item.get("topic") or item.get("focus_area") or item.get("title") or "").strip()
         if not title:
             continue
-        if item.get("lab") or item.get("lab_task"):
+        if (item.get("lab") or item.get("lab_task")) and any(
+            not item.get(key) for key in ("deliverable", "assessment", "delivery_steps")
+        ):
             from app.enrich_curriculum_catalog import enrich_entry
             item = enrich_entry(item)
         record = {
