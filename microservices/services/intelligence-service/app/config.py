@@ -42,7 +42,7 @@ class Settings(BaseSettings):
     OPENAI_MODEL: str = "gpt-5.5"
 
     # "ollama" makes the assistant use only the local Ollama API, with no cloud fallback.
-    AI_PROVIDER: str = "openai"
+    AI_PROVIDER: str = "ollama"
     # Optional Ollama HTTP API used by the assistant chat route.
     OLLAMA_URL: str = ""
     OLLAMA_MODEL: str = "qwen3:8b"

@@ -31,6 +31,23 @@ def _clean_text(value: Any) -> str:
 
 
 def _is_proposal_requirement(requirement: Dict[str, Any]) -> bool:
+    metadata = requirement.get("metadata") if isinstance(requirement.get("metadata"), dict) else {}
+    source = "\n".join(_clean_text(requirement.get(key)) for key in (
+        "client_requirement_text", "requirement_text", "description", "original_body", "subject",
+    )).lower()
+    source += "\n" + "\n".join(_clean_text(metadata.get(key)) for key in ("original_body", "original_subject")).lower()
+    if any(signal in source for signal in (
+        "confirmed training", "training confirmed", "program confirmation",
+        "purchase order", "po no", "po number",
+    )):
+        explicit_proposal = False
+    else:
+        explicit_proposal = any(signal in source for signal in (
+            "proposal", "trainer options", "suitable trainer", "share profiles",
+            "trainer profile", "trainer profiles", "quotation", "quote",
+        ))
+    if explicit_proposal:
+        return True
     flow_value = _clean_text(
         requirement.get("batch_flow")
         or requirement.get("batch_type")
@@ -38,9 +55,6 @@ def _is_proposal_requirement(requirement: Dict[str, Any]) -> bool:
     ).lower()
     if "proposal" in flow_value:
         return True
-    source = "\n".join(_clean_text(requirement.get(key)) for key in (
-        "client_requirement_text", "requirement_text", "description", "original_body",
-    )).lower()
     return any(marker in source for marker in (
         "mode: to be confirmed",
         "duration: to be confirmed",
