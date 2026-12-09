@@ -545,34 +545,6 @@ jobs:
         shell: bash
         run: bash .github/scripts/check-docker-space.sh
 
-      - name: Aggressive Cleanup Before Pull
-        shell: bash
-        run: |
-          set -euo pipefail
-          echo "=== Before Cleanup ==="
-          df -h
-          docker system df
-          
-          echo "=== Stopping All Containers ==="
-          docker ps -aq | xargs -r docker stop || true
-          
-          echo "=== Removing All Stopped Containers ==="
-          docker ps -aq | xargs -r docker rm -f || true
-          
-          echo "=== Removing All Unused Images ==="
-          docker images -q | xargs -r docker rmi -f || true
-          
-          echo "=== Pruning Everything ==="
-          docker system prune -af --volumes || true
-          
-          echo "=== After Cleanup ==="
-          df -h
-          docker system df
-          
-          echo "=== Free up system memory ==="
-          sync
-          echo 3 | sudo tee /proc/sys/vm/drop_caches || true
-
       # Pull everything before changing running containers. Never prune volumes:
       # MongoDB data and the authenticated meeting-bot profile must survive.
       - name: Pull Latest Images
