@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import { Mic, MicOff, X } from 'lucide-react'
 import { resolveNavigationRoute } from '../utils/navigation'
 import { executeVoiceAIAction } from '../utils/api'
+import { addressUser, signedInUser } from '../utils/voiceGreeting'
 
 const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition
 const VOICE_SEARCH_STATE = 'trainersync_voice_search'
@@ -103,7 +104,7 @@ export default function GlobalVoiceControl({ groups }) {
         setMessage(status)
         if (window.speechSynthesis && window.SpeechSynthesisUtterance) {
           window.speechSynthesis.cancel()
-          const utterance = new window.SpeechSynthesisUtterance(`Done, Suji. ${status}`)
+          const utterance = new window.SpeechSynthesisUtterance(`${addressUser('Done', signedInUser())} ${status}`)
           utterance.lang = 'en-IN'
           window.speechSynthesis.speak(utterance)
         }

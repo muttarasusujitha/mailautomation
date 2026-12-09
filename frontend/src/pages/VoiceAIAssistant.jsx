@@ -18,6 +18,7 @@ import {
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { analyzeVoiceAI, createVoiceAITask, executeVoiceAIAction, getVoiceAINotes, getVoiceAITasks, saveVoiceAINote } from '../utils/api'
+import { addressUser, signedInUser } from '../utils/voiceGreeting'
 
 const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition
 const PENDING_VOICE_ACTION = 'trainersync_pending_voice_action'
@@ -217,7 +218,7 @@ export default function VoiceAIAssistant() {
       const location = currentAnalysis.location ? ` in ${currentAnalysis.location}` : ''
       const skill = currentAnalysis.skills.join(' and ')
       const requirementId = result.requirement_id ? ` Search ${result.requirement_id}.` : ''
-      const reply = `Done, Suji. I searched for ${skill} trainers${location}, found ${matches} matching profiles, and shortlisted ${shortlisted}.${requirementId}`
+      const reply = `${addressUser('Done', signedInUser())} I searched for ${skill} trainers${location}, found ${matches} matching profiles, and shortlisted ${shortlisted}.${requirementId}`
       toast.success(`Trainer search complete: ${matches} matches`)
       await loadHistory()
       speakResponse(reply)
@@ -225,7 +226,7 @@ export default function VoiceAIAssistant() {
       const message = err.message || 'I could not complete that voice command.'
       setError(message)
       toast.error(message)
-      speakResponse(`Sorry, Suji. ${message}`)
+      speakResponse(`${addressUser('Sorry', signedInUser())} ${message}`)
     } finally {
       activeVoiceCommandRef.current = ''
       setLoading(false)
