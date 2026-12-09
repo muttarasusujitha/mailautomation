@@ -74,6 +74,8 @@ Thumbs.db
 !/frontend/src/utils/navigation.js
 !/frontend/src/utils/navigation.test.js
 !/frontend/src/utils/usePipelineRecords.js
+!/frontend/src/utils/voiceGreeting.js
+!/frontend/src/utils/voiceGreeting.test.js
 !/frontend/src/components/
 /frontend/src/components/*
 !/frontend/src/components/ClientHandoffReview.jsx
