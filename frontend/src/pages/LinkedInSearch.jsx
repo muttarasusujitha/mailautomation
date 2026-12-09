@@ -7,8 +7,9 @@ import {
   Search, Send, ShieldCheck, Target, Trash2, Users,
 } from 'lucide-react'
 import api from '../utils/api'
-import { AUTOMATIC_LINKEDIN_DOMAINS, leadSearchWarnings, leadSourceLabel, linkedInSearchPayload, mergeSearchLeads, outcomeLine, sourceReportLines, visibleSearchLeads } from '../utils/leadSearchFeedback'
+import { AUTOMATIC_LINKEDIN_DOMAINS, leadSearchWarnings, leadSourceLabel, linkedInSearchPayload, mergeSearchLeads, newSearchRef, visibleSearchLeads } from '../utils/leadSearchFeedback'
 import LeadBot from '../components/LeadBot'
+import SearchSourceReport from '../components/SearchSourceReport'
 import { LinkedInLeadVerifyButton, TrustLegend, VerificationBadge } from '../components/VerificationBadge'
 
 const STATUS = ['all', 'new', 'reviewed', 'contacted', 'converted', 'rejected']
@@ -165,6 +166,8 @@ export default function LinkedInSearch() {
 
   const runSearch = async ({ domainText = searchDomains, automatic = false, searchMode = mode } = {}) => {
     const token = ++listToken.current
+    // Sent with the search so its saved report can be loaded if this request fails.
+    const searchRef = newSearchRef()
     const trainerSearch = searchMode === 'trainer'
     searchingRef.current = true
     setSearching(true)
@@ -184,7 +187,7 @@ export default function LinkedInSearch() {
       } catch {
         // The search below still reports its own result. Saved rows stay as they are.
       }
-      const payload = linkedInSearchPayload(searchMode, domainText)
+      const payload = { ...linkedInSearchPayload(searchMode, domainText), search_ref: searchRef }
       const res = await api.post('/linkedin-leads/search', payload)
       if (token !== listToken.current) return
       const savedCount = res.data.saved_count || 0
@@ -225,9 +228,11 @@ export default function LinkedInSearch() {
       if (token !== listToken.current) return
       setSearchReport(current => current
         ? { ...current, warnings: [...current.warnings, e.message || 'Unable to refresh saved results.'] }
-        : { found: 0, saved_count: 0, warnings: [e.message || 'Unable to complete the search.'], requestFailed: true })
+        : { found: 0, saved_count: 0, warnings: [e.message || 'Unable to complete the search.'], requestFailed: true, searchRef })
       setShowSearchMatches(false)
       toast.error(e.message)
+      // The server keeps saving profiles after a dropped request; show what is saved so far.
+      load({ searchMode })
     } finally {
       if (token === listToken.current) {
         searchingRef.current = false
@@ -427,19 +432,13 @@ export default function LinkedInSearch() {
         </div>
       </section>
 
-      {searchReport && <section role="status" aria-live="polite" className="rounded-lg border border-slate-200 bg-white p-4 space-y-2">
-        <p className="text-sm font-semibold text-slate-800">{searchReport.requestFailed ? 'Search request did not complete.' : `Last search: ${searchReport.found || 0} matches; ${searchReport.saved_count || 0} new results saved.`}</p>
-        {(searchReport.skipped || []).some(item => item.reason === 'already_saved_updated' || item.reason === 'already_saved') && <p className="text-sm text-slate-600">Some matches were already saved. They are included in the search matches below.</p>}
-        {!searchReport.requestFailed && <button className="btn-secondary text-sm" onClick={() => { setShowSearchMatches(!showSearchMatches); setSelectedDomain('all') }}>{showSearchMatches ? 'Show all saved results' : 'Show latest search matches'}</button>}
-        {(searchReport.domain_outcomes || []).map(outcome => <div key={outcome.domain} className="space-y-1">
-          <p className="text-sm text-slate-600">{outcomeLine(outcome)}</p>
-          {sourceReportLines(outcome).length > 0 && <ul className="ml-4 list-disc text-xs text-slate-500">
-            {sourceReportLines(outcome).map(line => <li key={line.key} className={line.ok ? 'text-emerald-700' : undefined}>{line.text}</li>)}
-          </ul>}
-        </div>)}
-        {searchReport.warnings.map(message => <p key={message} className="text-sm text-amber-800">{message}</p>)}
-        {searchReport.warnings.length > 0 && <p className="text-xs text-slate-600">Any results already saved remain available below.</p>}
-      </section>}
+      {/* Shared with the other search pages: per-domain lines (including domains not searched
+          before the time limit) and, when the request failed, a button to load the saved report. */}
+      <SearchSourceReport report={searchReport} noun="results" onSavedRun={() => load()}>
+        {(searchReport?.skipped || []).some(item => item.reason === 'already_saved_updated' || item.reason === 'already_saved') && <p className="text-sm text-slate-600">Some matches were already saved. They are included in the search matches below.</p>}
+        {searchReport && !searchReport.requestFailed && <button className="btn-secondary text-sm" onClick={() => { setShowSearchMatches(!showSearchMatches); setSelectedDomain('all') }}>{showSearchMatches ? 'Show all saved results' : 'Show latest search matches'}</button>}
+        {searchReport?.warnings?.length > 0 && <p className="text-xs text-slate-600">Any results already saved remain available below.</p>}
+      </SearchSourceReport>
 
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {cards.map(([label, value, Icon, tone]) => (

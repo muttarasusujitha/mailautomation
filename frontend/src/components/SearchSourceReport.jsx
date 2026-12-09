@@ -14,7 +14,7 @@ function warningsOf(report) {
 // What the last search found, per domain and per search source (worked, blocked, not answering...).
 // When the request itself failed, report.searchRef lets the user load the report the server saved
 // for that same search, once it finishes.
-export default function SearchSourceReport({ report, noun = 'results', children = null }) {
+export default function SearchSourceReport({ report, noun = 'results', children = null, onSavedRun = null }) {
   const [savedRun, setSavedRun] = useState(null)
   const [checking, setChecking] = useState(false)
   useEffect(() => { setSavedRun(null) }, [report])
@@ -31,8 +31,11 @@ export default function SearchSourceReport({ report, noun = 'results', children 
     try {
       const res = await api.get('/linkedin-leads/search-runs', { params: { search_ref: report.searchRef, limit: 1 } })
       const run = res.data.runs?.[0]
-      if (run) setSavedRun(run)
-      else toast('No saved report for this search yet. It may still be running; check again in a minute.')
+      if (run) {
+        setSavedRun(run)
+        // The search finished on the server, so the page can show the profiles it saved.
+        onSavedRun?.(run)
+      } else toast('No saved report for this search yet. It may still be running; check again in a minute.')
     } catch (e) {
       toast.error(e.message)
     } finally {

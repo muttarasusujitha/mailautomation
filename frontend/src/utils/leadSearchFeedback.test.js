@@ -115,6 +115,14 @@ test('a search-public report lists each domain and each source, including skippe
   assert.deepEqual(searchReportGroups({}), [])
 })
 
+test('a LinkedIn domain skipped at the time limit shows why it was not searched', () => {
+  // Same shape as _not_searched_outcome() in intelligence-service linkedin_leads.py.
+  const message = 'Java was not searched because the search time limit was reached. Search this domain again on its own.'
+  const report = { domain_outcomes: [{ domain: 'Java', target: 60, matched: 0, target_met: false, status: 'not_run',
+    limit_reason: message, reason: message, primary_error: message, warnings: [{ source: 'time_limit', error: message }] }] }
+  assert.deepEqual(searchReportGroups(report), [{ key: '0-Java', heading: `Java: ${message}`, lines: [] }])
+})
+
 test('each search gets its own reference for its saved report', () => {
   const first = newSearchRef()
   assert.match(first, /^[\w-]{8,64}$/)
