@@ -1,6 +1,7 @@
 """Validate supplied trainer identity links without constructing missing URLs."""
 import re
 from urllib.parse import urlsplit
+from pymongo.errors import OperationFailure
 
 
 def _normalized_identity_value(field):
@@ -58,7 +59,32 @@ async def count_unique_trainers(collection, query=None):
         {"$group": {"_id": trainer_identity_key_expression()}},
         {"$count": "total"},
     ])
-    rows = await collection.aggregate(pipeline).to_list(length=1)
+    try:
+        rows = await collection.aggregate(pipeline).to_list(length=1)
+    except OperationFailure as exc:
+        # AWS DocumentDB and some Mongo-compatible servers do not implement
+        # $regexReplace. Fall back to Python normalization for that one
+        # unsupported-operator error so dashboard stats remain available.
+        if exc.code != 168 or "$regexReplace" not in str(exc):
+            raise
+        projection = {"email": 1, "phone": 1, "linkedin": 1}
+        documents = await collection.find(query or {}, projection).to_list(length=None)
+        identities = set()
+        for document in documents:
+            email = str(document.get("email") or "").strip().lower()
+            if email:
+                identities.add("email:" + email)
+                continue
+            phone = re.sub(r"[^0-9]", "", str(document.get("phone") or ""))
+            if phone:
+                identities.add("phone:" + phone)
+                continue
+            linkedin = str(document.get("linkedin") or "").strip().lower()
+            if linkedin:
+                identities.add("linkedin:" + linkedin)
+                continue
+            identities.add("record:" + str(document.get("_id", "")))
+        return len(identities)
     return int(rows[0]["total"]) if rows else 0
 
 
