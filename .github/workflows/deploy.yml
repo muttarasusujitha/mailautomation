@@ -551,6 +551,10 @@ jobs:
         run: |
           set -euo pipefail
           echo "Pulling Docker images with retry logic..."
+          free -h || true
+          if [[ -r /proc/meminfo ]]; then
+            grep -E '^(MemTotal|MemAvailable|SwapTotal|SwapFree):' /proc/meminfo
+          fi
           
           # Function to pull with retries
           pull_with_retry() {
@@ -568,8 +572,8 @@ jobs:
                 if [ $attempt -lt $max_attempts ]; then
                   echo "Waiting 60 seconds before retry..."
                   sleep 60
-                  # Clean up any partial downloads
-                  docker system prune -f --volumes 2>/dev/null || true
+                  # Remove only dangling images. Never prune volumes or container data.
+                  docker image prune -f 2>/dev/null || true
                 fi
               fi
               attempt=$((attempt + 1))
