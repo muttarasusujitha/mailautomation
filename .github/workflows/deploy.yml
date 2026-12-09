@@ -14,34 +14,14 @@ concurrency:
 
 permissions:
   contents: read
-  packages: write
 
 env:
   REGISTRY: ghcr.io
   IMAGE_PREFIX: ghcr.io/${{ github.repository_owner }}/trainersync
 
 jobs:
-  runner-workspace-repair:
-    name: Runner Workspace Permissions
-    runs-on: self-hosted
-    steps:
-      - name: Restore runner workspace ownership
-        shell: bash
-        run: |
-          set -euo pipefail
-          workspace_root="${RUNNER_WORKSPACE:?RUNNER_WORKSPACE is required}"
-          target="${workspace_root}/mailautomation"
-          case "$target" in
-            "$workspace_root"/*) ;;
-            *) echo "Refusing to repair a path outside the runner workspace." >&2; exit 1 ;;
-          esac
-          if [ -e "$target" ]; then
-            sudo chown -R "$(id -u):$(id -g)" "$target"
-          fi
-
   source-code:
     name: Stage 1 - Checkout
-    needs: runner-workspace-repair
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -50,10 +30,26 @@ jobs:
           pwd
           ls -la
 
+  curriculum-data-quality:
+    name: Automatic curriculum data quality
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Cross-check DevOps levels, modules, labs, and duration
+        run: python microservices/scripts/prepare_devops_topic_bank.py --write
+      - name: Ensure generated topic bank is reproducible
+        run: python microservices/scripts/prepare_devops_topic_bank.py --check
+
   build-test:
     name: Stage 2 - Backend Build & Test
     needs: source-code
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
     strategy:
       fail-fast: false
       matrix:
@@ -147,9 +143,13 @@ jobs:
     needs:
       - build-test
       - frontend-build
+      - curriculum-data-quality
     # Image builds are disk-intensive. Keep them on GitHub-hosted runners so
     # the production EC2 runner only pulls published images during Stage 4.
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     strategy:
       fail-fast: false
       max-parallel: 1
@@ -160,6 +160,9 @@ jobs:
             context: .
           - image: core-api
             dockerfile: microservices/services/core-api/Dockerfile
+            context: .
+          - image: agent-worker-service
+            dockerfile: microservices/services/agent-worker-service/Dockerfile
             context: .
           - image: email-service
             dockerfile: microservices/services/email-service/Dockerfile
@@ -229,6 +232,14 @@ jobs:
             exit 1
           fi
 
+      - name: Validate production Compose configuration
+        env:
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          docker compose -f microservices/docker-compose.yml -f microservices/docker-compose.registry.yml config --quiet
+          docker compose -f docker-compose.yml -f docker-compose.registry.yml config --quiet
+
       - name: Check Docker Disk Space
         shell: bash
         run: bash .github/scripts/check-docker-space.sh
@@ -251,7 +262,7 @@ jobs:
           images: ${{ env.IMAGE_PREFIX }}/${{ matrix.image }}
           tags: |
             type=raw,value=latest
-            type=sha
+            type=raw,value=${{ github.sha }}
 
       - name: Build and Push Docker Image
         uses: docker/build-push-action@v6
@@ -269,6 +280,15 @@ jobs:
     if: github.ref == 'refs/heads/main'
     needs: docker-build-push
     runs-on: self-hosted
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    env:
+      IMAGE_TAG: ${{ github.sha }}
+      IMAGE_PREFIX: ghcr.io/${{ github.repository_owner }}/trainersync
+      ENVIRONMENT: production
+      AWS_MONGODB_URL: ${{ secrets.AWS_MONGODB_URL }}
     steps:
       - uses: actions/checkout@v4
 
@@ -282,43 +302,143 @@ jobs:
       - name: Create Backend .env
         working-directory: ${{ github.workspace }}/microservices
         env:
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          GMAIL_FALLBACK_USER: ${{ secrets.GMAIL_FALLBACK_USER }}
+          STYLE_IMAP_USER: ${{ secrets.STYLE_IMAP_USER }}
+          STYLE_IMAP_PASSWORD: ${{ secrets.STYLE_IMAP_PASSWORD }}
+          GMAIL_FALLBACK_FROM_EMAIL: ${{ secrets.GMAIL_FALLBACK_FROM_EMAIL }}
+          FROM_EMAIL: ${{ secrets.FROM_EMAIL }}
+          FROM_NAME: ${{ secrets.FROM_NAME }}
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          GOOGLE_REDIRECT_URI: ${{ secrets.GOOGLE_REDIRECT_URI }}
+          GOOGLE_CALENDAR_ID: ${{ secrets.GOOGLE_CALENDAR_ID }}
+          GOOGLE_CALENDAR_TIMEZONE: ${{ secrets.GOOGLE_CALENDAR_TIMEZONE }}
+          FRONTEND_URL: ${{ secrets.FRONTEND_URL }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          AIMLAPI_API_KEY: ${{ secrets.AIMLAPI_API_KEY }}
+          AIMLAPI_BASE_URL: ${{ vars.AIMLAPI_BASE_URL || 'https://api.aimlapi.com/v1' }}
+          AIMLAPI_MODEL: ${{ vars.AIMLAPI_MODEL }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          TRAINER_SERVICE_AI_PROVIDER: ${{ vars.TRAINER_SERVICE_AI_PROVIDER }}
+          EMAIL_SERVICE_AI_PROVIDER: ${{ vars.EMAIL_SERVICE_AI_PROVIDER }}
+          CLOUDFLARE_MODEL: ${{ vars.CLOUDFLARE_MODEL || '@cf/meta/llama-3.1-8b-instruct-fp8-fast' }}
+          CLOUDFLARE_DAILY_REQUEST_LIMIT: ${{ vars.CLOUDFLARE_DAILY_REQUEST_LIMIT || '20' }}
+          CLOUDFLARE_MAX_OUTPUT_TOKENS: ${{ vars.CLOUDFLARE_MAX_OUTPUT_TOKENS || '5000' }}
+          BEDROCK_MODEL_ID: ${{ vars.BEDROCK_MODEL_ID || 'global.openai.gpt-6-luna' }}
+          BEDROCK_REGION: ${{ vars.BEDROCK_REGION || 'eu-north-1' }}
+          AUTH_MONGODB_URL: ${{ secrets.AUTH_MONGODB_URL }}
+          CORE_API_MONGODB_URL: ${{ secrets.CORE_API_MONGODB_URL }}
+          EMAIL_SERVICE_MONGODB_URL: ${{ secrets.EMAIL_SERVICE_MONGODB_URL }}
+          NOTIFICATION_SERVICE_MONGODB_URL: ${{ secrets.NOTIFICATION_SERVICE_MONGODB_URL }}
+          TRAINER_SERVICE_MONGODB_URL: ${{ secrets.TRAINER_SERVICE_MONGODB_URL }}
+          INTELLIGENCE_SERVICE_MONGODB_URL: ${{ secrets.INTELLIGENCE_SERVICE_MONGODB_URL }}
+          DOCUMENT_SERVICE_MONGODB_URL: ${{ secrets.DOCUMENT_SERVICE_MONGODB_URL }}
+          SCHEDULER_SERVICE_MONGODB_URL: ${{ secrets.SCHEDULER_SERVICE_MONGODB_URL }}
+          MEET_BOT_SERVICE_MONGODB_URL: ${{ secrets.MEET_BOT_SERVICE_MONGODB_URL }}
+          AUTH_MONGODB_DB_NAME: ${{ vars.AUTH_MONGODB_DB_NAME }}
+          CORE_API_MONGODB_DB_NAME: ${{ vars.CORE_API_MONGODB_DB_NAME }}
+          EMAIL_SERVICE_MONGODB_DB_NAME: ${{ vars.EMAIL_SERVICE_MONGODB_DB_NAME }}
+          NOTIFICATION_SERVICE_MONGODB_DB_NAME: ${{ vars.NOTIFICATION_SERVICE_MONGODB_DB_NAME }}
+          TRAINER_SERVICE_MONGODB_DB_NAME: ${{ vars.TRAINER_SERVICE_MONGODB_DB_NAME }}
+          INTELLIGENCE_SERVICE_MONGODB_DB_NAME: ${{ vars.INTELLIGENCE_SERVICE_MONGODB_DB_NAME }}
+          DOCUMENT_SERVICE_MONGODB_DB_NAME: ${{ vars.DOCUMENT_SERVICE_MONGODB_DB_NAME }}
+          SCHEDULER_SERVICE_MONGODB_DB_NAME: ${{ vars.SCHEDULER_SERVICE_MONGODB_DB_NAME }}
+          MEET_BOT_SERVICE_MONGODB_DB_NAME: ${{ vars.MEET_BOT_SERVICE_MONGODB_DB_NAME }}
           RAZORPAY_KEY_ID: ${{ secrets.RAZORPAY_KEY_ID }}
           RAZORPAY_KEY_SECRET: ${{ secrets.RAZORPAY_KEY_SECRET }}
+          RAZORPAY_WEBHOOK_SECRET: ${{ secrets.RAZORPAY_WEBHOOK_SECRET }}
           TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
+          SECRET_KEY: ${{ secrets.SECRET_KEY }}
         run: |
-          cp .env.example .env
+          set -euo pipefail
+          umask 077
+          if [ -z "${AWS_MONGODB_URL:-}" ]; then
+            echo "AWS_MONGODB_URL is unset; services will use the persistent MongoDB service and mongo_data volume."
+          fi
+          if [[ ! "$SECRET_KEY" =~ ^[A-Fa-f0-9]{64}$ ]]; then
+            echo "Configure GitHub secret SECRET_KEY as 64 hexadecimal characters (generate with: openssl rand -hex 32)." >&2
+            exit 1
+          fi
+          INTERNAL_SERVICE_TOKEN="$(python3 -c 'import hashlib,hmac,os; key=bytes.fromhex(os.environ["SECRET_KEY"]); print(hmac.new(key,b"trainersync-internal-service-v1",hashlib.sha256).hexdigest())')"
+          if [[ -n "$CLOUDFLARE_ACCOUNT_ID" && -n "$CLOUDFLARE_API_TOKEN" ]]; then
+            default_service_ai_provider="cloudflare"
+          else
+            default_service_ai_provider="bedrock"
+          fi
+          TRAINER_SERVICE_AI_PROVIDER="${TRAINER_SERVICE_AI_PROVIDER:-$default_service_ai_provider}"
+          EMAIL_SERVICE_AI_PROVIDER="${EMAIL_SERVICE_AI_PROVIDER:-$default_service_ai_provider}"
+          # Build a minimal runtime environment. Do not copy placeholder values
+          # from the example file into running containers.
+          : > .env
           set_env() {
             key="$1"
             value="$2"
-            if grep -q "^${key}=" .env; then
-              sed -i "s|^${key}=.*|${key}=${value}|" .env
-            else
-              printf '\n%s=%s\n' "$key" "$value" >> .env
-            fi
+            escaped_value="$(SET_ENV_VALUE="$value" python3 -c "import os; print(os.environ['SET_ENV_VALUE'].replace(chr(39), chr(92) + chr(39)), end='')")"
+            printf "%s='%s'\n" "$key" "$escaped_value" >> .env
           }
-          set_env GMAIL_USER "${{ secrets.GMAIL_USER }}"
-          set_env GEMINI_API_KEY "${{ secrets.GEMINI_API_KEY }}"
+          set_env GMAIL_USER "$GMAIL_USER"
+          set_env ENVIRONMENT "production"
+          set_env SECRET_KEY "$SECRET_KEY"
+          set_env INTERNAL_SERVICE_TOKEN "$INTERNAL_SERVICE_TOKEN"
+          # Compose reads the runtime database URI from the persistent EC2 .env
+          # on future restarts as well as from this workflow's environment.
+          set_env AWS_MONGODB_URL "$AWS_MONGODB_URL"
+          set_env AUTH_MONGODB_URL "$AUTH_MONGODB_URL"
+          set_env CORE_API_MONGODB_URL "$CORE_API_MONGODB_URL"
+          set_env EMAIL_SERVICE_MONGODB_URL "$EMAIL_SERVICE_MONGODB_URL"
+          set_env NOTIFICATION_SERVICE_MONGODB_URL "$NOTIFICATION_SERVICE_MONGODB_URL"
+          set_env TRAINER_SERVICE_MONGODB_URL "$TRAINER_SERVICE_MONGODB_URL"
+          set_env INTELLIGENCE_SERVICE_MONGODB_URL "$INTELLIGENCE_SERVICE_MONGODB_URL"
+          set_env DOCUMENT_SERVICE_MONGODB_URL "$DOCUMENT_SERVICE_MONGODB_URL"
+          set_env SCHEDULER_SERVICE_MONGODB_URL "$SCHEDULER_SERVICE_MONGODB_URL"
+          set_env MEET_BOT_SERVICE_MONGODB_URL "$MEET_BOT_SERVICE_MONGODB_URL"
+          set_env AUTH_MONGODB_DB_NAME "$AUTH_MONGODB_DB_NAME"
+          set_env CORE_API_MONGODB_DB_NAME "$CORE_API_MONGODB_DB_NAME"
+          set_env EMAIL_SERVICE_MONGODB_DB_NAME "$EMAIL_SERVICE_MONGODB_DB_NAME"
+          set_env NOTIFICATION_SERVICE_MONGODB_DB_NAME "$NOTIFICATION_SERVICE_MONGODB_DB_NAME"
+          set_env TRAINER_SERVICE_MONGODB_DB_NAME "$TRAINER_SERVICE_MONGODB_DB_NAME"
+          set_env INTELLIGENCE_SERVICE_MONGODB_DB_NAME "$INTELLIGENCE_SERVICE_MONGODB_DB_NAME"
+          set_env DOCUMENT_SERVICE_MONGODB_DB_NAME "$DOCUMENT_SERVICE_MONGODB_DB_NAME"
+          set_env SCHEDULER_SERVICE_MONGODB_DB_NAME "$SCHEDULER_SERVICE_MONGODB_DB_NAME"
+          set_env MEET_BOT_SERVICE_MONGODB_DB_NAME "$MEET_BOT_SERVICE_MONGODB_DB_NAME"
+          set_env GEMINI_API_KEY "$GEMINI_API_KEY"
+          set_env AIMLAPI_API_KEY "$AIMLAPI_API_KEY"
+          set_env AIMLAPI_BASE_URL "$AIMLAPI_BASE_URL"
+          set_env AIMLAPI_MODEL "$AIMLAPI_MODEL"
+          set_env CLOUDFLARE_ACCOUNT_ID "$CLOUDFLARE_ACCOUNT_ID"
+          set_env CLOUDFLARE_API_TOKEN "$CLOUDFLARE_API_TOKEN"
+          set_env CLOUDFLARE_MODEL "$CLOUDFLARE_MODEL"
+          set_env CLOUDFLARE_DAILY_REQUEST_LIMIT "$CLOUDFLARE_DAILY_REQUEST_LIMIT"
+          set_env CLOUDFLARE_MAX_OUTPUT_TOKENS "$CLOUDFLARE_MAX_OUTPUT_TOKENS"
           set_env TAVILY_API_KEY "$TAVILY_API_KEY"
           set_env AI_PROVIDER "gemini"
+          set_env TRAINER_SERVICE_AI_PROVIDER "$TRAINER_SERVICE_AI_PROVIDER"
+          set_env EMAIL_SERVICE_AI_PROVIDER "$EMAIL_SERVICE_AI_PROVIDER"
+          set_env BEDROCK_MODEL_ID "$BEDROCK_MODEL_ID"
+          set_env BEDROCK_REGION "$BEDROCK_REGION"
           set_env GEMINI_MODEL "gemini-2.5-flash"
           set_env USE_LLM_FOR_EMAILS "true"
           set_env AUTO_SEND_ENABLED "true"
           set_env RAZORPAY_KEY_ID "$RAZORPAY_KEY_ID"
           set_env RAZORPAY_KEY_SECRET "$RAZORPAY_KEY_SECRET"
-          set_env GMAIL_APP_PASSWORD "${{ secrets.GMAIL_APP_PASSWORD }}"
-          set_env GMAIL_FALLBACK_USER "${{ secrets.GMAIL_FALLBACK_USER }}"
-          set_env STYLE_IMAP_USER "${{ secrets.STYLE_IMAP_USER }}"
-          set_env STYLE_IMAP_PASSWORD "${{ secrets.STYLE_IMAP_PASSWORD }}"
-          set_env GMAIL_FALLBACK_FROM_EMAIL "${{ secrets.GMAIL_FALLBACK_FROM_EMAIL }}"
-          set_env FROM_EMAIL "${{ secrets.FROM_EMAIL }}"
-          set_env FROM_NAME "${{ secrets.FROM_NAME }}"
+          set_env RAZORPAY_WEBHOOK_SECRET "$RAZORPAY_WEBHOOK_SECRET"
+          set_env GMAIL_APP_PASSWORD "$GMAIL_APP_PASSWORD"
+          set_env GMAIL_FALLBACK_USER "$GMAIL_FALLBACK_USER"
+          set_env STYLE_IMAP_USER "$STYLE_IMAP_USER"
+          set_env STYLE_IMAP_PASSWORD "$STYLE_IMAP_PASSWORD"
+          set_env GMAIL_FALLBACK_FROM_EMAIL "$GMAIL_FALLBACK_FROM_EMAIL"
+          set_env FROM_EMAIL "$FROM_EMAIL"
+          set_env FROM_NAME "$FROM_NAME"
           set_env GOOGLE_TOKEN_FILE "config/token.json"
-          set_env GOOGLE_CLIENT_ID "${{ secrets.GOOGLE_CLIENT_ID }}"
-          set_env GOOGLE_CLIENT_SECRET "${{ secrets.GOOGLE_CLIENT_SECRET }}"
-          set_env GOOGLE_REDIRECT_URI "${{ secrets.GOOGLE_REDIRECT_URI }}"
-          set_env GOOGLE_CALENDAR_ID "${{ secrets.GOOGLE_CALENDAR_ID }}"
-          set_env GOOGLE_CALENDAR_TIMEZONE "${{ secrets.GOOGLE_CALENDAR_TIMEZONE }}"
-          set_env FRONTEND_URL "${{ secrets.FRONTEND_URL }}"
+          set_env GOOGLE_CLIENT_ID "$GOOGLE_CLIENT_ID"
+          set_env GOOGLE_CLIENT_SECRET "$GOOGLE_CLIENT_SECRET"
+          set_env GOOGLE_REDIRECT_URI "$GOOGLE_REDIRECT_URI"
+          set_env GOOGLE_CALENDAR_ID "$GOOGLE_CALENDAR_ID"
+          set_env GOOGLE_CALENDAR_TIMEZONE "$GOOGLE_CALENDAR_TIMEZONE"
+          set_env FRONTEND_URL "$FRONTEND_URL"
           # LinkedIn runs in intelligence-service with a persistent account volume.
           # Enabling the runtime does not prove that its saved login is valid.
           set_env LINKEDIN_BOT_ENABLED "true"
@@ -326,20 +446,94 @@ jobs:
           # Enable the bot in production while retaining auto-admit's safe default.
           set_env MEET_BOT_ENABLED "true"
           set_env MEET_BOT_AUTO_ADMIT "false"
+          chmod 600 .env
 
-      - name: Create Frontend .env
-        working-directory: ${{ github.workspace }}
+      - name: Install AWS CLI
+        shell: bash
         run: |
-          cat > .env <<EOF
-          VITE_GOOGLE_CLIENT_ID=${{ secrets.VITE_GOOGLE_CLIENT_ID || secrets.GOOGLE_CLIENT_ID }}
-          EOF
+          set -euo pipefail
+          if ! command -v aws >/dev/null 2>&1; then
+            installer_dir="$(mktemp -d)"
+            curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "$installer_dir/awscliv2.zip"
+            unzip -q "$installer_dir/awscliv2.zip" -d "$installer_dir"
+            sudo "$installer_dir/aws/install" --update
+            rm -rf "$installer_dir"
+          fi
+          aws --version
 
-      - name: Reclaim unused Docker cache and images
+      - name: Configure AWS credentials with GitHub OIDC
+        if: ${{ vars.AWS_DEPLOY_ROLE_ARN != '' }}
+        uses: aws-actions/configure-aws-credentials@v6.3.2
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: eu-north-1
+          role-session-name: trainersync-deploy-${{ github.run_id }}
+          allowed-account-ids: '856114195130'
+          unset-current-credentials: true
+
+      - name: Verify AWS identity and curriculum access
+        working-directory: ${{ github.workspace }}/microservices
+        env:
+          AWS_REGION: eu-north-1
+          CURRICULUM_S3_BUCKET: trainersync-toc-datasets-856114195130-eu-north-1
+          CURRICULUM_S3_KEY: toc-datasets/current.zip
+        run: |
+          set -euo pipefail
+          if ! account_id="$(aws sts get-caller-identity --query Account --output text 2>/dev/null)"; then
+            echo "AWS credentials are unavailable. Set the AWS_DEPLOY_ROLE_ARN repository variable and configure its GitHub OIDC trust, or attach an IAM instance profile to the self-hosted EC2 runner." >&2
+            exit 1
+          fi
+          if [[ "$account_id" != "856114195130" ]]; then
+            echo "AWS credentials resolved to an unexpected account; expected 856114195130." >&2
+            exit 1
+          fi
+          aws s3api head-object \
+            --bucket "$CURRICULUM_S3_BUCKET" \
+            --key "$CURRICULUM_S3_KEY" \
+            --region "$AWS_REGION" \
+            --query ContentLength --output text >/dev/null
+          echo "AWS identity and published curriculum archive are reachable."
+
+      - name: Publish curriculum datasets to S3
+        working-directory: ${{ github.workspace }}/microservices
+        env:
+          AWS_REGION: eu-north-1
+          CURRICULUM_S3_BUCKET: trainersync-toc-datasets-856114195130-eu-north-1
+          CURRICULUM_S3_KEY: toc-datasets/current.zip
+        run: |
+          set -euo pipefail
+          python3 scripts/prepare_devops_topic_bank.py --write
+          python3 scripts/prepare_devops_topic_bank.py --check
+          python3 scripts/publish_curriculum_s3.py
+
+        - name: Publish trainer-ready DevOps workbook to S3
+          working-directory: ${{ github.workspace }}/microservices
+          env:
+            AWS_REGION: eu-north-1
+            CURRICULUM_S3_BUCKET: trainersync-toc-datasets-856114195130-eu-north-1
+          run: |
+            set -euo pipefail
+            key="toc-datasets/devops/DevOps_Confirmed_Batch_TOC_Trainer_Ready.xlsx"
+            aws s3 cp \
+              "curriculum/DevOps_Confirmed_Batch_TOC_Trainer_Ready.xlsx" \
+              "s3://${CURRICULUM_S3_BUCKET}/${key}" \
+              --region "$AWS_REGION" \
+              --content-type "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" \
+              --sse AES256
+            aws s3api head-object \
+              --bucket "$CURRICULUM_S3_BUCKET" \
+              --key "$key" \
+              --region "$AWS_REGION" \
+              --query ContentLength --output text >/dev/null
+
+      - name: Reclaim Docker build cache
         shell: bash
         run: |
           set -euo pipefail
           docker system df
           docker builder prune --all --force
+          # Keep every image referenced by a container; clear only unused images
+          # so the runner can download the new release without touching data volumes.
           docker image prune --all --force
           docker system df
 
@@ -361,7 +555,41 @@ jobs:
       - name: Start Backend
         working-directory: ${{ github.workspace }}
         run: |
-          docker compose -f microservices/docker-compose.yml -f microservices/docker-compose.registry.yml up -d --no-build --pull never --wait --wait-timeout 180
+          compose_files=(-f microservices/docker-compose.yml -f microservices/docker-compose.registry.yml)
+          if ! docker compose "${compose_files[@]}" up -d --no-build --pull never --wait --wait-timeout 180; then
+            echo "Celery beat health state:"
+            docker inspect --format '{{json .State.Health}}' ts-celery-beat || true
+            echo "Celery beat processes (arguments only):"
+            docker top ts-celery-beat -eo pid,comm,args || true
+            exit 1
+          fi
+
+      - name: Verify GPT-6 Luna from trainer runtime
+        run: |
+          set -euo pipefail
+          docker exec ts-trainer-service python - <<'PY'
+          import boto3
+          import json
+          import os
+
+          region = os.getenv("BEDROCK_REGION", "eu-north-1")
+          model = os.getenv("BEDROCK_MODEL_ID", "global.openai.gpt-6-luna")
+          client = boto3.client("bedrock-runtime", region_name=region)
+          response = client.converse(
+              modelId=model,
+              messages=[{"role": "user", "content": [{"text": "Reply READY."}]}],
+              inferenceConfig={"maxTokens": 16, "temperature": 0},
+              additionalModelRequestFields={"reasoning": {"effort": "low"}},
+          )
+          output = "".join(
+              block.get("text", "")
+              for block in response.get("output", {}).get("message", {}).get("content", [])
+              if isinstance(block, dict)
+          ).strip()
+          if not output:
+              raise SystemExit("GPT-6 Luna returned an empty response")
+          print(json.dumps({"model": model, "region": region, "status": "ready", "output": output}))
+          PY
 
       - name: Start Frontend
         working-directory: ${{ github.workspace }}
