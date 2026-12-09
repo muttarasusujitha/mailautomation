@@ -8,6 +8,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 from typing import Literal
 
+import asyncio
+
 import httpx
 from fastapi import APIRouter, Depends
 from motor.motor_asyncio import AsyncIOMotorDatabase
@@ -29,6 +31,23 @@ PHONE_RE = re.compile(r"(?:\+91|0091|91)?[\s.\-()]*(6[\d\s.\-()]{9,20}|7[\d\s.\-
 BAD_EMAIL_LOCALS = {"noreply", "no-reply", "donotreply", "support", "admin", "info", "sales", "hr", "careers", "jobs"}
 # Whole-request budget. The gateway closes /linkedin-leads requests after 600 seconds.
 _SEARCH_TIME_LIMIT = 560
+# The account search may use up to this much of one domain's time.
+_ACCOUNT_SEARCH_SECONDS = 260
+# A domain started with less time than this cannot finish; report it as not searched.
+_MIN_DOMAIN_SECONDS = 30
+
+
+def _time_left(started: float) -> float:
+    return _SEARCH_TIME_LIMIT - (time.monotonic() - started)
+
+
+def _not_searched_outcome(domain: str, target: int) -> Dict[str, Any]:
+    message = (f'{domain} was not searched because the search time limit was reached. '
+               'Search this domain again on its own.')
+    # 'not_run' and limit_reason are what the search page already displays.
+    return {'domain': domain, 'target': target, 'matched': 0, 'target_met': False,
+            'status': 'not_run', 'limit_reason': message, 'reason': message, 'primary_error': message,
+            'warnings': [{'source': 'time_limit', 'error': message}]}
 
 
 class LinkedInLeadSearchRequest(BaseModel):
@@ -594,8 +613,13 @@ async def search_linkedin_leads(
     query_budget = max(1, min(payload.max_queries or 2, 2 if payload.search_provider == 'public' else 8))
     domains = list(dict.fromkeys(domains))[:4]
 
-    for domain in domains:
+    for domain_index, domain in enumerate(domains):
         if mode == "trainer" and len(all_results) >= target_results:
+            break
+        if _time_left(search_started) < _MIN_DOMAIN_SECONDS:
+            # Return what was found instead of running past the gateway timeout.
+            goal = target_results - len(all_results) if mode == "trainer" else target_results
+            domain_outcomes.extend(_not_searched_outcome(item, goal) for item in domains[domain_index:])
             break
         domain_goal = target_results - len(all_results) if mode == "trainer" else target_results
         domain_start = len(all_results)
@@ -615,7 +639,9 @@ async def search_linkedin_leads(
                 search_warning,
             )
             from app.clients.trainer_finder import finder_enabled
-            raw_results, outcome = await discover(domain, mode, domain_goal, payload.location or "", db=db)
+            account_timeout = max(10, min(_ACCOUNT_SEARCH_SECONDS, _time_left(search_started) - 20))
+            raw_results, outcome = await discover(domain, mode, domain_goal, payload.location or "", db=db,
+                                                  account_timeout=account_timeout)
             blocked_reason = outcome.get('primary_error') or ''
             should_use_public_fallback = linkedin_requires_public_fallback(blocked_reason) or (
                 mode == 'client' and linkedin_session_requires_public_fallback(blocked_reason)
@@ -630,10 +656,12 @@ async def search_linkedin_leads(
             # Tavily is independent of LinkedIn and key-free engine cooldowns.
             # When configured, it can fill the remaining trainer profiles while
             # those sources are unavailable. Results remain fully validated.
-            if mode == 'trainer' and os.environ.get('TAVILY_API_KEY', '').strip() and len(raw_results) < domain_goal:
+            if (mode == 'trainer' and os.environ.get('TAVILY_API_KEY', '').strip() and len(raw_results) < domain_goal
+                    and _time_left(search_started) > 15):
                 try:
-                    tavily_rows = await _plain_tavily_search(
-                        f'{domain} corporate trainer instructor India', min(20, domain_goal - len(raw_results)))
+                    tavily_rows = await asyncio.wait_for(_plain_tavily_search(
+                        f'{domain} corporate trainer instructor India', min(20, domain_goal - len(raw_results))),
+                        timeout=min(45, _time_left(search_started) - 5))
                     raw_results.extend(tavily_rows)
                     outcome = {**outcome, 'fallback_source': 'tavily',
                                'matched': len(raw_results), 'target_met': len(raw_results) >= domain_goal,
@@ -641,11 +669,12 @@ async def search_linkedin_leads(
                 except Exception as exc:
                     outcome = {**outcome, 'warnings': [*(outcome.get('warnings') or []),
                                                         {'source': 'tavily', 'error': str(exc)[:300]}]}
-            if len(raw_results) < domain_goal and should_use_public_fallback:
+            if len(raw_results) < domain_goal and should_use_public_fallback and _time_left(search_started) > 15:
                 account_results = list(raw_results)
                 try:
-                    fallback_results, fallback_outcome = await discover_public_fallback(
-                        domain, mode, domain_goal, payload.location or '')
+                    fallback_results, fallback_outcome = await asyncio.wait_for(discover_public_fallback(
+                        domain, mode, domain_goal, payload.location or ''),
+                        timeout=_time_left(search_started) - 5)
                 except Exception as exc:
                     fallback_results = []
                     fallback_outcome = {

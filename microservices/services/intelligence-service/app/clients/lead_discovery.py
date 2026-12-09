@@ -58,8 +58,11 @@ def public_queries(domain, mode, location=''):
     return [f'{scope} {phrase}'.strip() for phrase in phrases]
 
 
-async def discover(domain, mode, target, location='', db=None):
-    """Find leads with the connected LinkedIn account. Public web search is not used."""
+async def discover(domain, mode, target, location='', db=None, account_timeout=260):
+    """Find leads with the connected LinkedIn account. Public web search is not used.
+
+    account_timeout bounds the browser search so the caller's request deadline holds.
+    """
     from app.clients.linkedin_browser import search_linkedin_account
     from app.clients.search_accuracy import canonical_public_url
     from app.routes.linkedin_leads import _normalize_result
@@ -88,7 +91,7 @@ async def discover(domain, mode, target, location='', db=None):
         # People search paginates inside this budget. Keep every profile
         # appended before a timeout, including when the browser is cancelled.
         accept(await asyncio.wait_for(
-            search_linkedin_account(domain, mode, target, location, collected, **({"excluded_urls": excluded} if excluded else {})), timeout=260), 'linkedin_account')
+            search_linkedin_account(domain, mode, target, location, collected, **({"excluded_urls": excluded} if excluded else {})), timeout=account_timeout), 'linkedin_account')
     except Exception as exc:
         accept(getattr(exc, 'results', None) or collected, 'linkedin_account')
         warnings.insert(0, search_warning('linkedin_account', exc))

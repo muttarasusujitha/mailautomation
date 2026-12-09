@@ -196,9 +196,18 @@ async def collect_due(db, mode):
                 scan = scan_client_posts(domains, db)
             result = await asyncio.wait_for(scan, timeout=240)
         else:
+            # One run searches at most 4 domains and stops when the first fills the
+            # target, so start each run where the last one stopped. Otherwise only
+            # the first configured domain is ever searched.
+            start = int(config.get('domain_cursor') or 0) % len(domains) if domains else 0
+            ordered = domains[start:] + domains[:start]
             result = await asyncio.wait_for(search_linkedin_leads(LinkedInLeadSearchRequest(
-                mode=mode, domains=domains, search_provider='auto',
+                mode=mode, domains=ordered, search_provider='auto',
                 save=True, max_results=60, max_queries=2), db), timeout=1180)
+            # A failed run keeps its place, so the same domains are retried next time.
+            if domains and not (result.get('error') or result.get('search_error')):
+                searched = sum(1 for item in result.get('domain_outcomes') or [] if item.get('status') != 'not_run')
+                coverage = {**coverage, 'domain_cursor': (start + max(1, searched)) % len(domains)}
         error = result.get('error') or result.get('search_error') or ''
         outcome = {'status': 'error' if error else 'completed' if result.get('found') else 'no_results',
                    'last_error': str(error)[:500], 'found': result.get('found', 0),
