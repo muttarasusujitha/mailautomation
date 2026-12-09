@@ -1,6 +1,20 @@
-import React, { useState } from 'react';
-import { Search, TrendingDown, Calendar, Clock, DollarSign, Info } from 'lucide-react';
+import { useState } from 'react';
+import { Link } from 'react-router-dom';
+import toast from 'react-hot-toast';
+import { TrendingDown, Calendar, Clock, DollarSign, Info } from 'lucide-react';
+import api from '../utils/api';
 import './LowCostTravel.css';
+
+const formatRupees = (value) => {
+  const number = Number(value);
+  return Number.isFinite(number) ? `₹${number.toLocaleString('en-IN', { maximumFractionDigits: 0 })}` : '—';
+};
+
+const departureTime = (option, searchType) => {
+  const value = searchType === 'flight' ? option?.legs?.[0]?.departure : option?.departure_time;
+  const text = String(value || '');
+  return text.includes('T') ? text.split('T')[1].substring(0, 5) : text;
+};
 
 const LowCostTravel = () => {
   const [searchType, setSearchType] = useState('flight'); // 'flight' or 'bus'
@@ -15,54 +29,50 @@ const LowCostTravel = () => {
   const [trendData, setTrendData] = useState(null);
 
   const searchLowCost = async () => {
-    if (!origin || !destination || !date) {
-      alert('Please fill all fields');
+    const from = origin.trim();
+    const to = destination.trim();
+    if (!from || !to || !date) {
+      toast.error('Enter origin, destination and date');
+      return;
+    }
+    if (searchType === 'flight' && ![from, to].every(code => /^[A-Za-z]{3}$/.test(code))) {
+      toast.error('Use 3-letter airport codes, e.g. DEL and BLR');
       return;
     }
 
     setLoading(true);
     setResults(null);
+    setTrendData(null);
 
     try {
-      const endpoint = searchType === 'flight' 
-        ? `/api/v1/admin/travel/flights/search/low-cost`
-        : `/api/v1/admin/travel/buses/search/low-cost`;
-
-      const params = new URLSearchParams({
-        origin,
-        destination,
+      const path = searchType === 'flight' ? '/travel/flights/search/low-cost' : '/travel/buses/search/low-cost';
+      const params = {
+        origin: from,
+        destination: to,
         date,
-        [searchType === 'flight' ? 'adults' : 'passengers']: passengers,
-        flexibility
-      });
-
-      const response = await fetch(`${endpoint}?${params}`);
-      const data = await response.json();
-
+        [searchType === 'flight' ? 'adults' : 'passengers']: passengers || 1,
+        flexibility: Number.isFinite(flexibility) ? flexibility : 0,
+      };
+      const { data } = await api.get(path, { params, timeout: 120000 });
       setResults(data);
-
-      // Also fetch price trend
-      await fetchPriceTrend();
+      if (data.success) await fetchPriceTrend(from, to);
     } catch (error) {
-      console.error('Search failed:', error);
-      alert('Search failed: ' + error.message);
+      const message = error?.response?.data?.detail || error.message || 'Search failed';
+      setResults({ success: false, error: typeof message === 'string' ? message : 'Search failed. Check the fields and try again.' });
+      toast.error('Search failed');
     } finally {
       setLoading(false);
     }
   };
 
-  const fetchPriceTrend = async () => {
+  const fetchPriceTrend = async (from, to) => {
     try {
-      const route = `${origin}-${destination}`;
-      const response = await fetch(
-        `/api/v1/admin/travel/travel/price-trend?route=${route}&type=${searchType}&days=30`
-      );
-      const data = await response.json();
-      if (data.success) {
-        setTrendData(data);
-      }
-    } catch (error) {
-      console.error('Trend fetch failed:', error);
+      const { data } = await api.get('/travel/price-trend', {
+        params: { route: `${from}-${to}`.toUpperCase(), type: searchType, days: 30 },
+      });
+      if (data.success) setTrendData(data);
+    } catch {
+      // The trend is optional; the search result is already shown.
     }
   };
 
@@ -178,6 +188,21 @@ const LowCostTravel = () => {
       {/* Results */}
       {results && results.success && (
         <div className="results-section">
+          {results.sample_data && (
+            <div className="error-card" role="alert">
+              <h3>Sample data</h3>
+              <p>{results.warning}</p>
+            </div>
+          )}
+          {results.failed_dates?.length > 0 && (
+            <div className="search-info" role="status">
+              <Info size={16} />
+              <p>
+                {results.failed_dates.length} of {results.searched_dates?.length || 0} dates could not be searched
+                ({results.failed_dates.map(item => item.date).join(', ')}). Prices for those dates are not included.
+              </p>
+            </div>
+          )}
           {/* Cheapest Option Card */}
           <div className="cheapest-card">
             <div className="card-header">
@@ -194,7 +219,7 @@ const LowCostTravel = () => {
                   <div>
                     <label>Price</label>
                     <span className="price">
-                      ₹{results.cheapest_option.total || results.cheapest_option.fare}
+                      {formatRupees(results.cheapest_option.price)}
                     </span>
                   </div>
                 </div>
@@ -204,8 +229,9 @@ const LowCostTravel = () => {
                   <div>
                     <label>Savings</label>
                     <span className="savings">
-                      ₹{results.savings.amount} ({results.savings.percent}% off)
+                      {formatRupees(results.savings.amount)} ({results.savings.percent}% less)
                     </span>
+                    <small>vs {results.savings.basis}</small>
                   </div>
                 </div>
               </div>
@@ -223,32 +249,41 @@ const LowCostTravel = () => {
                   <Clock size={20} />
                   <div>
                     <label>Time</label>
-                    <span>
-                      {searchType === 'flight'
-                        ? results.cheapest_option.legs?.[0]?.departure?.split('T')[1]?.substring(0, 5)
-                        : results.cheapest_option.departure_time
-                      }
-                    </span>
+                    <span>{departureTime(results.cheapest_option, searchType)}</span>
                   </div>
                 </div>
               </div>
 
               {results.cheapest_option.is_early_morning && (
-                <div className="badge">✈️ Early Morning Flight - Best Price!</div>
+                <div className="badge">✈️ Early morning flight</div>
+              )}
+
+              {results.cheapest_option.is_direct && (
+                <div className="badge">Direct flight</div>
               )}
 
               {results.cheapest_option.is_overnight && (
-                <div className="badge">🌙 Overnight Bus - Best Price!</div>
+                <div className="badge">🌙 Overnight bus</div>
               )}
 
               {results.cheapest_option.is_weekday && (
-                <div className="badge">📅 Weekday Travel - Cheaper</div>
+                <div className="badge">📅 Weekday travel</div>
               )}
             </div>
 
-            <button className="book-button">
-              Book Now - ₹{results.cheapest_option.total || results.cheapest_option.fare}
-            </button>
+            {results.recommended_option && (
+              <p className="search-info">
+                <Info size={16} />
+                Also worth a look: {formatRupees(results.recommended_option.price)} on {results.recommended_option.search_date}
+                {' '}at {departureTime(results.recommended_option, searchType)}
+                {results.recommended_option.is_direct ? ', direct' : ''}
+                {results.recommended_option.is_early_morning ? ', early morning' : ''}
+                {results.recommended_option.search_date === date ? ', on your date' : ''}.
+              </p>
+            )}
+
+            {/* Searching does not book. Bookings go through finance approval. */}
+            <Link className="book-button" to="/travel-bookings">Book through Travel Bookings</Link>
           </div>
 
           {/* Statistics */}
@@ -261,15 +296,19 @@ const LowCostTravel = () => {
               </div>
               <div className="stat">
                 <label>Average Price</label>
-                <span>₹{results.statistics.average_price || results.statistics.average_fare}</span>
+                <span>{formatRupees(results.statistics.average_price)}</span>
               </div>
               <div className="stat">
                 <label>Lowest Price</label>
-                <span>₹{results.statistics.min_price || results.statistics.min_fare}</span>
+                <span>{formatRupees(results.statistics.min_price)}</span>
               </div>
               <div className="stat">
                 <label>Highest Price</label>
-                <span>₹{results.statistics.max_price || results.statistics.max_fare}</span>
+                <span>{formatRupees(results.statistics.max_price)}</span>
+              </div>
+              <div className="stat">
+                <label>Cheapest On Your Date</label>
+                <span>{results.statistics.requested_date_cheapest == null ? 'None found' : formatRupees(results.statistics.requested_date_cheapest)}</span>
               </div>
             </div>
           </div>
@@ -288,27 +327,19 @@ const LowCostTravel = () => {
           {(results.early_morning_options?.length > 0 || results.overnight_options?.length > 0) && (
             <div className="special-options-card">
               <h3>
-                {searchType === 'flight' 
-                  ? '🌅 Early Morning Flights (Cheaper)' 
-                  : '🌙 Overnight Buses (Cheaper)'
+                {searchType === 'flight'
+                  ? '🌅 Early Morning Flights'
+                  : '🌙 Overnight Buses'
                 }
               </h3>
               <div className="options-list">
-                {(results.early_morning_options || results.overnight_options || []).slice(0, 5).map((option, index) => (
-                  <div key={index} className="option-item">
+                {(results.early_morning_options || results.overnight_options || []).slice(0, 5).map((option) => (
+                  <div key={`${option.search_date}-${option.supplier_offer_id || option.bus_id}-${departureTime(option, searchType)}`} className="option-item">
                     <div className="option-info">
-                      <span className="option-price">
-                        ₹{option.total || option.fare}
-                      </span>
+                      <span className="option-price">{formatRupees(option.price)}</span>
                       <span className="option-date">{option.search_date}</span>
-                      <span className="option-time">
-                        {searchType === 'flight'
-                          ? option.legs?.[0]?.departure?.split('T')[1]?.substring(0, 5)
-                          : option.departure_time
-                        }
-                      </span>
+                      <span className="option-time">{departureTime(option, searchType)}</span>
                     </div>
-                    <button className="mini-book-button">Book</button>
                   </div>
                 ))}
               </div>
@@ -322,15 +353,15 @@ const LowCostTravel = () => {
               <div className="trend-stats">
                 <div className="trend-stat">
                   <label>Current Price</label>
-                  <span>₹{trendData.statistics.current_price}</span>
+                  <span>{formatRupees(trendData.statistics.current_price)}</span>
                 </div>
                 <div className="trend-stat">
                   <label>30-Day Average</label>
-                  <span>₹{trendData.statistics.average_price}</span>
+                  <span>{formatRupees(trendData.statistics.average_price)}</span>
                 </div>
                 <div className="trend-stat">
                   <label>Historical Low</label>
-                  <span>₹{trendData.statistics.lowest_price}</span>
+                  <span>{formatRupees(trendData.statistics.lowest_price)}</span>
                 </div>
               </div>
               <div className={`trend-direction ${getRecommendationColor(trendData.trend)}`}>

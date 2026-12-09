@@ -13,6 +13,11 @@ class BusBookingError(RuntimeError):
     """Raised when bus booking fails."""
 
 
+# search_buses returns fixed sample operators and fares; no bus supplier is connected.
+# Set this to False once a real supplier API is integrated.
+USES_SAMPLE_DATA = True
+
+
 def _settings():
     return get_settings()
 

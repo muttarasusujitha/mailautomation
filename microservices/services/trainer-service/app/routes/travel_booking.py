@@ -335,10 +335,10 @@ async def search_flights_route(
 
 @router.get("/flights/search/low-cost")
 async def search_low_cost_flights(
-    origin: str,
-    destination: str,
-    date: str,
-    adults: int = 1,
+    origin: str = Query(..., min_length=3, max_length=3, description="IATA code, e.g. DEL"),
+    destination: str = Query(..., min_length=3, max_length=3, description="IATA code, e.g. BLR"),
+    date: str = Query(..., pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    adults: int = Query(1, ge=1, le=9),
     flexibility: int = Query(3, ge=0, le=7, description="Search ±N days (0-7)"),
     db: AsyncIOMotorDatabase = Depends(get_db)
 ):
@@ -395,10 +395,10 @@ async def search_low_cost_flights(
 
 @router.get("/buses/search/low-cost")
 async def search_low_cost_buses(
-    origin: str,
-    destination: str,
-    date: str,
-    passengers: int = 1,
+    origin: str = Query(..., min_length=2, max_length=80),
+    destination: str = Query(..., min_length=2, max_length=80),
+    date: str = Query(..., pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    passengers: int = Query(1, ge=1, le=9),
     flexibility: int = Query(2, ge=0, le=5, description="Search ±N days (0-5)"),
     db: AsyncIOMotorDatabase = Depends(get_db)
 ):
@@ -441,7 +441,8 @@ async def search_low_cost_buses(
             origin=origin,
             destination=destination,
             date=date,
-            passengers=passengers
+            passengers=passengers,
+            flexibility_days=flexibility,
         )
         
         return result
@@ -450,10 +451,10 @@ async def search_low_cost_buses(
         raise HTTPException(500, f"Low-cost bus search failed: {str(e)}")
 
 
-@router.get("/travel/price-trend")
+@router.get("/price-trend")
 async def get_price_trend(
-    route: str = Query(..., description="Route like 'DEL-BLR' or 'Bangalore-Chennai'"),
-    type: str = Query("flight", description="'flight' or 'bus'"),
+    route: str = Query(..., max_length=170, description="Route like 'DEL-BLR' or 'Bangalore-Chennai'"),
+    type: str = Query("flight", pattern="^(flight|bus)$", description="'flight' or 'bus'"),
     days: int = Query(30, ge=7, le=90, description="Historical days to analyze"),
     db: AsyncIOMotorDatabase = Depends(get_db)
 ):
