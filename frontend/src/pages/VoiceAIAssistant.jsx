@@ -217,7 +217,7 @@ export default function VoiceAIAssistant() {
       const location = currentAnalysis.location ? ` in ${currentAnalysis.location}` : ''
       const skill = currentAnalysis.skills.join(' and ')
       const requirementId = result.requirement_id ? ` Search ${result.requirement_id}.` : ''
-      const reply = `Done, Murali. I searched for ${skill} trainers${location}, found ${matches} matching profiles, and shortlisted ${shortlisted}.${requirementId}`
+      const reply = `Done, Suji. I searched for ${skill} trainers${location}, found ${matches} matching profiles, and shortlisted ${shortlisted}.${requirementId}`
       toast.success(`Trainer search complete: ${matches} matches`)
       await loadHistory()
       speakResponse(reply)
@@ -225,7 +225,7 @@ export default function VoiceAIAssistant() {
       const message = err.message || 'I could not complete that voice command.'
       setError(message)
       toast.error(message)
-      speakResponse(`Sorry, Murali. ${message}`)
+      speakResponse(`Sorry, Suji. ${message}`)
     } finally {
       activeVoiceCommandRef.current = ''
       setLoading(false)

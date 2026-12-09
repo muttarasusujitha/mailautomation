@@ -103,7 +103,7 @@ export default function GlobalVoiceControl({ groups }) {
         setMessage(status)
         if (window.speechSynthesis && window.SpeechSynthesisUtterance) {
           window.speechSynthesis.cancel()
-          const utterance = new window.SpeechSynthesisUtterance(`Done, Murali. ${status}`)
+          const utterance = new window.SpeechSynthesisUtterance(`Done, Suji. ${status}`)
           utterance.lang = 'en-IN'
           window.speechSynthesis.speak(utterance)
         }
