@@ -24,6 +24,9 @@ test('client and trainer searches both post into LinkedIn search with the same d
   assert.equal(trainer.search_provider, 'auto')
   assert.equal(trainer.max_results, 100)
   assert.equal(client.max_results, 50)
+  // Only trainer searches have a server retry queue.
+  assert.equal(trainer.queue_retry_on_blocked, true)
+  assert.equal(client.queue_retry_on_blocked, false)
 })
 
 test('an entered domain list is shared by both LinkedIn search modes', () => {

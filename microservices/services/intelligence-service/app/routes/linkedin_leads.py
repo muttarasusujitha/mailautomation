@@ -111,7 +111,13 @@ def _retry_after_from_outcome(outcome: Dict[str, Any]) -> datetime:
             return datetime.strptime(match.group(1), "%Y-%m-%d %H:%M") + timedelta(minutes=1)
         except ValueError:
             pass
-    return now + timedelta(minutes=15)
+    # No cooldown was reported. Wait an hour: retrying sooner risks a LinkedIn account restriction.
+    return now + timedelta(minutes=60)
+
+
+# Retried later: sources refused the search, or the time limit stopped it before it ran.
+# "no_results" is not retried; the sources answered and nothing matched.
+RETRYABLE_SEARCH_STATUSES = {"blocked", "not_run"}
 
 
 async def _queue_blocked_trainer_domains(db, payload: LinkedInLeadSearchRequest, outcomes: List[Dict[str, Any]]) -> List[Dict[str, str]]:
@@ -126,7 +132,7 @@ async def _queue_blocked_trainer_domains(db, payload: LinkedInLeadSearchRequest,
         return []
     queued = []
     for outcome in outcomes:
-        if str(outcome.get("status") or "").lower() not in {"blocked", "no_results"}:
+        if str(outcome.get("status") or "").lower() not in RETRYABLE_SEARCH_STATUSES:
             continue
         domain = str(outcome.get("domain") or "").strip()
         if not domain:
@@ -138,7 +144,9 @@ async def _queue_blocked_trainer_domains(db, payload: LinkedInLeadSearchRequest,
             "status": "queued", "next_attempt_at": next_attempt_at,
             "last_reason": str(outcome.get("primary_error") or outcome.get("reason") or "Sources temporarily unavailable.")[:800],
             "updated_at": datetime.utcnow(),
-        }, "$setOnInsert": {"created_at": datetime.utcnow(), "attempt_count": 0}}, upsert=True)
+            # A new search that hits a block starts a fresh retry count.
+            "attempt_count": 0,
+        }, "$setOnInsert": {"created_at": datetime.utcnow()}}, upsert=True)
         queued.append({"domain": domain, "next_attempt_at": next_attempt_at.isoformat() + "Z"})
     return queued
 
@@ -815,6 +823,14 @@ async def search_linkedin_leads(
             if 'time limit' not in str(item.get('error') or '').lower()
         ]
 
+    queued_retries: List[Dict[str, str]] = []
+    if payload.save:
+        try:
+            queued_retries = await _queue_blocked_trainer_domains(db, payload, domain_outcomes)
+        except Exception as exc:
+            # Queueing a retry must never fail a search that already saved profiles.
+            logger.warning("Could not queue blocked trainer domains for retry: %s", exc)
+
     from app.clients.search_runs import merge_sources, record_search_run, search_succeeded
     sources = merge_sources(outcome.get('sources') for outcome in domain_outcomes)
     if any(outcome.get('sources') for outcome in domain_outcomes):
@@ -834,6 +850,7 @@ async def search_linkedin_leads(
         "found": len(all_results),
         "results": all_results,
         "sources": sources,
+        "queued_retries": queued_retries,
     }
     result["run_id"] = await record_search_run(db, "linkedin_search", {
         "mode": mode,

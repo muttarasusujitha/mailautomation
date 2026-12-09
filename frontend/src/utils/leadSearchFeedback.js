@@ -44,6 +44,9 @@ export function linkedInSearchPayload(mode, domainText) {
     max_domains: 4,
     concurrency: 3,
     deep_search: false,
+    // Trainer domains that LinkedIn blocked, or the time limit skipped, are retried by the
+    // server later (after any account cooldown, at most 5 times).
+    queue_retry_on_blocked: trainerSearch,
   }
 }
 

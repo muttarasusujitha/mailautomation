@@ -438,6 +438,9 @@ export default function LinkedInSearch() {
         {(searchReport?.skipped || []).some(item => item.reason === 'already_saved_updated' || item.reason === 'already_saved') && <p className="text-sm text-slate-600">Some matches were already saved. They are included in the search matches below.</p>}
         {searchReport && !searchReport.requestFailed && <button className="btn-secondary text-sm" onClick={() => { setShowSearchMatches(!showSearchMatches); setSelectedDomain('all') }}>{showSearchMatches ? 'Show all saved results' : 'Show latest search matches'}</button>}
         {searchReport?.warnings?.length > 0 && <p className="text-xs text-slate-600">Any results already saved remain available below.</p>}
+        {searchReport?.queued_retries?.length > 0 && <p className="text-sm text-slate-600">
+          Will retry automatically: {searchReport.queued_retries.map(item => `${item.domain} (after ${new Date(item.next_attempt_at).toLocaleString()})`).join(', ')}.
+        </p>}
       </SearchSourceReport>
 
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
