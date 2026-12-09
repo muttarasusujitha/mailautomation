@@ -581,13 +581,13 @@ jobs:
           
           # Function to pull with retries
           pull_with_retry() {
-            local compose_args=("$@")
+            local compose_args=(); local services=(); while (($#)); do if [[ "$1" == "--" ]]; then shift; services=("$@"); break; fi; compose_args+=("$1"); shift; done
             local max_attempts=3
             local attempt=1
             
             while [ $attempt -le $max_attempts ]; do
               echo "Pull attempt $attempt of $max_attempts..."
-              if docker compose "${compose_args[@]}" pull; then
+              if docker compose "${compose_args[@]}" pull "${services[@]}"; then
                 echo "Pull successful!"
                 return 0
               else
@@ -610,7 +610,7 @@ jobs:
           pull_with_retry -f microservices/docker-compose.yml -f microservices/docker-compose.registry.yml
           
           # Pull frontend with retry
-          pull_with_retry -f docker-compose.yml -f docker-compose.registry.yml frontend
+          pull_with_retry -f docker-compose.yml -f docker-compose.registry.yml -- frontend
 
       - name: Start Backend
         working-directory: ${{ github.workspace }}
