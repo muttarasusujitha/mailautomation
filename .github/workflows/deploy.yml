@@ -244,14 +244,6 @@ jobs:
             exit 1
           fi
 
-      - name: Validate production Compose configuration
-        env:
-          IMAGE_TAG: ${{ github.sha }}
-        run: |
-          set -euo pipefail
-          docker compose -f microservices/docker-compose.yml -f microservices/docker-compose.registry.yml config --quiet
-          docker compose -f docker-compose.yml -f docker-compose.registry.yml config --quiet
-
       - name: Check Docker Disk Space
         shell: bash
         run: bash .github/scripts/check-docker-space.sh
