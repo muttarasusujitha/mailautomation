@@ -144,7 +144,7 @@ def test_booking_task_rejects_unverified_or_unclear_client_instruction():
         assert error.status_code == 422
 
 
-def test_finance_approval_notifies_booking_agent_and_makes_task_ready(monkeypatch):
+def test_finance_approval_keeps_live_booking_blocked_and_makes_task_ready():
     db = booking_db()
     created = asyncio.run(shortlists.create_travel_booking_task(
         "REQ-1", "TR-1",
@@ -154,12 +154,6 @@ def test_finance_approval_notifies_booking_agent_and_makes_task_ready(monkeypatc
         db,
     ))
     task_id = created["booking_task"]["booking_task_id"]
-
-    async def notified(task, database):
-        assert task["booking_task_id"] == task_id
-        return {"status": "sent", "email": "travel-agent@example.com", "email_id": "EMAIL-1"}
-
-    monkeypatch.setattr(shortlists, "_notify_travel_booking_agent", notified)
 
     result = asyncio.run(shortlists.approve_travel_booking_task(
         "REQ-1", "TR-1", task_id,
@@ -168,11 +162,12 @@ def test_finance_approval_notifies_booking_agent_and_makes_task_ready(monkeypatc
     ))
 
     assert result["status"] == "ready_to_book"
-    assert result["booking_agent"]["status"] == "sent"
+    assert result["booking_agent"]["status"] == "live_booking_blocked"
     assert db["travel_booking_tasks"].update[0][1]["$set"]["status"] == "ready_to_book"
+    assert db["travel_booking_tasks"].update[0][1]["$set"]["booking_agent_status"] == "live_booking_blocked"
 
 
-def test_manual_travel_agent_result_routes_actual_costs_to_finance(monkeypatch):
+def test_manual_travel_agent_result_routes_actual_costs_to_finance():
     db = booking_db()
     created = asyncio.run(shortlists.create_travel_booking_task(
         "REQ-1", "TR-1",
@@ -183,10 +178,6 @@ def test_manual_travel_agent_result_routes_actual_costs_to_finance(monkeypatch):
     ))
     task_id = created["booking_task"]["booking_task_id"]
 
-    async def notified(*_args):
-        return {"status": "configuration_needed"}
-
-    monkeypatch.setattr(shortlists, "_notify_travel_booking_agent", notified)
     asyncio.run(shortlists.approve_travel_booking_task(
         "REQ-1", "TR-1", task_id,
         shortlists.ApproveTravelBookingTaskRequest(approved_by="Finance Team"),

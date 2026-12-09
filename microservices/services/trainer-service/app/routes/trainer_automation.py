@@ -129,6 +129,18 @@ def _clean_duration_text(value: Any) -> str:
 
 
 def _trainer_mail1_commercial_text(requirement: Dict[str, Any]) -> str:
+    flow_value = str(requirement.get("batch_flow") or requirement.get("batch_type") or requirement.get("requirement_type") or "").lower()
+    target = str(requirement.get("pipeline_target") or requirement.get("pipeline_page") or "").lower().strip("/")
+    if "proposal" in flow_value or target == "shortlist":
+        from shared.commercial_policy import shortlist_proposal_offer
+        offer = shortlist_proposal_offer(requirement)
+        if offer["days"]:
+            return (
+                f"INR {offer['trainer_daily_rate']:,.0f} per training day x "
+                f"{offer['days']:g} training days = INR {offer['trainer_amount']:,.0f} "
+                "total commercial, inclusive of applicable TDS"
+            )
+        return f"INR {offer['trainer_daily_rate']:,.0f} per training day, inclusive of applicable TDS"
     from shared.commercial_policy import trainer_commercial_text
     return trainer_commercial_text(requirement)
 

@@ -73,6 +73,7 @@ def test_client_proposal_wording_beats_tentative_schedule_details():
 
 def test_client_proposal_intent_overrides_conflicting_confirmed_routing_fields():
     fields = {
+        'technology_needed': 'DevOps',
         'batch_flow': 'confirmed',
         'batch_type': 'confirmed',
         'requirement_type': 'confirmed_batch',
@@ -91,6 +92,7 @@ def test_client_proposal_intent_overrides_conflicting_confirmed_routing_fields()
 
 def test_purchase_order_confirmation_does_not_get_downgraded_by_proposal_wording():
     result = _normalise_requirement_payload({
+        'technology_needed': 'DevOps',
         'batch_flow': 'confirmed',
         'pipeline_target': 'shortlist1',
         'client_requirement_text': 'Proposal accepted. Purchase order number PO 123 is issued for confirmed training.',

@@ -230,7 +230,8 @@ def _extract_location(text: str, email: str = "", phone: str = "") -> str:
     if labelled:
         value = re.split(r"\s{2,}|\||•|·|;", labelled.group(1).strip())[0].strip(" ,-")
         if value:
-            return value
+            city = value.split(",", 1)[0].strip()
+            return "Bengaluru" if city.lower() == "bangalore" else city
 
     email_pattern = re.escape(email) if email else r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"
     phone_pattern = re.escape(phone) if phone else r"\+?\d[\d ().-]{8,20}\d"
@@ -256,15 +257,6 @@ def _extract_location(text: str, email: str = "", phone: str = "") -> str:
         if value:
             return "Bengaluru" if value.lower() == "bangalore" else value
 
-    for line in head.splitlines():
-        clean = _clean_text(line)
-        if not clean:
-            continue
-        for city in COMMON_LOCATION_NAMES:
-            match = re.search(rf"\b{re.escape(city)}\b(?:\s*,\s*(?:India|IN))?", clean, flags=re.IGNORECASE)
-            if match:
-                found = match.group(0)
-                return "Bengaluru" if found.lower() == "bangalore" else found
     return ""
 
 
@@ -378,8 +370,9 @@ def _normalise_profile(profile: Dict[str, Any], raw_text: str) -> Dict[str, Any]
         result["primary_category"] = category
         result["domain"] = category
 
-    if not _clean_text(result.get("location")):
-        result["location"] = _extract_location(raw_text, result.get("email") or "", result.get("phone") or "")
+    # Resume text is the source of truth for a trainer's current location.
+    # Model guesses and cities mentioned only as employer offices are not evidence.
+    result["location"] = _extract_location(raw_text, result.get("email") or "", result.get("phone") or "")
 
     if not _clean_text(result.get("technologies")) and skills:
         result["technologies"] = ", ".join(skills)

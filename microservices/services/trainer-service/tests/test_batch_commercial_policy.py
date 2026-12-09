@@ -22,10 +22,10 @@ def test_proposal_trainer_and_client_use_same_selected_offer():
     trainer = {'clahan_skill_tier': 'advanced'}
     trainer_text = ' '.join(_trainer_mail1_commercial_section(requirement, trainer))
     client_text = _proposal_client_commercial_section(requirement, trainer)
-    assert '15,000' in trainer_text
-    assert '75,000 total commercial' in trainer_text
+    assert '14,000' in trainer_text
+    assert '70,000 total commercial' in trainer_text
     assert 'per training day' in trainer_text
-    assert '98,000' in client_text
+    assert '91,000' in client_text
     assert 'per day' not in trainer_text + client_text
     assert '25%' not in trainer_text
 

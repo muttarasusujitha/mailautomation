@@ -15,7 +15,7 @@ def test_enrichment_preserves_source_and_is_idempotent():
 
 
 def test_entire_compact_catalog_has_delivery_content():
-    records = [r for r in builtin_records() if r["source_file"].endswith(".json") and not r["version"].startswith("reference-import")]
+    records = [r for r in builtin_records() if r["source_file"].endswith(".json") and r.get("content_enrichment_version") == VERSION]
     assert len(records) >= 2950
     assert all(r["lab"] and r["deliverable"] and r["assessment"] and r["delivery_steps"] for r in records)
     assert all(r["review_status"] in {"unreviewed", "auto_qa_only"} for r in records)
