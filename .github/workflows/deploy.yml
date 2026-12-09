@@ -506,23 +506,23 @@ jobs:
           python3 scripts/prepare_devops_topic_bank.py --check
           python3 scripts/publish_curriculum_s3.py
 
-        - name: Publish trainer-ready DevOps workbook to S3
-          working-directory: ${{ github.workspace }}/microservices
-          env:
-            AWS_REGION: eu-north-1
-            CURRICULUM_S3_BUCKET: trainersync-toc-datasets-856114195130-eu-north-1
-          run: |
-            set -euo pipefail
-            key="toc-datasets/devops/DevOps_Confirmed_Batch_TOC_Trainer_Ready.xlsx"
-            aws s3 cp \
-              "curriculum/DevOps_Confirmed_Batch_TOC_Trainer_Ready.xlsx" \
-              "s3://${CURRICULUM_S3_BUCKET}/${key}" \
-              --region "$AWS_REGION" \
-              --content-type "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" \
-              --sse AES256
-            aws s3api head-object \
-              --bucket "$CURRICULUM_S3_BUCKET" \
-              --key "$key" \
+      - name: Publish trainer-ready DevOps workbook to S3
+        working-directory: ${{ github.workspace }}/microservices
+        env:
+          AWS_REGION: eu-north-1
+          CURRICULUM_S3_BUCKET: trainersync-toc-datasets-856114195130-eu-north-1
+        run: |
+          set -euo pipefail
+          key="toc-datasets/devops/DevOps_Confirmed_Batch_TOC_Trainer_Ready.xlsx"
+          aws s3 cp \
+            "curriculum/DevOps_Confirmed_Batch_TOC_Trainer_Ready.xlsx" \
+            "s3://${CURRICULUM_S3_BUCKET}/${key}" \
+            --region "$AWS_REGION" \
+            --content-type "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" \
+            --sse AES256
+          aws s3api head-object \
+            --bucket "$CURRICULUM_S3_BUCKET" \
+            --key "$key" \
               --region "$AWS_REGION" \
               --query ContentLength --output text >/dev/null
 
