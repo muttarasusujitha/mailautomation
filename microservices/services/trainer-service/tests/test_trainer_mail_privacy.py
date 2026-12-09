@@ -34,6 +34,15 @@ def test_secondary_trainer_automation_hides_margin_formula():
     assert "client" not in commercial.lower()
 
 
+def test_trainer_automation_recognizes_proposal_intent_despite_confirmed_routing_fields():
+    requirement = {
+        "batch_flow": "confirmed",
+        "pipeline_target": "shortlist1",
+        "client_requirement_text": "Please share DevOps trainer profiles and a proposal.",
+    }
+    assert trainer_automation._is_proposal_requirement(requirement) is True
+
+
 def test_total_budget_stays_total_for_short_duration_batches():
     requirement = {**_requirement(), "duration_days": 10}
 

@@ -48,6 +48,25 @@ def test_shortlist_excludes_resume_below_minimum_despite_higher_stored_number():
     }) is None
 
 
+def test_shortlist_requires_every_required_certification():
+    requirement = {
+        "technology_needed": "DevOps",
+        "required_certifications": ["AWS Certified Solutions Architect", "CKA"],
+    }
+    trainer = {
+        "technology_category": "DevOps",
+        "skills": ["Docker", "Kubernetes", "AWS"],
+        "certifications": ["AWS Certified Solutions Architect"],
+        "resume": "DevOps trainer with AWS Certified Solutions Architect certification.",
+    }
+
+    assert _score_trainer(trainer, requirement) is None
+    trainer["certifications"].append("CKA")
+    result = _score_trainer(trainer, requirement)
+    assert result is not None
+    assert result["score_breakdown"]["matched_required_certifications"] == requirement["required_certifications"]
+
+
 def test_shortlist_uses_five_local_and_five_other_location_trainers():
     local = [
         {"trainer_id": f"L{index}", "location": "Bengaluru", "match_score": 100 - index}

@@ -1,0 +1,235 @@
+# Production Deployment Commands
+
+## After Pushing to GitHub, Deploy to Production
+
+---
+
+## Step 1: Connect to Production Server
+
+# Replace with your actual server details:
+ssh your-username@your-server-ip
+
+# Examples:
+ssh ubuntu@13.235.84.239
+ssh sujitha@meetclahan.shop
+ssh -i path/to/key.pem ubuntu@your-server-ip
+
+---
+
+## Step 2: Navigate to Project Directory
+
+cd /home/ubuntu/mail
+# Or wherever your project is:
+# cd /var/www/mail
+# cd ~/mail
+# cd /opt/mail
+
+---
+
+## Step 3: Check Current Status
+
+git status
+docker ps | grep intelligence
+
+---
+
+## Step 4: Pull Latest Changes
+
+git pull origin main
+
+You should see:
+- Dockerfile.linkedin updated
+- linkedin_leads.py updated
+- nginx.conf updated
+- And other files
+
+---
+
+## Step 5: Deploy (Automatic Script)
+
+chmod +x deploy-linkedin-fix.sh
+./deploy-linkedin-fix.sh
+
+This will:
+- Build Docker image with local datasets
+- Stop current intelligence service
+- Start updated service
+- Verify deployment
+
+---
+
+## Step 6: Manual Deployment (If Script Fails)
+
+# Build the Docker image
+docker build -f microservices/services/intelligence-service/Dockerfile.linkedin \
+  -t trainersync-intelligence-linkedin:local .
+
+# Navigate to microservices
+cd microservices
+
+# Stop and restart intelligence service
+docker compose stop intelligence-service
+docker compose up -d --no-deps intelligence-service
+
+# Go back to root
+cd ..
+
+---
+
+## Step 7: Verify Deployment
+
+# Check service is running
+docker ps | grep intelligence
+
+# Should show:
+# ts-intelligence-service   Up X seconds (healthy)
+
+# Check logs
+docker logs ts-intelligence-service --tail 50
+
+# Should see:
+# - Uvicorn running on http://0.0.0.0:8005
+# - No errors about S3 or modules
+
+---
+
+## Step 8: Verify LinkedIn Session
+
+docker exec ts-intelligence-service python -c \
+  "from app.clients.linkedin_session import load_session; \
+   from app.clients.linkedin_browser import profile_path; \
+   print('LinkedIn cookies:', len(load_session(profile_path())))"
+
+# Should show: LinkedIn cookies: 24 (or similar)
+
+---
+
+## Step 9: Verify Curriculum
+
+docker exec ts-intelligence-service python -c \
+  "from app.clients.course_domains import it_course_domains; \
+   print('Domains loaded:', len(it_course_domains()))"
+
+# Should show: Domains loaded: 134
+
+---
+
+## Step 10: Test API Endpoint
+
+curl https://meetclahan.shop/health
+
+# Should return: {"status":"ok"}
+
+curl https://meetclahan.shop/api/v1/trainer-profile-leads?limit=1
+
+# Should return JSON with leads
+
+---
+
+## Step 11: Restart Gateway (If Needed)
+
+cd microservices
+docker compose restart gateway
+cd ..
+
+---
+
+## Step 12: Test Website
+
+Open browser:
+https://meetclahan.shop
+
+1. Login
+2. Go to LinkedIn Search
+3. Search for "Python"
+4. Wait 1-2 minutes
+5. Results should appear!
+
+---
+
+## Troubleshooting Commands:
+
+# View all services
+docker ps
+
+# Check intelligence service logs
+docker logs ts-intelligence-service --tail 100
+
+# Check gateway logs
+docker logs ts-gateway --tail 50
+
+# Restart intelligence service
+cd microservices
+docker compose restart intelligence-service
+
+# Rebuild if needed
+docker build -f microservices/services/intelligence-service/Dockerfile.linkedin \
+  -t trainersync-intelligence-linkedin:local .
+docker compose up -d --no-deps intelligence-service
+
+# Check environment variables
+docker exec ts-intelligence-service env | grep -E "ENVIRONMENT|LINKEDIN|CURRICULUM"
+
+---
+
+## Rollback (If Something Goes Wrong)
+
+# Revert the commit
+git revert HEAD
+git push origin main
+
+# Or restore previous image
+docker compose -f microservices/docker-compose.yml pull intelligence-service
+docker compose up -d --no-deps intelligence-service
+
+---
+
+## Quick Reference - Full Deployment
+
+ssh your-username@your-server-ip
+cd /path/to/mail
+git pull origin main
+./deploy-linkedin-fix.sh
+
+# Or manual:
+docker build -f microservices/services/intelligence-service/Dockerfile.linkedin -t trainersync-intelligence-linkedin:local .
+cd microservices
+docker compose up -d --no-deps intelligence-service
+cd ..
+
+# Verify:
+docker logs ts-intelligence-service --tail 50
+
+# Test:
+# Open https://meetclahan.shop → LinkedIn Search → Search for "Python"
+
+---
+
+## Expected Results:
+
+✓ Intelligence service: healthy
+✓ Gateway: healthy
+✓ LinkedIn session: 24 cookies
+✓ Curriculum: 134 domains
+✓ Website: https://meetclahan.shop working
+✓ LinkedIn Search: Returns results
+✓ No errors in logs
+
+---
+
+## Success Indicators:
+
+When you see these, deployment is successful:
+
+1. docker ps shows ts-intelligence-service healthy
+2. docker logs shows "Uvicorn running on http://0.0.0.0:8005"
+3. No errors about "Module not found"
+4. No errors about "S3" or "curriculum"
+5. LinkedIn Search page loads on website
+6. Search returns results
+
+---
+
+DONE! ✓
+
+---

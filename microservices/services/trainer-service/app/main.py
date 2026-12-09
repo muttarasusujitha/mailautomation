@@ -12,6 +12,7 @@ from app.routes import (
     resume_data, resume_uploads, shortlists,
     interview_reminders, purchase_orders, invoices, finance_approvals,
     toc_extended, trainer_automation, voice_ai, profile_enhancements,
+    travel_booking,
 )
 from app.routes import trainer_portal
 
@@ -132,6 +133,9 @@ app.include_router(finance_approvals.router,  prefix="/api/v1/finance",         
 
 # Voice AI recruiter assistant
 app.include_router(voice_ai.router,           prefix="/api/v1/voice-ai",             tags=["voice-ai"])
+
+# Travel booking with PhonePe payment
+app.include_router(travel_booking.router,     prefix="/api/v1/travel",               tags=["travel-booking"])
 
 
 @app.get("/health")

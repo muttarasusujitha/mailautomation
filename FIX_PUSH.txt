@@ -1,0 +1,4 @@
+Run these commands to fix the push error:
+
+git pull origin main --no-edit
+git push origin main

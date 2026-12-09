@@ -4,6 +4,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl && rm -rf 
 COPY microservices/services/scheduler-service/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY microservices/services/scheduler-service/app ./app
+COPY microservices/shared ./shared
 ENV PYTHONPATH=/app
 ENV PYTHONUNBUFFERED=1
 EXPOSE 8007

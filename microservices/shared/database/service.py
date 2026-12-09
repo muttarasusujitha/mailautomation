@@ -1,5 +1,11 @@
 """Service-level database helpers built on the shared MongoDB connection."""
-from shared.database.connection import close_database, connect_database, get_database
+from shared.database.connection import (
+    close_database,
+    connect_database,
+    connect_named_database,
+    get_database,
+    get_named_database,
+)
 
 
 async def init_db(settings):
@@ -12,3 +18,11 @@ async def shutdown_db():
 
 async def get_db():
     return await get_database()
+
+
+async def init_named_db(name, settings, mongodb_url, db_name):
+    return await connect_named_database(name, mongodb_url or settings.MONGODB_URL, db_name)
+
+
+async def get_named_db(name):
+    return await get_named_database(name)

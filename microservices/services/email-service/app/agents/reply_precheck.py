@@ -687,7 +687,11 @@ def _dates_known(message: str, extracted: Dict[str, Any]) -> bool:
 def _participant_count_text(message: str) -> str:
     match = re.search(
         r"(?:participants?|batch size|headcount)\s*[:\-]\s*(\d{1,4}(?:\s*[-\u2013]\s*\d{1,4})?)"
+        r"|\b(?:participants?|batch size|headcount)\s*"
+        r"(?:increased|updated|changed|revised|added|now|to|are|is|will be)\s*"
+        r"(?:to\s*)?(\d{1,4})\b"
         r"|\b(?:approx\.?\s*|around\s*|about\s*)?(\d{1,4}(?:\s*[-\u2013]\s*\d{1,4})?)\s*"
+        r"(?:new\s+|additional\s+|total\s+|confirmed\s+)?"
         r"(?:participants|learners|attendees|people|members)\b",
         message, re.IGNORECASE,
     )

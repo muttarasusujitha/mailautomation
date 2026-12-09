@@ -39,9 +39,23 @@ def session_status(profile, now=None):
         return 'invalid_session'
 
 
-def read_api(path):
-    with urllib.request.urlopen('http://127.0.0.1:8005' + path, timeout=5) as response:
+def read_api(path, timeout=20):
+    with urllib.request.urlopen('http://127.0.0.1:8005' + path, timeout=timeout) as response:
         return json.load(response)
+
+
+def read_api_when_ready(path, timeout=90):
+    """Retry transient API/DB delays while the full stack settles after restart."""
+    deadline = time.monotonic() + timeout
+    last_error = None
+    while True:
+        try:
+            return read_api(path)
+        except (OSError, ValueError) as exc:
+            last_error = exc
+            if time.monotonic() >= deadline:
+                raise RuntimeError(f'LinkedIn status API did not respond for {path}: {last_error}') from last_error
+            time.sleep(min(5, max(0, deadline - time.monotonic())))
 
 
 def main():
@@ -73,7 +87,7 @@ def main():
 
     collection = {}
     for mode in ('trainer', 'client'):
-        config = read_api('/api/v1/linkedin-leads/bot/' + mode)
+        config = read_api_when_ready('/api/v1/linkedin-leads/bot/' + mode)
         collection[mode] = {'enabled': bool(config.get('enabled')),
                             'status': config.get('status', 'idle')}
     account = session_status(profile)

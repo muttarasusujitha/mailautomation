@@ -9,7 +9,7 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, EmailStr, Field, model_validator
 from pymongo.errors import DuplicateKeyError
-from shared.database.service import get_db
+from app.database import get_auth_db as get_db
 from app.config import get_settings
 from app.security import (COOKIE, DUMMY_HASH, authenticate, digest, hash_password, issue_session,
                           public_user, rate_limit, require_origin, verify_password)

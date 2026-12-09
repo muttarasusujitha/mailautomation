@@ -39,17 +39,27 @@ def _load_compact_domains():
     global COMPACT_DOMAINS, COMPACT_DOMAIN_VARIANTS
     if COMPACT_DOMAINS:
         return
-    if not os.path.isdir(_COMPACT_DATASET_PATH):
-        return
-    for filename in os.listdir(_COMPACT_DATASET_PATH):
-        if not filename.lower().endswith(".json"):
-            continue
-        path = os.path.join(_COMPACT_DATASET_PATH, filename)
-        try:
-            with open(path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-        except Exception:
-            continue
+    from app.config import get_settings
+    if get_settings().ENVIRONMENT.strip().lower() == "production":
+        from app.s3_curriculum_catalog import load_curriculum_documents
+        documents = load_curriculum_documents()
+    else:
+        if not os.path.isdir(_COMPACT_DATASET_PATH):
+            return
+        documents = []
+        for filename in os.listdir(_COMPACT_DATASET_PATH):
+            if not filename.lower().endswith(".json"):
+                continue
+            path = os.path.join(_COMPACT_DATASET_PATH, filename)
+            try:
+                with open(path, "r", encoding="utf-8") as f:
+                    documents.append((filename, json.load(f)))
+            except Exception:
+                continue
+        if not documents:
+            from app.s3_curriculum_catalog import load_curriculum_documents
+            documents = load_curriculum_documents()
+    for filename, data in documents:
         base_name = filename.rsplit(".", 1)[0]
         file_key = _normalise_key(base_name)
         key = _normalise_key(data.get("domain") or data.get("name") or file_key)
@@ -82,6 +92,7 @@ def _compact_domain_to_standard(domain: dict) -> dict:
         "name": domain.get("name") or domain.get("domain") or "Training",
         "icon": domain.get("icon") or "book",
         "days": domain.get("days") or [],
+        "learning_paths": domain.get("learning_paths") or {},
         "jira_practice": domain.get("jira_practice") or {},
         "certifications": domain.get("certifications") or [],
     }

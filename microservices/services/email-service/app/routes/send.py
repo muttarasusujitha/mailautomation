@@ -211,10 +211,14 @@ async def send_single_email(
         }
         setting = await db["automation_settings"].find_one({"key": "generation_mode"}, {"_id": 0}) or {}
         if str(setting.get("value") or "").strip().lower() == "ai":
-            openai_key = str(getattr(get_settings(), "OPENAI_API_KEY", "") or "").strip()
-            if not openai_key:
+            ai_settings = get_settings()
+            ai_provider = str(getattr(ai_settings, "AI_PROVIDER", "openai") or "openai").strip().lower()
+            provider_key = str(getattr(ai_settings, {
+                "xai": "XAI_API_KEY", "gemini": "GEMINI_API_KEY", "openai": "OPENAI_API_KEY",
+            }.get(ai_provider, "OPENAI_API_KEY"), "") or "").strip()
+            if ai_provider not in {"bedrock", "ollama"} and not provider_key:
                 # A missing key fails only this wording call. The confirmed body still sends.
-                logger.warning("AI email wording skipped; OPENAI_API_KEY is not configured")
+                logger.warning("AI email wording skipped; credentials are not configured for provider %s", ai_provider)
             else:
                 try:
                     from app.routes.inbox_actions import _ai_draft_reply

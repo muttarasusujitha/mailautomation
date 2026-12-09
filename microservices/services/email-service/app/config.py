@@ -37,6 +37,9 @@ class Settings(BaseSettings):
     MONGODB_URL: str = "mongodb://127.0.0.1:27017"
     MONGODB_DB_NAME: str = "trainersync"
     REDIS_URL: str = "redis://127.0.0.1:6379"
+    S3_REGION: str = "eu-north-1"
+    MARKDOWN_S3_BUCKET: str = "trainersync-toc-datasets-856114195130-eu-north-1"
+    MARKDOWN_S3_PREFIX: str = "markdown"
 
     # Gmail / SMTP
     GMAIL_USER: str = ""
@@ -101,7 +104,20 @@ class Settings(BaseSettings):
     OPENAI_MODEL: str = "gpt-5.5"
     GEMINI_API_KEY: str = ""
     GEMINI_MODEL: str = "gemini-3.5-flash-lite"
-    AI_PROVIDER: str = "openai"
+    AIMLAPI_API_KEY: str = ""
+    AIMLAPI_BASE_URL: str = "https://api.aimlapi.com/v1"
+    AIMLAPI_MODEL: str = ""
+    XAI_API_KEY: str = ""
+    XAI_MODEL: str = "grok-4.7"
+    BEDROCK_REGION: str = "eu-north-1"
+    BEDROCK_MODEL_ID: str = "global.openai.gpt-6-luna"
+    CLOUDFLARE_ACCOUNT_ID: str = ""
+    CLOUDFLARE_API_TOKEN: str = ""
+    CLOUDFLARE_MODEL: str = "@cf/meta/llama-3.1-8b-instruct-fp8-fast"
+    CLOUDFLARE_DAILY_REQUEST_LIMIT: int = 20
+    CLOUDFLARE_MAX_OUTPUT_TOKENS: int = 1000
+    AI_PROVIDER: str = "ollama"
+    AWS_REGION: str = "eu-north-1"
     OLLAMA_URL: str = "http://localhost:11434/api/generate"
     OLLAMA_MODEL: str = "qwen3:8b"
     OLLAMA_EMAIL_TIMEOUT_SECONDS: int = 300
@@ -112,8 +128,7 @@ class Settings(BaseSettings):
     AUTO_SEND_ENABLED: bool = False
     AUTO_SEND_CONFIDENCE_THRESHOLD: float = 0.85
     AUTO_SEND_RISK_KEYWORDS: str = (
-        "price,pricing,payment,invoice,discount,quote,quotation,contract,"
-        "agreement,legal,complaint,refund,cancel,cancellation,terminate,termination"
+        "payment,payout,refund,charge,transfer,wire,upi,bank account"
     )
     # Optional ISO-8601 boundary used after an inbox reset. Messages received
     # before this moment are ignored and cannot recreate old requirements.

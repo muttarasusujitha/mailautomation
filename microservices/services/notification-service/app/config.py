@@ -1,3 +1,4 @@
+from pydantic import field_validator
 from pydantic_settings import BaseSettings
 from functools import lru_cache
 from typing import List
@@ -9,9 +10,21 @@ class Settings(BaseSettings):
     PORT: int = 8003
     DEBUG: bool = False
 
+    @field_validator("DEBUG", mode="before")
+    @classmethod
+    def normalize_debug(cls, value):
+        if isinstance(value, str):
+            normalized = value.strip().lower()
+            if normalized in {"release", "0", "false", "no", "n", "off"}:
+                return False
+            if normalized in {"1", "true", "yes", "y", "on", "debug"}:
+                return True
+        return value
+
     MONGODB_URL: str = "mongodb://127.0.0.1:27017"
     MONGODB_DB_NAME: str = "trainersync"
     REDIS_URL: str = "redis://127.0.0.1:6379"
+    INTERNAL_SERVICE_TOKEN: str = ""
 
     # Twilio
     TWILIO_ACCOUNT_SID: str = ""
@@ -30,6 +43,7 @@ class Settings(BaseSettings):
     META_WHATSAPP_PHONE_NUMBER_ID: str = ""
     META_WHATSAPP_ACCESS_TOKEN: str = ""
     META_WHATSAPP_TEMPLATE_NAME: str = ""
+    META_WHATSAPP_GROUP_INVITE_TEMPLATE_NAME: str = ""
     META_WHATSAPP_LANGUAGE_CODE: str = "en_US"
     META_GRAPH_API_VERSION: str = "v23.0"
     META_WEBHOOK_VERIFY_TOKEN: str = ""

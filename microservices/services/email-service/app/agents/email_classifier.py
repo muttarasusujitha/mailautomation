@@ -201,6 +201,22 @@ def _keyword_found(text: str, needle: str) -> bool:
     return needle in text
 
 
+def client_keyword_matches(text: str, keywords: Iterable[Any]) -> List[str]:
+    """Return bounded, de-duplicated requirement keywords present in client text."""
+    normalized_text = _text(text)
+    matches: List[str] = []
+    seen = set()
+    for value in keywords:
+        keyword = re.sub(r"\s+", " ", str(value or "")).strip()[:120]
+        identity = keyword.casefold()
+        if keyword and identity not in seen and _keyword_found(normalized_text, keyword):
+            matches.append(keyword)
+            seen.add(identity)
+        if len(matches) >= 30:
+            break
+    return matches
+
+
 def _contains_any(text: str, needles: Iterable[str]) -> bool:
     return any(_keyword_found(text, needle) for needle in needles)
 
@@ -219,6 +235,7 @@ def _person_type(sender_email: str, text: str) -> str:
     if (
         local in {"support", "notification", "notifications", "security", "system"}
         or local.startswith(("no-reply", "noreply", "donotreply", "do-not-reply", "support", "notification"))
+        or local in {"fraud", "fraud-prevention", "fraud_prevention", "security-alert", "security_alert"}
         or domain.endswith(("facebookmail.com", "whatsapp.com", "instagram.com"))
     ):
         return "system"
@@ -279,6 +296,11 @@ def _scenario(text: str) -> Tuple[str, List[str]]:
     scores.sort(key=lambda item: item[1], reverse=True)
     best = scores[0][0]
     matched = [name for name, score in scores[:8]]
+    # Security, legal, and system messages must not be reclassified as
+    # training requirements just because they mention a skill and logistics.
+    for safety_scenario in ("legal_notice", "fraud_security", "bounce", "ooo", "system_notification"):
+        if safety_scenario in matched:
+            return safety_scenario, matched
     has_client_requirement = "new_training_requirement" in matched or bool(
         re.search(
             r"\b(?:need|require|required|requirement|looking\s+for)\b.{0,90}\b(?:trainer|training|workshop|instructor)\b",

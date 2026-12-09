@@ -116,6 +116,7 @@ def test_ai_mode_receives_same_recipient_history(monkeypatch):
 
 def test_missing_openai_key_keeps_the_confirmed_body(monkeypatch):
     db, payload, deliveries, _, writer = _wording_sender(monkeypatch, 'ai')
+    monkeypatch.setattr(send.get_settings(), 'AI_PROVIDER', 'openai', raising=False)
     monkeypatch.setattr(send.get_settings(), 'OPENAI_API_KEY', '', raising=False)
     assert asyncio.run(send.send_single_email(payload, db))['success']
     writer.assert_not_awaited()

@@ -1,0 +1,112 @@
+╔══════════════════════════════════════════════════════════════════════════════╗
+║                     TRAVEL LOGISTICS AGENT - QUICK START                     ║
+╚══════════════════════════════════════════════════════════════════════════════╝
+
+📋 WHAT IT DOES:
+   • Monitors travel booking tasks
+   • Validates travel details (dates, origin, venue)
+   • Collects flight & hotel quotes
+   • Prepares options for finance approval
+   • NEVER makes purchases automatically ✓
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+🚀 START THE AGENT (3 Steps):
+
+   1. Start Docker Desktop
+
+   2. cd microservices
+      .\scripts\start_travel_agent.ps1
+
+   3. python scripts\test_travel_agent.py
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+✅ VERIFY IT'S WORKING:
+
+   Health Check:
+   curl http://localhost:8010/health
+
+   View Logs:
+   docker-compose logs -f travel-logistics-agent
+
+   Trigger Agent:
+   .\scripts\trigger_travel_agent.ps1
+
+   View Decisions:
+   curl "http://localhost:8010/api/v1/agent-orchestrator/decisions?agent_role=travel_logistics_agent"
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+🧪 CREATE TEST TRAVEL TASK:
+
+   PowerShell:
+   $client = New-Object MongoDB.Driver.MongoClient("mongodb://localhost:27017")
+   $db = $client.GetDatabase("trainersync")
+   
+   Or use test script:
+   python scripts\test_travel_agent.py
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+📊 AGENT WORKFLOW:
+
+   Travel Task Created
+        ↓
+   Agent Checks Details
+        ↓
+   ┌────┴────┐
+   ↓         ↓
+   Missing   All Present
+   Details   
+   ↓         ↓
+   Request   Prepare
+   Details   Options
+        ↓
+   Payment Agent
+        ↓
+   Human Approval Required
+        ↓
+   Purchase Completed
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+📚 DOCUMENTATION:
+
+   Quick Start:         START_TRAVEL_AGENT.md
+   Architecture:        TRAVEL_AGENT_FLOW.md
+   Setup Guide:         microservices/TRAVEL_AGENT_SETUP.md
+   Deployment Ready:    TRAVEL_AGENT_READY.md
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+🔍 TROUBLESHOOTING:
+
+   Agent won't start?
+   → docker-compose up travel-logistics-agent
+
+   No decisions created?
+   → .\scripts\trigger_travel_agent.ps1 -DryRun
+
+   Can't connect to DB?
+   → docker-compose ps mongo
+   → docker-compose restart mongo
+
+   Need help?
+   → docker-compose logs travel-logistics-agent
+   → Check TRAVEL_AGENT_READY.md
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+🎯 QUICK COMMANDS:
+
+   Start:      .\scripts\start_travel_agent.ps1
+   Test:       python scripts\test_travel_agent.py
+   Trigger:    .\scripts\trigger_travel_agent.ps1
+   Logs:       docker-compose logs -f travel-logistics-agent
+   Health:     curl http://localhost:8010/health
+   Restart:    docker-compose restart travel-logistics-agent
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+✨ STATUS: Ready to deploy! Start Docker and run the scripts above.

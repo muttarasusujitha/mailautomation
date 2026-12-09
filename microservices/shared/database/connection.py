@@ -12,6 +12,7 @@ logger = logging.getLogger(__name__)
 
 _client: Optional[AsyncIOMotorClient] = None
 _db: Optional[AsyncIOMotorDatabase] = None
+_named_databases: dict[str, tuple[AsyncIOMotorClient, AsyncIOMotorDatabase]] = {}
 
 
 async def connect_database(mongodb_url: str, db_name: str) -> AsyncIOMotorDatabase:
@@ -26,6 +27,9 @@ async def connect_database(mongodb_url: str, db_name: str) -> AsyncIOMotorDataba
 
 async def close_database() -> None:
     global _client, _db
+    for client, _ in _named_databases.values():
+        client.close()
+    _named_databases.clear()
     if _client:
         _client.close()
         _client = None
@@ -39,3 +43,22 @@ async def get_database() -> AsyncIOMotorDatabase:
             "Database not initialised — call connect_database() first."
         )
     return _db
+
+
+async def connect_named_database(name: str, mongodb_url: str, db_name: str) -> AsyncIOMotorDatabase:
+    """Connect an additional database without changing the service's default DB."""
+    if name in _named_databases:
+        return _named_databases[name][1]
+    client = AsyncIOMotorClient(mongodb_url)
+    database = client[db_name]
+    await client.admin.command("ping")
+    _named_databases[name] = (client, database)
+    logger.info("Connected to MongoDB named database name=%s db=%s", name, db_name)
+    return database
+
+
+async def get_named_database(name: str) -> AsyncIOMotorDatabase:
+    entry = _named_databases.get(name)
+    if entry is None:
+        raise RuntimeError(f"Named database {name!r} is not initialised.")
+    return entry[1]

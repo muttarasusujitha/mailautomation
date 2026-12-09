@@ -17,6 +17,7 @@ from motor.motor_asyncio import AsyncIOMotorDatabase
 from pydantic import BaseModel
 
 from shared.database.service import get_db
+from shared.object_storage import download_bytes
 from shared.generation_mode import application_ai_enabled
 from shared.trainer_identity import linkedin_profile_url
 from shared.trainer_documents import document_request_text, requested_documents, matching_document, requires_issuer_check
@@ -206,7 +207,7 @@ class CreateTravelBookingTaskRequest(BaseModel):
 
 
 class ApproveTravelBookingTaskRequest(BaseModel):
-    """Finance approval makes a task ready for a human booker; it never purchases."""
+    """Record finance review; live travel purchases remain disabled."""
     approved_by: str
     approval_note: Optional[str] = ""
 
@@ -405,6 +406,15 @@ def _trainer_mail1_commercial_text(requirement: Dict[str, Any]) -> str:
 
 def _is_shortlist_proposal_requirement(requirement: Dict[str, Any]) -> bool:
     """The fixed ₹12k–₹14k policy is exclusive to the Shortlist proposal page."""
+    if _has_explicit_proposal_intent(requirement):
+        return True
+    flow_value = _clean(
+        requirement.get("batch_flow") or requirement.get("batch_type") or requirement.get("requirement_type")
+    ).lower()
+    if "proposal" in flow_value:
+        return True
+    if "confirmed" in flow_value:
+        return False
     target = _clean(requirement.get("pipeline_target") or requirement.get("pipeline_page")).lower().strip("/")
     return target == "shortlist"
 
@@ -1021,21 +1031,39 @@ def _client_email_from_requirement(requirement: Dict[str, Any], shortlist: Dict[
     )
 
 
+def _has_explicit_proposal_intent(requirement: Dict[str, Any]) -> bool:
+    metadata = requirement.get("metadata") if isinstance(requirement.get("metadata"), dict) else {}
+    intent = " ".join(_clean(value) for value in (
+        requirement.get("client_requirement_text"), requirement.get("client_request"),
+        requirement.get("original_body"), requirement.get("subject"),
+        metadata.get("original_body"), metadata.get("original_subject"),
+    )).lower()
+    if any(signal in intent for signal in (
+        "confirmed training", "training confirmed", "program confirmation",
+        "purchase order", "purchase order no", "po no", "po number",
+    )):
+        return False
+    return any(signal in intent for signal in (
+        "proposal", "trainer options", "suitable trainer", "share profiles",
+        "trainer profile", "trainer profiles", "quotation", "quote",
+    ))
+
+
 def _is_proposal_requirement(requirement: Dict[str, Any]) -> bool:
-    target = _clean(requirement.get("pipeline_target") or requirement.get("pipeline_page")).lower().strip("/")
+    if _has_explicit_proposal_intent(requirement):
+        return True
     flow_value = _clean(
         requirement.get("batch_flow")
         or requirement.get("batch_type")
         or requirement.get("requirement_type")
     ).lower()
-    # An explicit page target takes precedence over a stale batch_flow value.
-    # The legacy shortlist1 page is the confirmed workflow, not the proposal page.
-    if target in {"shortlist", "shortlist1"}:
-        return target == "shortlist"
     if "proposal" in flow_value:
         return True
     if "confirmed" in flow_value:
         return False
+    target = _clean(requirement.get("pipeline_target") or requirement.get("pipeline_page")).lower().strip("/")
+    if target in {"shortlist", "shortlist1"}:
+        return target == "shortlist"
     # Explicit workflow classification is authoritative.  Client prose such
     # as "upcoming corporate training" must not downgrade a confirmed batch
     # and suppress the mandatory Mail 1 ToC attachment.
@@ -1950,10 +1978,8 @@ def _location_balanced_trainers(
 
 
 def _score_trainer(trainer: Dict[str, Any], requirement: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    # A pending profile review must remain visible to the administrator; it is
-    # not evidence that the trainer is unsuitable for a new requirement.
-    # Keep the flag on the matched profile so the shortlist can show it.
-    profile_review_required = bool(trainer.get("profile_review_required", False))
+    # Profile extraction and activation are automated; matching does not wait on review.
+    profile_review_required = False
     if requirement.get("must_have_linkedin") and not trainer.get("linkedin"):
         return None
     if requirement.get("must_have_resume") and not _has_resume(trainer):
@@ -1973,9 +1999,22 @@ def _score_trainer(trainer: Dict[str, Any], requirement: Dict[str, Any]) -> Opti
         + _as_list(requirement.get("custom_topics"))
     ))
     preferred_skills = _as_list(requirement.get("preferred_skills"))
+    required_certifications = _as_list(requirement.get("required_certifications"))
     required_terms = [term for term in [technology, *required_skills] if term]
 
     profile = _profile_text(trainer)
+    matched_certifications: List[str] = []
+    if required_certifications:
+        certification_evidence = _norm([
+            trainer.get("certifications"),
+            trainer.get("certification"),
+            trainer.get("certificates"),
+            trainer.get("licenses"),
+            trainer.get("summary"),
+            trainer.get("combined_text", "")[:8000] if isinstance(trainer.get("combined_text"), str) else "",
+            trainer.get("resume", "")[:5000] if isinstance(trainer.get("resume"), str) else "",
+        ])
+        matched_certifications = _term_matches(required_certifications, certification_evidence)
     category = _category_text(trainer)
     score = 0.0
     breakdown: Dict[str, Any] = {}
@@ -2002,6 +2041,7 @@ def _score_trainer(trainer: Dict[str, Any], requirement: Dict[str, Any]) -> Opti
     breakdown["skills"] = round(skill_score, 2)
     breakdown["matched_required_skills"] = required_matches
     breakdown["matched_preferred_skills"] = preferred_matches
+    breakdown["matched_required_certifications"] = matched_certifications
 
     min_exp = _safe_float(requirement.get("min_experience_years"), 0.0)
     exp = _trainer_experience(trainer)
@@ -2013,6 +2053,8 @@ def _score_trainer(trainer: Dict[str, Any], requirement: Dict[str, Any]) -> Opti
     if technology and not topic_is_covered(technology, profile):
         return None
     if len(required_matches) != len(required_skills):
+        return None
+    if len(matched_certifications) != len(required_certifications):
         return None
     exp_score = 15.0 if min_exp and exp >= min_exp else min(exp * 1.5, 15.0)
     score += exp_score
@@ -2323,6 +2365,32 @@ async def _invoke_mail_model(instructions: str, prompt: str) -> str:
             max_output_tokens=650,
         )
         output_text = getattr(response, "output_text", "")
+    elif ai_provider == "aimlapi":
+        api_key = _clean(getattr(settings, "AIMLAPI_API_KEY", ""))
+        model = _clean(getattr(settings, "AIMLAPI_MODEL", ""))
+        if not api_key or not model:
+            raise HTTPException(
+                502,
+                "AIMLAPI email generation is not configured. Set AIMLAPI_API_KEY and AIMLAPI_MODEL, or select Template mode.",
+            )
+        from openai import AsyncOpenAI
+
+        client = AsyncOpenAI(
+            api_key=api_key,
+            base_url=_clean(getattr(settings, "AIMLAPI_BASE_URL", "")) or "https://api.aimlapi.com/v1",
+            timeout=90,
+            max_retries=1,
+        )
+        response = await client.chat.completions.create(
+            model=model,
+            messages=[
+                {"role": "system", "content": instructions},
+                {"role": "user", "content": prompt},
+            ],
+            temperature=0.35,
+            max_tokens=650,
+        )
+        output_text = response.choices[0].message.content or ""
     elif ai_provider not in {"gemini", "ollama"}:
         raise HTTPException(502, f"Unsupported trainer-service AI provider: {ai_provider}")
     text = _clean(output_text)
@@ -2649,6 +2717,49 @@ def _confirmed_training_duration_days(requirement: Dict[str, Any]) -> Optional[f
     return duration if 1 <= duration <= 100 else None
 
 
+def _recommend_training_duration_days(domain: str, level: str, requested_topics: List[str]):
+    """Pick the shortest level-curriculum plan that covers the named scope.
+
+    This is used only when the client did not state a duration. Explicit client
+    durations always win. Dataset-backed courses keep their authored level
+    progression and capstone; unsupported courses still wait for a duration.
+    """
+    from app.level_curriculum import LEVELS, get_level_course
+    from app.topic_planner import plan_requested_topics, requested_topic_list
+
+    normalized_level = str(level or "intermediate").strip().lower()
+    normalized_level = {
+        "basic": "beginner", "foundation": "beginner", "foundational": "beginner",
+        "expert": "advanced",
+    }.get(normalized_level, normalized_level)
+    if normalized_level not in LEVELS:
+        normalized_level = "intermediate"
+    course = get_level_course(domain)
+    track = ((course or {}).get("levels") or {}).get(normalized_level) or {}
+    full_days = len(track.get("days") or [])
+    if not full_days:
+        return None, "No authored level curriculum is available to estimate a safe day count."
+
+    topics = requested_topic_list("; ".join(requested_topics), domain)
+    if not topics:
+        return full_days, (
+            f"No narrower topic scope or duration was stated; the proposal uses the full "
+            f"{full_days}-day {normalized_level} curriculum and its capstone."
+        )
+
+    minimum = min(5, full_days)
+    for days in range(minimum, full_days + 1):
+        plan = plan_requested_topics(domain, "; ".join(topics), days, normalized_level)
+        if plan and not plan.get("missing") and not plan.get("not_scheduled"):
+            return days, (
+                f"The curriculum scope planner selected {days} days to cover all "
+                f"{len(topics)} named topic(s) at {normalized_level} level, including the capstone."
+            )
+    return full_days, (
+        f"The full {full_days}-day {normalized_level} curriculum is needed to cover the named scope and capstone."
+    )
+
+
 def _confirmed_training_dates(requirement: Dict[str, Any]) -> str:
     """Return actual training dates only; shortlist placeholders are not confirmation."""
     extracted = requirement.get("extracted") if isinstance(requirement.get("extracted"), dict) else {}
@@ -2679,25 +2790,41 @@ async def _build_toc(requirement: Dict[str, Any], trainer: Dict[str, Any], db: A
         from shared.requirement_duration import training_duration
         duration_inputs = training_duration(requirement)
         duration = _confirmed_training_duration_days(requirement)
-        if duration is None:
-            logger.info(
-                "Deferring ToC generation for %s because training duration is not confirmed",
-                _clean(requirement.get("requirement_id")),
-            )
-            return None
-        training_dates = (
-            _clean(requirement.get("training_dates"))
-            or " to ".join(part for part in [requirement.get("timeline_start"), requirement.get("timeline_end")] if part)
-            or _clean(requirement.get("preferred_dates"))
-        )
         extracted = requirement.get("extracted") if isinstance(requirement.get("extracted"), dict) else {}
         topic_sources = [requirement, extracted]
         explicit_topics: List[str] = []
         for source in topic_sources:
             for key in ("skills", "required_skills", "requested_topics", "topics", "custom_topics"):
-                value = source.get(key)
-                explicit_topics.extend(_client_topic_phrases(value))
+                explicit_topics.extend(_client_topic_phrases(source.get(key)))
         explicit_topics = list(dict.fromkeys(value for value in explicit_topics if value))
+        duration_basis = "Client-confirmed duration."
+        if duration is None:
+            level = _clean(requirement.get("level") or requirement.get("audience_level") or requirement.get("participant_level") or "intermediate")
+            requirement_text = "\n".join(
+                _clean(source.get(key))
+                for source in topic_sources
+                for key in ("client_requirement_text", "requirement_source_text", "original_body", "client_request", "description", "body")
+                if _clean(source.get(key))
+            )
+            inferred_topics = _required_technologies(TocRequest(
+                domain=domain,
+                topic_only=True,
+                custom_topics=requirement_text,
+            )) if requirement_text else []
+            duration, duration_basis = _recommend_training_duration_days(
+                domain, level, list(dict.fromkeys(explicit_topics + inferred_topics))
+            )
+            if duration is None:
+                logger.info(
+                    "Deferring ToC generation for %s because no duration and no authored level curriculum are available",
+                    _clean(requirement.get("requirement_id")),
+                )
+                return None
+        training_dates = (
+            _clean(requirement.get("training_dates"))
+            or " to ".join(part for part in [requirement.get("timeline_start"), requirement.get("timeline_end")] if part)
+            or _clean(requirement.get("preferred_dates"))
+        )
         # Let the TOC planner see every explicitly requested topic before it
         # loads a generic domain curriculum. This prevents unrelated default
         # platforms from displacing the client's stated scope.
@@ -2809,6 +2936,12 @@ async def _build_toc(requirement: Dict[str, Any], trainer: Dict[str, Any], db: A
             toc_data.setdefault("trainer_name", trainer_name)
         toc_data.setdefault("domain", domain)
         toc_data.setdefault("duration_days", duration)
+        toc_data["duration_selection"] = {
+            "source": "client_confirmed" if _confirmed_training_duration_days(requirement) is not None else "curriculum_scope_planner",
+            "status": "confirmed" if _confirmed_training_duration_days(requirement) is not None else "proposed",
+            "days": int(math.ceil(duration)),
+            "basis": duration_basis,
+        }
         return toc_data
     except Exception:
         logger.exception("Failed to build TOC")
@@ -3107,11 +3240,27 @@ async def _select_client_profile(
         find_resumes = getattr(resume_collection, "find", None)
         if callable(find_resumes):
             cursor = find_resumes(
-                {"trainer_id": trainer_id, "original_file": {"$exists": True}},
-                {"_id": 0, "original_file": 1, "filename": 1, "original_filename": 1,
+                {"trainer_id": trainer_id, "$or": [
+                    {"original_file": {"$exists": True}},
+                    {"original_file_s3_key": {"$exists": True}},
+                ]},
+                {"_id": 0, "original_file": 1, "original_file_s3_bucket": 1,
+                 "original_file_s3_key": 1, "filename": 1, "original_filename": 1,
                  "content_type": 1, "extracted_text": 1, "parsed_text": 1, "resume_text": 1, "text": 1},
             ).sort("created_at", -1).limit(5)
             async for upload in cursor:
+                if upload.get("original_file_s3_key") and not upload.get("original_file"):
+                    try:
+                        upload = dict(upload)
+                        upload["original_file"] = await asyncio.to_thread(
+                            download_bytes,
+                            upload.get("original_file_s3_bucket") or settings.RESUME_S3_BUCKET,
+                            upload["original_file_s3_key"],
+                            settings.S3_REGION,
+                        )
+                    except Exception:
+                        logger.exception("Could not retrieve trainer resume %s for shortlist matching", upload.get("upload_id"))
+                        continue
                 candidate = _profile_candidate_from_attachment(upload, technology, source="trainer_upload")
                 if candidate:
                     candidates.append(candidate)
@@ -3314,9 +3463,7 @@ async def _sync_shortlist_with_trainers(
         old = old_by_id.get(_clean(trainer.get("trainer_id")))
         if old:
             trainer.update(_merge_pipeline_state(trainer, old))
-        if trainer.get("profile_review_required"):
-            trainer["pipeline_status"] = "profile_review"
-        elif _clean(trainer.get("pipeline_status")).lower() == "profile_review":
+        if _clean(trainer.get("pipeline_status")).lower() == "profile_review":
             trainer["pipeline_status"] = "shortlisted"
         else:
             trainer["pipeline_status"] = trainer.get("pipeline_status") or "shortlisted"
@@ -3615,7 +3762,7 @@ async def get_thread_states(db: AsyncIOMotorDatabase = Depends(get_db)):
 
 
 INTERVIEW_DOWNSTREAM_STAGES = {
-    "selected", "rejected", "stopped_selected", "toc_requested", "toc_received_pending",
+    "interview_completed", "selected", "rejected", "stopped_selected", "toc_requested", "toc_received_pending",
     "training_confirmed", "po_requested", "client_po_received", "invoice_generated", "invoice_sent",
 }
 
@@ -3633,11 +3780,17 @@ def _apply_interview_schedule(trainer: Dict[str, Any], schedule: Dict[str, Any])
         "meet_link": link,
         "interview_scheduled_at": schedule.get("updated_at") or schedule.get("created_at"),
     }
+    if _clean(schedule.get("meet_bot_status")).lower() == "completed":
+        updates["interview_completed"] = True
+        updates["interview_completed_at"] = schedule.get("meet_bot_left_at") or schedule.get("meet_bot_updated_at")
     for key, value in updates.items():
         if value is not None and trainer.get(key) != value:
             trainer[key] = value
             changed = True
-    if stage not in INTERVIEW_DOWNSTREAM_STAGES:
+    if updates.get("interview_completed") and stage not in INTERVIEW_DOWNSTREAM_STAGES:
+        trainer["pipeline_status"] = "interview_completed"
+        changed = True
+    elif stage not in INTERVIEW_DOWNSTREAM_STAGES:
         if stage != "interview_scheduled":
             trainer["pipeline_status"] = "interview_scheduled"
             changed = True
@@ -3661,6 +3814,7 @@ async def _sync_scheduled_interviews(db: AsyncIOMotorDatabase, requirement_id: s
         return doc
 
     changed = False
+    interview_completed_at = None
     for trainer in trainers:
         trainer_id = _clean(trainer.get("trainer_id"))
         trainer_email = _clean(trainer.get("email") or trainer.get("trainer_email")).lower()
@@ -3675,6 +3829,16 @@ async def _sync_scheduled_interviews(db: AsyncIOMotorDatabase, requirement_id: s
             ), None)
         if schedule:
             changed = _apply_interview_schedule(trainer, schedule) or changed
+            if _clean(schedule.get("meet_bot_status")).lower() == "completed":
+                interview_completed_at = schedule.get("meet_bot_left_at") or schedule.get("meet_bot_updated_at")
+
+    if interview_completed_at:
+        doc["interview_status"] = "completed"
+        doc["interview_completed_at"] = interview_completed_at
+        await db["requirements"].update_one(
+            {"requirement_id": requirement_id},
+            {"$set": {"interview_status": "completed", "interview_completed_at": interview_completed_at}},
+        )
 
     if changed:
         doc["updated_at"] = datetime.utcnow()
@@ -5938,49 +6102,6 @@ async def _travel_booking_context(db, requirement_id: str, trainer_id: str):
     return requirement, trainer, logistics
 
 
-async def _notify_travel_booking_agent(task: Dict[str, Any], db) -> Dict[str, str]:
-    """Send a post-approval work order; the agent, not this API, makes the purchase."""
-    admin = await db["admin_settings"].find_one(
-        {"settings_id": "default"}, {"_id": 0, "offlineOperations": 1},
-    ) or {}
-    agent_email = _email_address((admin.get("offlineOperations") or {}).get("travelAgentEmail"))
-    if not agent_email:
-        return {"status": "configuration_needed", "error": "Set the travel-agent email in Offline Operations."}
-    items = []
-    if task.get("ticket_required"):
-        items.append("ticket")
-    if task.get("hotel_required"):
-        items.append("hotel / stay")
-    body = (
-        f"Please arrange {' and '.join(items)} for the selected trainer.\n\n"
-        f"Booking task: {task['booking_task_id']}\nTrainer: {task.get('trainer_name') or 'Selected trainer'}\n"
-        f"Trainer origin: {task.get('trainer_origin') or 'Confirm with trainer'}\n"
-        f"Training dates: {task.get('training_dates') or 'Confirm'}\n"
-        f"Venue: {task.get('venue_address') or 'Confirm'}\nGoogle Maps: {task.get('venue_maps_url') or 'Confirm'}\n\n"
-        f"Client-approved terms: {task.get('client_travel_terms') or 'Confirm'}\n"
-        f"Client authorization: {task.get('client_authorization_text') or 'Confirm'}\n\n"
-        "Confirm the itinerary, traveller details, and approved limit before purchase. After booking, return the booking reference, actual expense, receipt, and ticket/hotel PDF to Clahan."
-    )
-    try:
-        async with httpx.AsyncClient(timeout=30) as client:
-            response = await client.post(f"{EMAIL_SVC}/api/v1/email/send", json={
-                "to": agent_email,
-                "subject": f"Client-authorized travel booking - {task['booking_task_id']}",
-                "body": body,
-                "mail_type": "client_authorized_travel_booking",
-                "requirement_id": task.get("requirement_id"),
-                "trainer_id": task.get("trainer_id"),
-                "idempotency_key": f"travel-booking:{task['booking_task_id']}",
-            })
-        response.raise_for_status()
-        result = response.json() or {}
-        if result.get("success") is not True:
-            raise ValueError("Travel-agent email delivery was not confirmed")
-        return {"status": "sent", "email": agent_email, "email_id": _clean(result.get("email_id"))}
-    except (httpx.HTTPError, ValueError) as exc:
-        return {"status": "send_failed", "error": str(exc)[:500]}
-
-
 @router.post("/logistics/{requirement_id}/{trainer_id}/booking-task")
 async def create_travel_booking_task(
     requirement_id: str,
@@ -6038,7 +6159,7 @@ async def create_travel_booking_task(
             "updated_at": now,
         }},
     )
-    return {"success": True, "booking_task": task, "message": "Booking task is awaiting finance approval; no reservation or payment has been made."}
+    return {"success": True, "booking_task": task, "message": "Client authorization was recorded. Use the Amadeus sandbox flow; live purchases are blocked."}
 
 
 @router.post("/logistics/{requirement_id}/{trainer_id}/booking-task/{booking_task_id}/approve")
@@ -6049,7 +6170,7 @@ async def approve_travel_booking_task(
     payload: ApproveTravelBookingTaskRequest,
     db: AsyncIOMotorDatabase = Depends(get_db),
 ):
-    """Approve a task for a human booker; no supplier or payment API is called."""
+    """Finance review records approval; it never dispatches a live booking work order."""
     approver = _clean(payload.approved_by)
     if not approver:
         raise HTTPException(422, "Finance approver name is required.")
@@ -6066,21 +6187,22 @@ async def approve_travel_booking_task(
         "finance_approval_note": _clean(payload.approval_note)[:2000],
         "finance_approved_at": now, "updated_at": now,
     }
-    task_for_agent = {**task, **update}
-    agent_notification = await _notify_travel_booking_agent(task_for_agent, db)
     update.update({
-        "booking_agent_status": agent_notification["status"],
-        "booking_agent_email": agent_notification.get("email", ""),
-        "booking_agent_email_id": agent_notification.get("email_id", ""),
-        "booking_agent_error": agent_notification.get("error", ""),
+        "booking_agent_status": "live_booking_blocked",
+        "booking_agent_email": "",
+        "booking_agent_email_id": "",
+        "booking_agent_error": "Production purchase integration is not enabled; use sandbox only.",
     })
     await db["travel_booking_tasks"].update_one({"booking_task_id": booking_task_id}, {"$set": update})
     await db["shortlists"].update_one(
         {"requirement_id": requirement_id, "top_trainers.trainer_id": trainer_id},
         {"$set": {"top_trainers.$.post_interview_logistics.booking_status": "ready_to_book", "top_trainers.$.updated_at": now, "updated_at": now}},
     )
-    message = "Finance approved the task. The travel booking agent was notified." if agent_notification["status"] == "sent" else "Finance approved the task. Set the travel-agent email before it can be dispatched."
-    return {"success": True, "booking_task_id": booking_task_id, "status": "ready_to_book", "booking_agent": agent_notification, "message": message}
+    return {
+        "success": True, "booking_task_id": booking_task_id, "status": "ready_to_book",
+        "booking_agent": {"status": "live_booking_blocked"},
+        "message": "Finance approval recorded. Live booking dispatch is blocked; only Amadeus sandbox reservations are available.",
+    }
 
 
 @router.post("/logistics/{requirement_id}/{trainer_id}/booking-task/{booking_task_id}/record-booking")

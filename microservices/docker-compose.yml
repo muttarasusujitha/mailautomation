@@ -6,12 +6,32 @@
 #   docker-compose logs -f        # tail all logs
 ##############################################################################
 
+x-default-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 x-common-env: &common-env
-  MONGODB_URL: mongodb://mongo:27017
+  ENVIRONMENT: ${ENVIRONMENT:-development}
   REDIS_URL: redis://redis:6379
+  AWS_REGION: ${AWS_REGION:-eu-north-1}
+  S3_REGION: ${S3_REGION:-eu-north-1}
+  BEDROCK_REGION: ${BEDROCK_REGION:-eu-north-1}
+  BEDROCK_MODEL_ID: ${BEDROCK_MODEL_ID:-global.openai.gpt-6-luna}
+  CURRICULUM_S3_BUCKET: ${CURRICULUM_S3_BUCKET:-trainersync-toc-datasets-856114195130-eu-north-1}
+  CURRICULUM_S3_KEY: ${CURRICULUM_S3_KEY:-toc-datasets/current.zip}
+  RESUME_S3_BUCKET: ${RESUME_S3_BUCKET:-trainersync-toc-datasets-856114195130-eu-north-1}
+  RESUME_S3_PREFIX: ${RESUME_S3_PREFIX:-resumes}
+  REQUIREMENT_S3_BUCKET: ${REQUIREMENT_S3_BUCKET:-trainersync-toc-datasets-856114195130-eu-north-1}
+  REQUIREMENT_S3_PREFIX: ${REQUIREMENT_S3_PREFIX:-client-requirements}
+  MARKDOWN_S3_BUCKET: ${MARKDOWN_S3_BUCKET:-trainersync-toc-datasets-856114195130-eu-north-1}
+  MARKDOWN_S3_PREFIX: ${MARKDOWN_S3_PREFIX:-markdown}
 
 x-service-defaults: &service-defaults
   restart: unless-stopped
+  init: true
+  logging: *default-logging
   networks:
     - trainersync
   depends_on:
@@ -20,11 +40,57 @@ x-service-defaults: &service-defaults
     redis:
       condition: service_healthy
 
+x-agent-worker: &agent-worker
+  image: trainersync-agent-worker:local
+  build:
+    context: ..
+    dockerfile: microservices/services/agent-worker-service/Dockerfile
+  restart: unless-stopped
+  init: true
+  logging: *default-logging
+  networks:
+    - trainersync
+  depends_on:
+    mongo:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+    core-api:
+      condition: service_healthy
+    intelligence-service:
+      condition: service_healthy
+    scheduler-service:
+      condition: service_healthy
+  expose:
+    - "8010"
+  healthcheck:
+    test: ["CMD", "curl", "-f", "http://localhost:8010/health"]
+    interval: 30s
+    timeout: 10s
+    retries: 3
+    start_period: 15s
+
+x-agent-worker-environment: &agent-worker-environment
+  <<: *common-env
+  PORT: "8010"
+  MONGODB_URL: ${AGENT_WORKER_MONGODB_URL:-${AWS_MONGODB_URL:-${MONGODB_URL:-mongodb://mongo:27017}}}
+  MONGODB_DB_NAME: ${AGENT_WORKER_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}
+  INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
+  INTELLIGENCE_SERVICE_URL: http://intelligence-service:8005
+  SCHEDULER_SERVICE_URL: http://scheduler-service:8007
+  CORE_API_URL: http://core-api:8001
+
 services:
   mongo:
     image: mongo:7.0
     container_name: ts-mongo
     restart: unless-stopped
+    init: true
+    # Keep WiredTiger from consuming most of the EC2 host's RAM. The named
+    # volume stays intact; this only bounds MongoDB's cache and container use.
+    command: ["mongod", "--wiredTigerCacheSizeGB", "1"]
+    mem_limit: 2g
+    logging: *default-logging
     networks:
       - trainersync
     volumes:
@@ -42,6 +108,8 @@ services:
     image: redis:7.2-alpine
     container_name: ts-redis
     restart: unless-stopped
+    init: true
+    logging: *default-logging
     networks:
       - trainersync
     volumes:
@@ -62,7 +130,20 @@ services:
       <<: *common-env
       SERVICE_NAME: auth-service
       PORT: "8008"
-    env_file: .env
+      MONGODB_URL: ${AWS_MONGODB_URL:-${MONGODB_URL:-mongodb://mongo:27017}}
+      MONGODB_DB_NAME: ${MONGODB_DB_NAME:-trainersync}
+      AUTH_MONGODB_URL: ${AUTH_MONGODB_URL:-${AWS_MONGODB_URL:-${MONGODB_URL:-mongodb://mongo:27017}}}
+      AUTH_MONGODB_DB_NAME: ${AUTH_MONGODB_DB_NAME:-trainersync_auth}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
+      SECRET_KEY: ${SECRET_KEY:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      LINKEDIN_CLIENT_ID: ${LINKEDIN_CLIENT_ID:-}
+      LINKEDIN_CLIENT_SECRET: ${LINKEDIN_CLIENT_SECRET:-}
+      LINKEDIN_REDIRECT_URI: ${LINKEDIN_REDIRECT_URI:-}
+      FRONTEND_URL: ${FRONTEND_URL:-https://meetclahan.shop}
+      EMAIL_SERVICE_URL: ${EMAIL_SERVICE_URL:-http://email-service:8002}
+      AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-true}
+      AUTH_SESSION_HOURS: ${AUTH_SESSION_HOURS:-12}
     expose:
       - "8008"
     healthcheck:
@@ -83,7 +164,15 @@ services:
       <<: *common-env
       SERVICE_NAME: core-api
       PORT: "8001"
-    env_file: .env
+      MONGODB_URL: ${CORE_API_MONGODB_URL:-${AWS_MONGODB_URL:-${MONGODB_URL:-mongodb://mongo:27017}}}
+      MONGODB_DB_NAME: ${CORE_API_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
+      AUTH_SERVICE_URL: http://auth-service:8008
+      SECRET_KEY: ${SECRET_KEY:-}
+      SCHEDULER_SERVICE_URL: ${SCHEDULER_SERVICE_URL:-http://scheduler-service:8007}
+      RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:-}
+      RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-}
+      RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET:-}
     expose:
       - "8001"
     healthcheck:
@@ -104,7 +193,69 @@ services:
       <<: *common-env
       SERVICE_NAME: email-service
       PORT: "8002"
-    env_file: .env
+      MONGODB_URL: ${EMAIL_SERVICE_MONGODB_URL:-${AWS_MONGODB_URL:-${MONGODB_URL:-mongodb://mongo:27017}}}
+      MONGODB_DB_NAME: ${EMAIL_SERVICE_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}
+      GMAIL_USER: ${GMAIL_USER:-}
+      GMAIL_APP_PASSWORD: ${GMAIL_APP_PASSWORD:-}
+      GMAIL_PASS: ${GMAIL_PASS:-}
+      GMAIL_FALLBACK_USER: ${GMAIL_FALLBACK_USER:-}
+      GMAIL_FALLBACK_APP_PASSWORD: ${GMAIL_FALLBACK_APP_PASSWORD:-}
+      GMAIL_FALLBACK_PASS: ${GMAIL_FALLBACK_PASS:-}
+      GMAIL_FALLBACK_FROM_NAME: ${GMAIL_FALLBACK_FROM_NAME:-}
+      GMAIL_FALLBACK_FROM_EMAIL: ${GMAIL_FALLBACK_FROM_EMAIL:-}
+      FROM_NAME: ${FROM_NAME:-Clahan Technologies}
+      FROM_EMAIL: ${FROM_EMAIL:-}
+      GOOGLE_TOKEN_FILE: ${GOOGLE_TOKEN_FILE:-config/token.json}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GOOGLE_REDIRECT_URI: ${GOOGLE_REDIRECT_URI:-}
+      GOOGLE_REDIRECT_URI_LOCAL: ${GOOGLE_REDIRECT_URI_LOCAL:-}
+      GOOGLE_CALENDAR_ID: ${GOOGLE_CALENDAR_ID:-primary}
+      GOOGLE_CALENDAR_TIMEZONE: ${GOOGLE_CALENDAR_TIMEZONE:-Asia/Kolkata}
+      GMAIL_PUBSUB_TOPIC: ${GMAIL_PUBSUB_TOPIC:-}
+      FRONTEND_URL: ${FRONTEND_URL:-https://meetclahan.shop}
+      CORE_API_URL: ${CORE_API_URL:-http://core-api:8001}
+      TRAINER_SERVICE_URL: ${TRAINER_SERVICE_URL:-http://trainer-service:8004}
+      NOTIFICATION_SERVICE_URL: ${NOTIFICATION_SERVICE_URL:-http://notification-service:8003}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
+      SMTP_HOST: ${SMTP_HOST:-smtp.gmail.com}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      IMAP_HOST: ${IMAP_HOST:-imap.gmail.com}
+      IMAP_PORT: ${IMAP_PORT:-993}
+      STYLE_IMAP_HOST: ${STYLE_IMAP_HOST:-}
+      STYLE_IMAP_PORT: ${STYLE_IMAP_PORT:-993}
+      STYLE_IMAP_USER: ${STYLE_IMAP_USER:-}
+      STYLE_IMAP_PASSWORD: ${STYLE_IMAP_PASSWORD:-}
+      STYLE_IMAP_FOLDER: ${STYLE_IMAP_FOLDER:-INBOX.Sent}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-z-ai/glm-5.2[im]}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-5.5}
+      OPENAI_API_BASE: ${OPENAI_API_BASE:-}
+      AIMLAPI_API_KEY: ${AIMLAPI_API_KEY:-}
+      AIMLAPI_BASE_URL: ${AIMLAPI_BASE_URL:-https://api.aimlapi.com/v1}
+      AIMLAPI_MODEL: ${AIMLAPI_MODEL:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
+      XAI_API_KEY: ${XAI_API_KEY:-}
+      XAI_MODEL: ${XAI_MODEL:-grok-4.7}
+      CLOUDFLARE_ACCOUNT_ID: ${CLOUDFLARE_ACCOUNT_ID:-}
+      CLOUDFLARE_API_TOKEN: ${CLOUDFLARE_API_TOKEN:-}
+      CLOUDFLARE_MODEL: ${CLOUDFLARE_MODEL:-@cf/meta/llama-3.1-8b-instruct-fp8-fast}
+      CLOUDFLARE_DAILY_REQUEST_LIMIT: ${CLOUDFLARE_DAILY_REQUEST_LIMIT:-20}
+      CLOUDFLARE_MAX_OUTPUT_TOKENS: ${CLOUDFLARE_MAX_OUTPUT_TOKENS:-1000}
+      BEDROCK_MODEL_ID: ${BEDROCK_MODEL_ID:-global.openai.gpt-6-luna}
+      AI_PROVIDER: ${EMAIL_SERVICE_AI_PROVIDER:-ollama}
+      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434/api/generate}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:8b}
+      OLLAMA_EMAIL_TIMEOUT_SECONDS: ${OLLAMA_EMAIL_TIMEOUT_SECONDS:-300}
+      USE_OPENAI_FOR_EMAILS: ${USE_OPENAI_FOR_EMAILS:-false}
+      USE_LLM_FOR_EMAILS: ${USE_LLM_FOR_EMAILS:-false}
+      AUTO_SEND_ENABLED: ${AUTO_SEND_ENABLED:-false}
+      AUTO_SEND_CONFIDENCE_THRESHOLD: ${AUTO_SEND_CONFIDENCE_THRESHOLD:-0.85}
+      AUTO_SEND_RISK_KEYWORDS: ${AUTO_SEND_RISK_KEYWORDS:-payment,payout,refund,charge,transfer,wire,upi,bank account}
+      INBOX_PROCESS_AFTER: ${INBOX_PROCESS_AFTER:-}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-https://meetclahan.shop}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     expose:
@@ -126,7 +277,31 @@ services:
       <<: *common-env
       SERVICE_NAME: notification-service
       PORT: "8003"
-    env_file: .env
+      MONGODB_URL: ${NOTIFICATION_SERVICE_MONGODB_URL:-${AWS_MONGODB_URL:-${MONGODB_URL:-mongodb://mongo:27017}}}
+      MONGODB_DB_NAME: ${NOTIFICATION_SERVICE_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}
+      TWILIO_ACCOUNT_SID: ${TWILIO_ACCOUNT_SID:-}
+      TWILIO_AUTH_TOKEN: ${TWILIO_AUTH_TOKEN:-}
+      TWILIO_WEBHOOK_BASE_URL: ${TWILIO_WEBHOOK_BASE_URL:-}
+      TWILIO_WHATSAPP_FROM: ${TWILIO_WHATSAPP_FROM:-}
+      AISENSY_API_KEY: ${AISENSY_API_KEY:-}
+      AISENSY_CAMPAIGN_NAME: ${AISENSY_CAMPAIGN_NAME:-}
+      AISENSY_SOURCE: ${AISENSY_SOURCE:-TrainerSync}
+      AISENSY_TEMPLATE_PARAM_FIELDS: ${AISENSY_TEMPLATE_PARAM_FIELDS:-message}
+      AISENSY_TAGS: ${AISENSY_TAGS:-trainersync}
+      META_WHATSAPP_PHONE_NUMBER_ID: ${META_WHATSAPP_PHONE_NUMBER_ID:-}
+      META_WHATSAPP_ACCESS_TOKEN: ${META_WHATSAPP_ACCESS_TOKEN:-}
+      META_WHATSAPP_TEMPLATE_NAME: ${META_WHATSAPP_TEMPLATE_NAME:-}
+      META_WHATSAPP_GROUP_INVITE_TEMPLATE_NAME: ${META_WHATSAPP_GROUP_INVITE_TEMPLATE_NAME:-}
+      META_WHATSAPP_LANGUAGE_CODE: ${META_WHATSAPP_LANGUAGE_CODE:-en_US}
+      META_GRAPH_API_VERSION: ${META_GRAPH_API_VERSION:-v23.0}
+      META_WEBHOOK_VERIFY_TOKEN: ${META_WEBHOOK_VERIFY_TOKEN:-}
+      META_APP_SECRET: ${META_APP_SECRET:-}
+      TEAMS_WEBHOOK_URL: ${TEAMS_WEBHOOK_URL:-}
+      FRONTEND_URL: ${FRONTEND_URL:-https://meetclahan.shop}
+      WHATSAPP_PROVIDER: ${WHATSAPP_PROVIDER:-twilio}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
+      VENDOR_WHATSAPP_NUMBER: ${VENDOR_WHATSAPP_NUMBER:-}
+      DEFAULT_COUNTRY_CODE: ${DEFAULT_COUNTRY_CODE:-+91}
     expose:
       - "8003"
     healthcheck:
@@ -147,7 +322,38 @@ services:
       <<: *common-env
       SERVICE_NAME: trainer-service
       PORT: "8004"
-    env_file: .env
+      MONGODB_URL: ${TRAINER_SERVICE_MONGODB_URL:-${AWS_MONGODB_URL:-${MONGODB_URL:-mongodb://mongo:27017}}}
+      MONGODB_DB_NAME: ${TRAINER_SERVICE_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}
+      DOCUMENT_SERVICE_URL: ${DOCUMENT_SERVICE_URL:-http://document-service:8006}
+      EMAIL_SERVICE_URL: ${EMAIL_SERVICE_URL:-http://email-service:8002}
+      NOTIFICATION_SERVICE_URL: ${NOTIFICATION_SERVICE_URL:-http://notification-service:8003}
+      CORE_API_URL: ${CORE_API_URL:-http://core-api:8001}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
+      AUTH_SERVICE_URL: http://auth-service:8008
+      AMADEUS_CLIENT_ID: ${AMADEUS_CLIENT_ID:-}
+      AMADEUS_CLIENT_SECRET: ${AMADEUS_CLIENT_SECRET:-}
+      AMADEUS_API_BASE_URL: ${AMADEUS_API_BASE_URL:-https://test.api.amadeus.com}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-}
+      XAI_API_KEY: ${XAI_API_KEY:-}
+      XAI_MODEL: ${XAI_MODEL:-grok-4.7}
+      CLOUDFLARE_ACCOUNT_ID: ${CLOUDFLARE_ACCOUNT_ID:-}
+      CLOUDFLARE_API_TOKEN: ${CLOUDFLARE_API_TOKEN:-}
+      CLOUDFLARE_MODEL: ${CLOUDFLARE_MODEL:-@cf/meta/llama-3.1-8b-instruct-fp8-fast}
+      CLOUDFLARE_DAILY_REQUEST_LIMIT: ${CLOUDFLARE_DAILY_REQUEST_LIMIT:-20}
+      CLOUDFLARE_MAX_OUTPUT_TOKENS: ${CLOUDFLARE_MAX_OUTPUT_TOKENS:-5000}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-}
+      OPENAI_API_BASE: ${OPENAI_API_BASE:-}
+      AIMLAPI_API_KEY: ${AIMLAPI_API_KEY:-}
+      AIMLAPI_BASE_URL: ${AIMLAPI_BASE_URL:-https://api.aimlapi.com/v1}
+      AIMLAPI_MODEL: ${AIMLAPI_MODEL:-}
+      TOC_EMBEDDING_MODEL: ${TOC_EMBEDDING_MODEL:-text-embedding-3-small}
+      AI_PROVIDER: ${TRAINER_SERVICE_AI_PROVIDER:-ollama}
+      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434/api/generate}
+      OLLAMA_MODEL: ${TRAINER_SERVICE_OLLAMA_MODEL:-${OLLAMA_MODEL:-qwen3:8b}}
+      OLLAMA_TOC_TIMEOUT_SECONDS: ${OLLAMA_TOC_TIMEOUT_SECONDS:-300}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     expose:
@@ -162,22 +368,49 @@ services:
   intelligence-service:
     container_name: ts-intelligence-service
     image: ${INTELLIGENCE_IMAGE:-ghcr.io/muttarasusujitha/trainersync/intelligence-service:latest}
+    build:
+      context: ..
+      dockerfile: microservices/services/intelligence-service/Dockerfile
     <<: *service-defaults
     environment:
       <<: *common-env
       SERVICE_NAME: intelligence-service
       PORT: "8005"
+      MONGODB_URL: ${INTELLIGENCE_SERVICE_MONGODB_URL:-${AWS_MONGODB_URL:-${MONGODB_URL:-mongodb://mongo:27017}}}
+      MONGODB_DB_NAME: ${INTELLIGENCE_SERVICE_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-}
+      XAI_API_KEY: ${XAI_API_KEY:-}
+      XAI_MODEL: ${XAI_MODEL:-grok-4.7}
+      BEDROCK_MODEL_ID: ${BEDROCK_MODEL_ID:-global.openai.gpt-6-luna}
+      AI_PROVIDER: ${TRAINER_SERVICE_AI_PROVIDER:-ollama}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-}
+      OPENAI_API_BASE: ${OPENAI_API_BASE:-}
+      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434/api/generate}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:8b}
+      OLLAMA_BINARY: ${OLLAMA_BINARY:-ollama}
+      OLLAMA_SONNET_MODEL: ${OLLAMA_SONNET_MODEL:-}
+      PROXYCURL_API_KEY: ${PROXYCURL_API_KEY:-}
+      SERPER_API_KEY: ${SERPER_API_KEY:-}
+      TAVILY_API_KEY: ${TAVILY_API_KEY:-}
+      TAVILY_API_URL: ${TAVILY_API_URL:-https://api.tavily.dev}
+      TAVILY_SEARCH_DEPTH: ${TAVILY_SEARCH_DEPTH:-basic}
+      LINKEDIN_BOT_ENABLED: ${LINKEDIN_BOT_ENABLED:-false}
+      LINKEDIN_RATE_LIMIT_PAUSE_HOURS: ${LINKEDIN_RATE_LIMIT_PAUSE_HOURS:-24}
+      LINKEDIN_PAGE_DELAY_SECONDS: ${LINKEDIN_PAGE_DELAY_SECONDS:-5}
+      TRAINER_FINDER_ENABLED: ${TRAINER_FINDER_ENABLED:-true}
+      TRAINER_FINDER_BUDGET_SECONDS: ${TRAINER_FINDER_BUDGET_SECONDS:-180}
+      TRAINER_FINDER_ENGINES: ${TRAINER_FINDER_ENGINES:-}
+      TRAINER_FINDER_BROWSER: ${TRAINER_FINDER_BROWSER:-true}
+      CLIENT_POST_MAX_AGE: ${CLIENT_POST_MAX_AGE:-month}
       LINKEDIN_BOT_PROFILE_PATH: /data/linkedin-bot-profile
-    env_file: .env
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
       - linkedin_bot_profile:/data/linkedin-bot-profile
-      - ./services/intelligence-service/app/routes/trainer_profile_leads.py:/app/app/routes/trainer_profile_leads.py:ro
-      - ./services/intelligence-service/app/routes/free_search.py:/app/app/routes/free_search.py:ro
-      - ./services/intelligence-service/app/clients/public_search.py:/app/app/clients/public_search.py:ro
-      - ./services/intelligence-service/app/clients/naukri_public_search.py:/app/app/clients/naukri_public_search.py:ro
-      - ./services/intelligence-service/app/config.py:/app/app/config.py:ro
     shm_size: "1gb"
     expose:
       - "8005"
@@ -196,7 +429,16 @@ services:
       <<: *common-env
       SERVICE_NAME: document-service
       PORT: "8006"
-    env_file: .env
+      MONGODB_URL: ${DOCUMENT_SERVICE_MONGODB_URL:-${AWS_MONGODB_URL:-${MONGODB_URL:-mongodb://mongo:27017}}}
+      MONGODB_DB_NAME: ${DOCUMENT_SERVICE_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-}
+      XAI_API_KEY: ${XAI_API_KEY:-}
+      XAI_MODEL: ${XAI_MODEL:-grok-4.7}
+      AI_PROVIDER: ${AI_PROVIDER:-openai}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-}
+      MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-10485760}
     expose:
       - "8006"
     healthcheck:
@@ -217,12 +459,28 @@ services:
       <<: *common-env
       SERVICE_NAME: scheduler-service
       PORT: "8007"
+      MONGODB_URL: ${SCHEDULER_SERVICE_MONGODB_URL:-${AWS_MONGODB_URL:-${MONGODB_URL:-mongodb://mongo:27017}}}
+      MONGODB_DB_NAME: ${SCHEDULER_SERVICE_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}
       CELERY_BROKER_URL: redis://redis:6379/0
       CELERY_RESULT_BACKEND: redis://redis:6379/1
       EMAIL_SERVICE_URL: http://email-service:8002
       TRAINER_SERVICE_URL: http://trainer-service:8004
       NOTIFICATION_SERVICE_URL: http://notification-service:8003
-    env_file: .env
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
+      CORE_API_URL: ${CORE_API_URL:-http://core-api:8001}
+      CLAHAN_NOTIFICATION_EMAIL: ${CLAHAN_NOTIFICATION_EMAIL:-sujithaofficial784@gmail.com}
+      INTERVIEW_NO_SHOW_MINUTES_AFTER: ${INTERVIEW_NO_SHOW_MINUTES_AFTER:-10}
+      INTERVIEW_REMINDER_HOURS_BEFORE: ${INTERVIEW_REMINDER_HOURS_BEFORE:-1}
+      AGENT_CLIENT_REQUIREMENT_URL: http://client-requirement-agent:8010
+      AGENT_TRAINER_MATCHING_URL: http://trainer-matching-agent:8010
+      AGENT_OUTREACH_URL: http://outreach-agent:8010
+      AGENT_COMMERCIAL_URL: http://commercial-agent:8010
+      AGENT_INTERVIEW_SCHEDULING_URL: http://interview-scheduling-agent:8010
+      AGENT_EXCEPTION_REVIEW_URL: http://exception-review-agent:8010
+      AGENT_CURRICULUM_TOC_URL: http://curriculum-toc-agent:8010
+      AGENT_RESUME_EVIDENCE_URL: http://resume-evidence-agent:8010
+      AGENT_TRAVEL_LOGISTICS_URL: http://travel-logistics-agent:8010
+      AGENT_PAYMENT_CONTROL_URL: http://payment-control-agent:8010
     expose:
       - "8007"
     healthcheck:
@@ -232,6 +490,76 @@ services:
       retries: 3
       start_period: 10s
 
+  client-requirement-agent:
+    <<: *agent-worker
+    environment:
+      <<: *agent-worker-environment
+      SERVICE_NAME: client-requirement-agent
+      AGENT_ROLE: client_requirement_agent
+
+  trainer-matching-agent:
+    <<: *agent-worker
+    environment:
+      <<: *agent-worker-environment
+      SERVICE_NAME: trainer-matching-agent
+      AGENT_ROLE: trainer_matching_agent
+
+  outreach-agent:
+    <<: *agent-worker
+    environment:
+      <<: *agent-worker-environment
+      SERVICE_NAME: outreach-agent
+      AGENT_ROLE: outreach_agent
+
+  commercial-agent:
+    <<: *agent-worker
+    environment:
+      <<: *agent-worker-environment
+      SERVICE_NAME: commercial-agent
+      AGENT_ROLE: commercial_agent
+
+  interview-scheduling-agent:
+    <<: *agent-worker
+    environment:
+      <<: *agent-worker-environment
+      SERVICE_NAME: interview-scheduling-agent
+      AGENT_ROLE: interview_scheduling_agent
+
+  exception-review-agent:
+    <<: *agent-worker
+    environment:
+      <<: *agent-worker-environment
+      SERVICE_NAME: exception-review-agent
+      AGENT_ROLE: exception_review_agent
+
+  curriculum-toc-agent:
+    <<: *agent-worker
+    environment:
+      <<: *agent-worker-environment
+      SERVICE_NAME: curriculum-toc-agent
+      AGENT_ROLE: curriculum_toc_agent
+
+  resume-evidence-agent:
+    <<: *agent-worker
+    environment:
+      <<: *agent-worker-environment
+      SERVICE_NAME: resume-evidence-agent
+      AGENT_ROLE: resume_evidence_agent
+
+  travel-logistics-agent:
+    <<: *agent-worker
+    environment:
+      <<: *agent-worker-environment
+      SERVICE_NAME: travel-logistics-agent
+      AGENT_ROLE: travel_logistics_agent
+
+  payment-control-agent:
+    <<: *agent-worker
+    environment:
+      <<: *agent-worker-environment
+      SERVICE_NAME: payment-control-agent
+      AGENT_ROLE: payment_control_agent
+
   celery-worker:
     container_name: ts-celery-worker
     image: trainersync-scheduler-service:local
@@ -239,14 +567,30 @@ services:
     <<: *service-defaults
     environment:
       <<: *common-env
+      MONGODB_URL: ${SCHEDULER_SERVICE_MONGODB_URL:-${AWS_MONGODB_URL:-${MONGODB_URL:-mongodb://mongo:27017}}}
+      MONGODB_DB_NAME: ${SCHEDULER_SERVICE_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}
       CELERY_BROKER_URL: redis://redis:6379/0
       CELERY_RESULT_BACKEND: redis://redis:6379/1
       EMAIL_SERVICE_URL: http://email-service:8002
       TRAINER_SERVICE_URL: http://trainer-service:8004
       NOTIFICATION_SERVICE_URL: http://notification-service:8003
-    env_file: .env
+      AGENT_CLIENT_REQUIREMENT_URL: http://client-requirement-agent:8010
+      AGENT_TRAINER_MATCHING_URL: http://trainer-matching-agent:8010
+      AGENT_OUTREACH_URL: http://outreach-agent:8010
+      AGENT_COMMERCIAL_URL: http://commercial-agent:8010
+      AGENT_INTERVIEW_SCHEDULING_URL: http://interview-scheduling-agent:8010
+      AGENT_EXCEPTION_REVIEW_URL: http://exception-review-agent:8010
+      AGENT_CURRICULUM_TOC_URL: http://curriculum-toc-agent:8010
+      AGENT_RESUME_EVIDENCE_URL: http://resume-evidence-agent:8010
+      AGENT_TRAVEL_LOGISTICS_URL: http://travel-logistics-agent:8010
+      AGENT_PAYMENT_CONTROL_URL: http://payment-control-agent:8010
+      CORE_API_URL: http://core-api:8001
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
+      CLAHAN_NOTIFICATION_EMAIL: ${CLAHAN_NOTIFICATION_EMAIL:-sujithaofficial784@gmail.com}
+      INTERVIEW_NO_SHOW_MINUTES_AFTER: ${INTERVIEW_NO_SHOW_MINUTES_AFTER:-10}
+      INTERVIEW_REMINDER_HOURS_BEFORE: ${INTERVIEW_REMINDER_HOURS_BEFORE:-1}
     healthcheck:
-      test: ["CMD-SHELL", "python -c \"import sys; sys.exit(0 if b'celery' in open('/proc/1/cmdline','rb').read() and b'worker' in open('/proc/1/cmdline','rb').read() else 1)\""]
+      test: ["CMD", "python", "-c", "import glob, os, sys; tokens=(b'celery', b'worker'); paths=glob.glob('/proc/[0-9]*/cmdline'); ok=any(all(token in open(path,'rb').read() for token in tokens) for path in paths if int(path.split('/')[2]) not in (1, os.getpid())); sys.exit(0 if ok else 1)"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -262,6 +606,26 @@ services:
         condition: service_healthy
       notification-service:
         condition: service_healthy
+      client-requirement-agent:
+        condition: service_healthy
+      trainer-matching-agent:
+        condition: service_healthy
+      outreach-agent:
+        condition: service_healthy
+      commercial-agent:
+        condition: service_healthy
+      interview-scheduling-agent:
+        condition: service_healthy
+      exception-review-agent:
+        condition: service_healthy
+      curriculum-toc-agent:
+        condition: service_healthy
+      resume-evidence-agent:
+        condition: service_healthy
+      travel-logistics-agent:
+        condition: service_healthy
+      payment-control-agent:
+        condition: service_healthy
 
   celery-beat:
     container_name: ts-celery-beat
@@ -270,13 +634,26 @@ services:
     <<: *service-defaults
     environment:
       <<: *common-env
+      MONGODB_URL: ${SCHEDULER_SERVICE_MONGODB_URL:-${AWS_MONGODB_URL:-${MONGODB_URL:-mongodb://mongo:27017}}}
+      MONGODB_DB_NAME: ${SCHEDULER_SERVICE_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}
       CELERY_BROKER_URL: redis://redis:6379/0
       CELERY_RESULT_BACKEND: redis://redis:6379/1
-    env_file: .env
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
+      CORE_API_URL: http://core-api:8001
+      AGENT_CLIENT_REQUIREMENT_URL: http://client-requirement-agent:8010
+      AGENT_TRAINER_MATCHING_URL: http://trainer-matching-agent:8010
+      AGENT_OUTREACH_URL: http://outreach-agent:8010
+      AGENT_COMMERCIAL_URL: http://commercial-agent:8010
+      AGENT_INTERVIEW_SCHEDULING_URL: http://interview-scheduling-agent:8010
+      AGENT_EXCEPTION_REVIEW_URL: http://exception-review-agent:8010
+      AGENT_CURRICULUM_TOC_URL: http://curriculum-toc-agent:8010
+      AGENT_RESUME_EVIDENCE_URL: http://resume-evidence-agent:8010
+      AGENT_TRAVEL_LOGISTICS_URL: http://travel-logistics-agent:8010
+      AGENT_PAYMENT_CONTROL_URL: http://payment-control-agent:8010
     volumes:
       - celery_beat_data:/app/celerybeat-schedule
     healthcheck:
-      test: ["CMD-SHELL", "python -c \"import sys; sys.exit(0 if b'celery' in open('/proc/1/cmdline','rb').read() and b'beat' in open('/proc/1/cmdline','rb').read() else 1)\""]
+      test: ["CMD", "python", "-c", "import glob, os, sys; tokens=(b'celery', b'beat'); paths=glob.glob('/proc/[0-9]*/cmdline'); ok=any(all(token in open(path,'rb').read() for token in tokens) for path in paths if int(path.split('/')[2]) not in (1, os.getpid())); sys.exit(0 if ok else 1)"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -292,12 +669,31 @@ services:
       dockerfile: microservices/services/meet-bot-service/Dockerfile
     image: trainersync/meet-bot-service:local
     restart: unless-stopped
+    init: true
+    logging: *default-logging
     networks:
       - trainersync
     environment:
       <<: *common-env
+      MONGODB_URL: ${MEET_BOT_SERVICE_MONGODB_URL:-${AWS_MONGODB_URL:-${MONGODB_URL:-mongodb://mongo:27017}}}
+      MONGODB_DB_NAME: ${MEET_BOT_SERVICE_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}
       MEET_BOT_PROFILE_PATH: /data/chrome-profile
-    env_file: .env
+      MEET_BOT_ENABLED: ${MEET_BOT_ENABLED:-false}
+      MEET_BOT_JOIN_MINUTES_BEFORE: ${MEET_BOT_JOIN_MINUTES_BEFORE:-3}
+      MEET_BOT_DEFAULT_DURATION_MINUTES: ${MEET_BOT_DEFAULT_DURATION_MINUTES:-60}
+      MEET_BOT_LEAVE_MINUTES_AFTER: ${MEET_BOT_LEAVE_MINUTES_AFTER:-10}
+      MEET_BOT_AUTO_ADMIT: ${MEET_BOT_AUTO_ADMIT:-false}
+      MEET_BOT_HEADLESS: ${MEET_BOT_HEADLESS:-false}
+      MEET_BOT_POLL_SECONDS: ${MEET_BOT_POLL_SECONDS:-20}
+      MEET_BOT_HEALTH_PORT: ${MEET_BOT_HEALTH_PORT:-8010}
+      MEET_BOT_ALLOWED_HOSTS: ${MEET_BOT_ALLOWED_HOSTS:-meet.google.com}
+      MEET_BOT_MAX_ATTEMPTS: ${MEET_BOT_MAX_ATTEMPTS:-3}
+      MEET_BOT_MAX_CONCURRENT_MEETINGS: ${MEET_BOT_MAX_CONCURRENT_MEETINGS:-4}
+      MEET_BOT_WELCOME_ENABLED: ${MEET_BOT_WELCOME_ENABLED:-true}
+      MEET_BOT_VOICE: ${MEET_BOT_VOICE:-en-IN-NeerjaNeural}
+      MEET_BOT_VOICE_RATE: ${MEET_BOT_VOICE_RATE:--8%}
+      MEET_BOT_VOICE_VOLUME: ${MEET_BOT_VOICE_VOLUME:--10%}
+      MEET_BOT_DISPLAY_NAME: ${MEET_BOT_DISPLAY_NAME:-Clahan Technologies}
     volumes:
       - meet_bot_profile:/data/chrome-profile
     shm_size: "1gb"
@@ -312,6 +708,8 @@ services:
       context: ..
       dockerfile: microservices/gateway/Dockerfile
     restart: unless-stopped
+    init: true
+    logging: *default-logging
     volumes:
       - ./gateway/nginx.conf:/etc/nginx/nginx.conf:ro
       - /etc/letsencrypt:/etc/letsencrypt:ro
@@ -321,7 +719,6 @@ services:
     ports:
       - "80:80"
       - "443:443"
-      - "8000:80"
     depends_on:
       auth-service:
         condition: service_healthy

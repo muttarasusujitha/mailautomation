@@ -8,19 +8,14 @@ import { useNavigate } from 'react-router-dom'
 import BrandMark from '../components/BrandMark'
 import {
   ArrowRight, CheckCircle, Play,
-  Brain, Mail, MessageSquare,
-  Shield, ChevronRight,
+  Brain,
   Filter, Send, Calendar, Sparkles,
   Inbox, FileText, UserCheck, PhoneCall,
-  Bell, Search,
   RefreshCw, Layers,
-  AlertCircle,
-  Cpu,
-  MailCheck, MailOpen, Reply,
+  MailCheck, Reply,
   Award, Repeat2,
-  BotMessageSquare,
-  SquareKanban, Webhook, CloudCog,
-  LayoutDashboard, Linkedin, Video
+  SquareKanban,
+  LayoutDashboard
 } from 'lucide-react'
 
 // ─── Design Tokens ───────────────────────────────────────────
@@ -1203,30 +1198,7 @@ FeatureCard.propTypes = {
 }
 
 // ─── Integration logos ────────────────────────────────────────
-const INTEGRATIONS = [
-  { icon: Linkedin,      name: 'LinkedIn',          shortName: 'LinkedIn',    desc: 'Professional network search and trainer sourcing.',                                                  status: 'Connected', metric: 'Trainer sourcing', color: '#0A66C2', bg: '#E8F3FC' },
-  { icon: Mail,          name: 'Gmail',             shortName: 'Gmail',       desc: 'Two inboxes for client requests and trainer outreach, with reply sync into threads.',             status: 'Connected', metric: 'SMTP + inbox watch', color: T.brand,  bg: T.brandLight },
-  { icon: MessageSquare, name: 'Twilio WhatsApp',   shortName: 'WhatsApp',    desc: 'Parallel trainer messages, delivery tracking, sandbox testing, and reply capture.',               status: 'Live',      metric: 'Email + WhatsApp', color: T.green,  bg: T.greenLight },
-  { icon: Bell,          name: 'Microsoft Teams',   shortName: 'Teams',       desc: 'Webhook alerts for trainer replies, failed sends, pipeline movement, and ops attention.',          status: 'Alerts',    metric: 'Channel alerts', color: T.violet, bg: T.violetLight },
-  { icon: Brain,         name: 'Gemini AI',         shortName: 'Gemini AI',   desc: 'Resume parsing, smart email text, incomplete reply checks, and requirement extraction.',          status: 'AI Core',   metric: 'Text generation', color: T.amber,  bg: T.amberLight },
-  { icon: Calendar,      name: 'Google Calendar',   shortName: 'Calendar',    desc: 'Interview slot booking, schedule confirmation, reminders, and meeting context.',                  status: 'Ready',     metric: 'Interview flow', color: T.sky,    bg: T.skyLight },
-  { icon: Video,         name: 'Google Meet',       shortName: 'Google Meet', desc: 'Automatic interview meeting links and trainer invitations.',                                          status: 'Ready',     metric: 'Video interviews', color: '#00897B', bg: '#E0F7F4' },
-  { icon: CloudCog,      name: 'Google Cloud',      shortName: 'Cloud',       desc: 'Gmail Pub/Sub watch, storage, background services, and monthly cost visibility.',                  status: 'Synced',    metric: 'Pub/Sub + costs', color: T.teal,   bg: T.tealLight },
-]
 
-const INTEGRATION_FLOW = []
-const INTEGRATION_LOGS = []
-
-const _INTEGRATION_NODE_POSITIONS = [
-  { x: '50%', y: '10%', z: '82px', scale: '1', angle: '-90deg', len: '205px' },
-  { x: '83%', y: '28%', z: '58px', scale: '1', angle: '-30deg', len: '255px' },
-  { x: '83%', y: '72%', z: '28px', scale: '1', angle: '32deg',  len: '245px' },
-  { x: '50%', y: '90%', z: '10px', scale: '1', angle: '90deg',  len: '210px' },
-  { x: '17%', y: '72%', z: '28px', scale: '1', angle: '148deg', len: '245px' },
-  { x: '17%', y: '28%', z: '58px', scale: '1', angle: '210deg', len: '255px' },
-]
-
-// Live automation flow ticker removed for reduced UI
 
 // ─── Workflow Flow ────────────────────────────────────────────
 const WORKFLOW = [
@@ -1239,136 +1211,7 @@ const WORKFLOW = [
   { icon: CheckCircle, label: 'Confirmed',      color: T.green,  desc: 'Training confirmation' },
 ]
 
-const WORKFLOW_CONVERSATIONS = [
-  {
-    from: 'Client',
-    badge: 'Email parsed',
-    avatar: 'CL',
-    color: T.orange,
-    text: 'Need a Data Engineering trainer for 3 days. Mode: hybrid. Please share profiles with availability and commercials.',
-    action: 'Requirement created in AI Pipeline',
-  },
-  {
-    from: 'Trainer',
-    badge: 'Reply detected',
-    avatar: 'TR',
-    color: T.teal,
-    text: 'I am interested. Available slots: 05-06-2026 11:00 AM, 10-06-2026 4:00 PM, 15-06-2026 10:00 AM IST.',
-    action: 'Slots extracted and sent to client',
-  },
-  {
-    from: 'TrainerSync AI',
-    badge: 'Auto action',
-    avatar: 'AI',
-    color: T.brand,
-    text: 'Client selected the first slot. Calendar invite, interview link, trainer mail, and client confirmation are prepared.',
-    action: 'Interview scheduled, status updated',
-  },
-]
-
-// ─── Mock Dashboard Preview ───────────────────────────────────
-const TRAINER_ROWS = [
-  { name: 'Arjun Singh',  skill: 'React.js / Node',  loc: 'Bangalore', score: 96, status: 'Interested',  email: true,  wa: true  },
-  { name: 'Priya Menon',  skill: 'SAP FICO',          loc: 'Hyderabad', score: 91, status: 'Interview',   email: true,  wa: true  },
-  { name: 'Rahul Dev',    skill: 'DevOps / AWS',      loc: 'Pune',      score: 88, status: 'Replied',     email: true,  wa: false },
-  { name: 'Sneha Iyer',   skill: 'Python / ML',       loc: 'Chennai',   score: 85, status: 'Pending',     email: true,  wa: true  },
-  { name: 'Vikram Nair',  skill: 'Java Spring Boot',  loc: 'Mumbai',    score: 82, status: 'No Reply',    email: false, wa: false },
-]
-
-function DashboardPreview() {
-  return (
-    <div style={{ background: T.surface, border: `1px solid ${T.border}`, borderRadius: 16, overflow: 'hidden', boxShadow: T.shadowXl }}>
-      {/* Title bar */}
-      <div style={{ padding: '11px 16px', background: T.bg, borderBottom: `1px solid ${T.border}`, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <div style={{ display: 'flex', gap: 5 }}>
-          {['#FF5F57','#FFBD2E','#28C840'].map((c) => <div key={c} style={{ width:10,height:10,borderRadius:'50%',background:c }} />)}
-        </div>
-        <span style={{ fontSize: 12, fontWeight: 600, color: T.textMuted }} className="mono">trainersync — shortlist view</span>
-        <div style={{ width: 10 }} />
-      </div>
-
-      {/* Toolbar */}
-      <div style={{ padding: '10px 16px', borderBottom: `1px solid ${T.borderLight}`, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, background: T.bg, border: `1px solid ${T.border}`, borderRadius: 6, padding: '5px 10px', flex: 1, maxWidth: 200 }}>
-          <Search size={12} color={T.textMuted} />
-          <span style={{ fontSize: 12, color: T.textMuted }}>Search trainers...</span>
-        </div>
-        <div style={{ display: 'flex', gap: 6 }}>
-          <button style={{ fontSize: 11, fontWeight: 600, color: T.brand, background: T.brandLight, border: `1px solid ${T.brand}20`, borderRadius: 6, padding: '5px 10px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4 }}>
-            <Brain size={11}/> Run AI Match
-          </button>
-          <button style={{ fontSize: 11, fontWeight: 600, color: T.textSecondary, background: T.surface, border: `1px solid ${T.border}`, borderRadius: 6, padding: '5px 10px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4 }}>
-            <Send size={11}/> Send Emails
-          </button>
-        </div>
-      </div>
-
-      <div style={{ overflowX: 'auto' }}>
-      {/* Table header */}
-      <div style={{ minWidth: 620, display: 'grid', gridTemplateColumns: '1fr 90px 70px 90px 60px 60px', gap: 0, padding: '7px 16px', borderBottom: `1px solid ${T.borderLight}` }}>
-        {['Trainer', 'Location', 'Score', 'Status', 'Email', 'WA'].map((h, i) => (
-          <span key={h} style={{ fontSize: 11, fontWeight: 700, color: T.textMuted, textTransform: 'uppercase', letterSpacing: '0.04em', textAlign: i > 1 ? 'center' : 'left' }}>{h}</span>
-        ))}
-      </div>
-
-      {/* Rows */}
-      {TRAINER_ROWS.map(t => (
-        <button key={`trainer-${t.name}`} style={{ minWidth: 620, display: 'grid', gridTemplateColumns: '1fr 90px 70px 90px 60px 60px', gap: 0, padding: '9px 16px', borderBottom: `1px solid ${T.borderLight}`, transition: 'background 0.12s', cursor: 'pointer', alignItems: 'center', background: 'transparent', border: 'none', width: '100%', textAlign: 'left' }}
-          onMouseEnter={e => e.currentTarget.style.background = T.bg}
-          onMouseLeave={e => e.currentTarget.style.background = 'transparent'}>
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <div style={{ width: 28, height: 28, borderRadius: 8, background: `${T.brand}18`, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, fontWeight: 700, color: T.brand, flexShrink: 0 }}>{t.name[0]}</div>
-              <div style={{ minWidth: 0 }}>
-                <div style={{ fontSize: 12.5, fontWeight: 600, color: T.textPrimary, whiteSpace: 'nowrap' }}>{t.name}</div>
-                <div style={{ fontSize: 10.5, color: T.textMuted, whiteSpace: 'nowrap' }}>{t.skill}</div>
-              </div>
-            </div>
-          </div>
-          <div style={{ fontSize: 11.5, color: T.textSecondary, textAlign: 'center' }}>{t.loc}</div>
-          <div style={{ textAlign: 'center' }}>
-            {(() => {
-              let scoreColor
-              if (t.score >= 90) {
-                scoreColor = T.green
-              } else if (t.score >= 80) {
-                scoreColor = T.brand
-              } else {
-                scoreColor = T.amber
-              }
-              return <span style={{ fontSize: 13, fontWeight: 700, color: scoreColor }} className="mono">{t.score}%</span>
-            })()}
-          </div>
-          <div style={{ textAlign: 'center' }}><StatusBadge status={t.status} /></div>
-          <div style={{ textAlign: 'center' }}>
-            <span style={{ fontSize: 13 }}>{t.email ? '✅' : '—'}</span>
-          </div>
-          <div style={{ textAlign: 'center' }}>
-            <span style={{ fontSize: 13 }}>{t.wa ? '✅' : '—'}</span>
-          </div>
-        </button>
-      ))}
-      </div>
-
-      {/* Footer */}
-      <div style={{ padding: '8px 16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: T.bg }}>
-        <span style={{ fontSize: 11, color: T.textMuted }}>Showing 5 of 14 matched trainers</span>
-        <button style={{ fontSize: 11, fontWeight: 600, color: T.brand, background: 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 3 }}>
-          View all <ChevronRight size={11} />
-        </button>
-      </div>
-    </div>
-  )
-}
-
-// ─── Client Inbox Preview ─────────────────────────────────────
 function HeroImagePanel() {
-  const cards = [
-    { icon: Inbox, label: 'Client request parsed', value: 'AWS - 3 days', color: T.orange, bg: T.orangeLight },
-    { icon: Brain, label: 'AI shortlist ready', value: '14 trainer matches', color: T.brand, bg: T.brandLight },
-    { icon: CheckCircle, label: 'Pipeline active', value: 'Email + WhatsApp', color: T.green, bg: T.greenLight },
-  ]
-
   return (
     <div className="hero-image-panel" style={{
       position: 'relative',
@@ -1398,216 +1241,7 @@ function HeroImagePanel() {
         inset: 0,
         background: 'linear-gradient(90deg, rgba(255,255,255,0.58), rgba(235,244,255,0.12) 44%, rgba(226,239,255,0.62)), linear-gradient(0deg, rgba(255,255,255,0.82), rgba(255,255,255,0.02) 48%, rgba(219,234,254,0.38))',
       }} />
-
-      <div style={{
-        position: 'absolute',
-        left: 22,
-        right: 22,
-        bottom: 22,
-        display: 'grid',
-        gap: 10,
-      }}>
-        {cards.map((card, i) => {
-          let widthPercent, marginLeftVal
-          if (i === 1) {
-            widthPercent = '88%'
-            marginLeftVal = 'auto'
-          } else if (i === 2) {
-            widthPercent = '76%'
-            marginLeftVal = 0
-          } else {
-            widthPercent = '82%'
-            marginLeftVal = 0
-          }
-          return (
-          <div
-            key={card.label}
-            className="fade-up"
-            style={{
-              animationDelay: `${0.14 + i * 0.06}s`,
-              width: widthPercent,
-              marginLeft: marginLeftVal,
-              borderRadius: 16,
-              border: '1px solid rgba(255,255,255,0.22)',
-              background: 'rgba(255,255,255,0.9)',
-              boxShadow: '0 18px 48px rgba(0,0,0,0.22)',
-              backdropFilter: 'blur(14px)',
-              padding: '13px 15px',
-              display: 'grid',
-              gridTemplateColumns: '42px 1fr',
-              gap: 11,
-              alignItems: 'center',
-            }}
-          >
-            <span style={{
-              width: 42,
-              height: 42,
-              borderRadius: 13,
-              background: card.bg,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}>
-              <card.icon size={19} color={card.color} />
-            </span>
-            <span style={{ minWidth: 0 }}>
-              <span style={{ display: 'block', fontSize: 12, fontWeight: 800, color: T.textPrimary }}>{card.label}</span>
-              <span style={{ display: 'block', marginTop: 2, fontSize: 11.5, fontWeight: 600, color: T.textSecondary }}>{card.value}</span>
-            </span>
-          </div>
-        )
-        })}
-      </div>
-
-      <div style={{
-        position: 'absolute',
-        top: 22,
-        right: 22,
-        borderRadius: 999,
-        border: '1px solid rgba(37,99,235,0.18)',
-        background: 'rgba(255,255,255,0.84)',
-        color: T.textPrimary,
-        padding: '8px 12px',
-        display: 'flex',
-        alignItems: 'center',
-        gap: 8,
-        backdropFilter: 'blur(12px)',
-        boxShadow: '0 12px 34px rgba(37,99,235,0.16)',
-      }}>
-        <span style={{ width: 7, height: 7, borderRadius: '50%', background: T.brand, display: 'block' }} />
-        <span style={{ fontSize: 12, fontWeight: 800 }}>Sample workspace</span>
-      </div>
     </div>
-  )
-}
-
-const CLIENT_EMAILS = [
-  { from: 'hr@infosys.com',   subject: 'Training Requirement — React.js, Bangalore', time: '9:04 AM',  unread: true,  badge: 'New' },
-  { from: 'l&d@tcs.com',      subject: 'SAP FICO trainer needed — 3 days, Pune',     time: 'Yesterday', unread: false, badge: 'Parsed' },
-  { from: 'ops@wipro.com',    subject: 'DevOps workshop — 15 pax, Hyderabad',         time: 'Mon',      unread: false, badge: 'Shortlisted' },
-]
-
-function ClientInboxPreview() {
-  return (
-    <Card style={{ overflow: 'hidden' }}>
-      <div style={{ padding: '12px 16px', borderBottom: `1px solid ${T.borderLight}`, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <Inbox size={15} color={T.orange} />
-          <span style={{ fontSize: 13.5, fontWeight: 700, color: T.textPrimary }}>Client Inbox</span>
-          <Badge color={T.orange} bg={T.orangeLight}>3 new</Badge>
-        </div>
-        <button style={{ fontSize: 11, color: T.brand, background: 'none', border: 'none', cursor: 'pointer', fontFamily: 'Inter,sans-serif' }}>View all →</button>
-      </div>
-      {CLIENT_EMAILS.map((e, i) => {
-        const borderBottom = i < CLIENT_EMAILS.length - 1 ? `1px solid ${T.borderLight}` : 'none'
-        return (
-        <button key={`email-${e.from}-${i}`} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '11px 16px', borderBottom, transition: 'background 0.12s', cursor: 'pointer', background: 'transparent', border: 'none', width: '100%', textAlign: 'left' }}
-          onMouseEnter={ev => ev.currentTarget.style.background = T.bg}
-          onMouseLeave={ev => ev.currentTarget.style.background = 'transparent'}>
-          {e.unread && <div className="dot-blue" />}
-          {!e.unread && <div style={{ width: 7, height: 7, flexShrink: 0 }} />}
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 2 }}>
-              <span style={{ fontSize: 12, fontWeight: e.unread ? 700 : 500, color: T.textSecondary }}>{e.from}</span>
-              <span style={{ fontSize: 11, color: T.textMuted }}>{e.time}</span>
-            </div>
-            <p style={{ fontSize: 12.5, fontWeight: e.unread ? 600 : 400, color: e.unread ? T.textPrimary : T.textSecondary, margin: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{e.subject}</p>
-          </div>
-          {(() => {
-            let badgeColor, badgeBg
-            if (e.badge === 'New') {
-              badgeColor = T.orange
-              badgeBg = T.orangeLight
-            } else if (e.badge === 'Parsed') {
-              badgeColor = T.brand
-              badgeBg = T.brandLight
-            } else {
-              badgeColor = T.green
-              badgeBg = T.greenLight
-            }
-            return (
-              <Badge color={badgeColor} bg={badgeBg}>
-                {e.badge}
-              </Badge>
-            )
-          })()}
-        </button>
-        )
-      })}
-    </Card>
-  )
-}
-
-// ─── Conversation Thread Preview ──────────────────────────────
-function ConversationThread() {
-  const msgs = [
-    { from: 'TrainerSync', text: 'Hi Arjun, we have a React.js training requirement in Bangalore for 2 days. Would you be available?', time: '10:00 AM', dir: 'out' },
-    { from: 'Arjun Singh', text: 'Yes, I am available. Can you share the client details and the rate?', time: '10:42 AM', dir: 'in' },
-    { from: 'TrainerSync', text: 'Thanks Arjun. The client is looking for React.js with Node basics, 2 days, hybrid mode. Please share your latest profile and expected rate.', time: '10:44 AM', dir: 'out', auto: true },
-    { from: 'Arjun Singh', text: 'Sure, attaching now. My rate is ₹15,000/day.', time: '11:15 AM', dir: 'in' },
-    { from: 'TrainerSync', text: 'Profile received. Could you please share 3 interview slots with exact date, time, and AM/PM?', time: '11:17 AM', dir: 'out', auto: true },
-    { from: 'Arjun Singh', text: '05-06-2026 11:00 AM IST, 10-06-2026 4:00 PM IST, 15-06-2026 10:00 AM IST.', time: '11:31 AM', dir: 'in' },
-    { from: 'TrainerSync', text: 'Thanks. I have shared these slots with the client for selection.', time: '11:32 AM', dir: 'out', auto: true },
-    { from: 'Client', text: 'We confirm the first available slot: 05-06-2026 at 11:00 AM IST. Please proceed with scheduling.', time: '12:05 PM', dir: 'client' },
-    { from: 'TrainerSync', text: 'Interview scheduled for 05-06-2026 at 11:00 AM IST. Meeting link has been shared with both sides.', time: '12:08 PM', dir: 'out', auto: true },
-    { from: 'Client', text: 'Arjun is selected. Please proceed with ToC and final confirmation.', time: '3:40 PM', dir: 'client' },
-    { from: 'TrainerSync', text: 'Congratulations Arjun, the client has selected you. Please share the ToC / agenda for the confirmed training.', time: '3:42 PM', dir: 'out', auto: true },
-    { from: 'Arjun Singh', text: 'Thank you. ToC attached. I am good to proceed with the training.', time: '4:05 PM', dir: 'in' },
-    { from: 'TrainerSync', text: 'Training confirmed. Final details and contact points have been shared.', time: '4:12 PM', dir: 'out', auto: true },
-  ]
-  return (
-    <Card style={{ overflow: 'hidden' }}>
-      <div style={{ padding: '12px 16px', borderBottom: `1px solid ${T.borderLight}`, display: 'flex', alignItems: 'center', gap: 8 }}>
-        <div style={{ width: 28, height: 28, borderRadius: '50%', background: T.brandLight, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 700, color: T.brand }}>AS</div>
-        <div>
-          <div style={{ fontSize: 13, fontWeight: 700, color: T.textPrimary }}>Arjun Singh</div>
-          <div style={{ fontSize: 11, color: T.textMuted, display: 'flex', alignItems: 'center', gap: 4 }}>
-            <span className="dot-green" style={{ width: 5, height: 5 }} /> Active thread · {msgs.length} messages
-          </div>
-        </div>
-        <div style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
-          <Badge color={T.green} bg={T.greenLight}><MailOpen size={9}/> Replied</Badge>
-          <Badge color={T.teal} bg={T.tealLight}>ToC received</Badge>
-        </div>
-      </div>
-      <div style={{ padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 8, height: 280, overflowY: 'auto', scrollbarGutter: 'stable' }}>
-        {msgs.map((m, i) => {
-          const flexDir = m.dir === 'out' ? 'row-reverse' : 'row'
-          const borderRadius = m.dir === 'out' ? '12px 12px 2px 12px' : '12px 12px 12px 2px'
-          let bgColor
-          if (m.dir === 'out') {
-            bgColor = T.brand
-          } else if (m.dir === 'client') {
-            bgColor = T.orangeLight
-          } else {
-            bgColor = T.bg
-          }
-          const border = m.dir === 'in' ? `1px solid ${T.border}` : 'none'
-          return (
-          <div key={`msg-${i}-${m.from}`} style={{ display: 'flex', flexDirection: flexDir, gap: 8, alignItems: 'flex-end' }}>
-            <div style={{
-              maxWidth: '72%', padding: '8px 12px', borderRadius,
-              background: bgColor,
-              border,
-              boxShadow: T.shadow
-            }}>
-              {m.auto && <div style={{ fontSize: 10, color: m.dir === 'out' ? 'rgba(255,255,255,0.7)' : T.textMuted, marginBottom: 2, display: 'flex', alignItems: 'center', gap: 3 }}>
-                <Cpu size={8}/> Auto-sent
-              </div>}
-              <p style={{ fontSize: 12, color: m.dir === 'out' ? '#fff' : T.textPrimary, margin: 0, lineHeight: 1.5 }}>{m.text}</p>
-              <div style={{ fontSize: 10, color: m.dir === 'out' ? 'rgba(255,255,255,0.6)' : T.textMuted, marginTop: 3, textAlign: 'right' }}>{m.time}</div>
-            </div>
-          </div>
-        )
-        })}
-      </div>
-      <div style={{ padding: '10px 14px', borderTop: `1px solid ${T.borderLight}`, display: 'flex', gap: 6 }}>
-        <div style={{ flex: 1, background: T.bg, border: `1px solid ${T.border}`, borderRadius: 8, padding: '7px 10px', fontSize: 12, color: T.textMuted }}>Reply to Arjun...</div>
-        <button style={{ width: 32, height: 32, borderRadius: 8, background: T.brand, border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-          <Send size={13} color="#fff" />
-        </button>
-      </div>
-    </Card>
   )
 }
 
@@ -1658,7 +1292,6 @@ export default function Home({ user, onLogout }) {
     ['Workflow', '#workflow'],
     ['Features', '#features'],
     ['Pipeline', '#pipeline'],
-    ['Integrations', '#integrations'],
   ]
 
   return (
@@ -1761,53 +1394,11 @@ export default function Home({ user, onLogout }) {
               </a>
             </div>
 
-            {/* Social proof */}
-            <div className="fade-up" style={{ animationDelay: '0.3s', display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0 }} aria-label="Trainer community">
-                {[T.brand, T.green, T.violet, T.orange, T.teal].map((c, i) => (
-                  <div key={`trainer-avatar-${c}`} style={{ width: 28, height: 28, borderRadius: '50%', border: `1px solid ${c}35`, background: `${c}14`, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, fontSize: 10, lineHeight: 1, fontWeight: 800, color: c, boxShadow: T.shadow }}>
-                    {['A','P','R','S','K'][i]}
-                  </div>
-                ))}
-              </div>
-              <div>
-                <p style={{ fontSize: 13, color: T.textSecondary, margin: 0, fontWeight: 500 }}>
-                  <strong style={{ color: T.textPrimary }}>500+ trainers</strong> in the database
-                </p>
-                <p style={{ fontSize: 11.5, color: T.textMuted, margin: 0 }}>
-                  ★★★★★ <span style={{ color: T.textMuted }}>98% match accuracy · 3× faster hiring</span>
-                </p>
-              </div>
-            </div>
           </div>
 
           {/* Right — Dashboard preview */}
           <div className="slide-r" style={{ animationDelay: '0.1s' }}>
-            {import.meta.env.VITE_SHOW_LEGACY_DASHBOARD === 'true' ? <DashboardPreview /> : <HeroImagePanel />}
-
-            {/* Floating cards */}
-            <div className="float-up" style={{ display: 'none' }}>
-              {/* WhatsApp badge */}
-              <div style={{ background: T.surface, border: `1px solid ${T.border}`, borderRadius: 10, padding: '8px 13px', display: 'flex', alignItems: 'center', gap: 8, boxShadow: T.shadowMd }}>
-                <div style={{ width: 26, height: 26, borderRadius: 8, background: '#25D36615', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                  <MessageSquare size={13} color="#25D366" />
-                </div>
-                <div>
-                  <div style={{ fontSize: 10, color: T.textMuted }}>WhatsApp</div>
-                  <div style={{ fontSize: 12, fontWeight: 700, color: T.textPrimary }}>6 sent ✓</div>
-                </div>
-              </div>
-              {/* AI score badge */}
-              <div style={{ background: T.surface, border: `1px solid ${T.border}`, borderRadius: 10, padding: '8px 13px', display: 'flex', alignItems: 'center', gap: 8, boxShadow: T.shadowMd }}>
-                <div style={{ width: 26, height: 26, borderRadius: 8, background: T.brandLight, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                  <Brain size={13} color={T.brand} />
-                </div>
-                <div>
-                  <div style={{ fontSize: 10, color: T.textMuted }}>Top match</div>
-                  <div style={{ fontSize: 12, fontWeight: 700, color: T.textPrimary }}>96% score</div>
-                </div>
-              </div>
-            </div>
+            <HeroImagePanel />
           </div>
         </div>
       </section>
@@ -1829,7 +1420,7 @@ export default function Home({ user, onLogout }) {
             />
           </div>
 
-          <div className="workflow-shell">
+          <div className="workflow-shell" style={{ gridTemplateColumns: "1fr" }}>
             <div className="workflow-panel">
               <div className="workflow-panel-head">
                 <div className="workflow-panel-kicker">
@@ -1873,44 +1464,6 @@ export default function Home({ user, onLogout }) {
               </div>
             </div>
 
-            <div className="workflow-panel">
-              <div className="workflow-panel-head">
-                <div className="workflow-panel-kicker">
-                  <BotMessageSquare size={16} color={T.teal} />
-                  Live conversation activity
-                </div>
-                <div className="workflow-live"><span /> Synced</div>
-              </div>
-
-              <div className="workflow-conversation">
-                {WORKFLOW_CONVERSATIONS.map((item, i) => (
-                  <div
-                    key={item.from}
-                    className="workflow-message-card"
-                    style={{
-                      '--message-color': item.color,
-                      '--message-delay': `${i * 0.14}s`,
-                    }}
-                  >
-                    <div className="workflow-message-head">
-                      <div className="workflow-message-person">
-                        <div className="workflow-message-avatar">{item.avatar}</div>
-                        <div style={{ minWidth: 0 }}>
-                          <div style={{ fontSize: 13, fontWeight: 800, color: T.textPrimary, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{item.from}</div>
-                          <div style={{ fontSize: 11, color: T.textMuted }}>Conversation thread</div>
-                        </div>
-                      </div>
-                      <Badge color={item.color} bg={`${item.color}14`}>{item.badge}</Badge>
-                    </div>
-                    <p className="workflow-message-text">{item.text}</p>
-                    <div className="workflow-message-action">
-                      <CheckCircle size={13} />
-                      {item.action}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
           </div>
         </div>
       </section>
@@ -1919,7 +1472,7 @@ export default function Home({ user, onLogout }) {
           PIPELINE SECTION
       ══════════════════════════════════════════════ */}
       <section id="pipeline" style={{ padding: '72px 28px', maxWidth: 1200, margin: '0 auto' }}>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 48, alignItems: 'start' }} className="cols-mobile-1">
+        <div>
           <div>
             <SectionHeader
               label="7-Stage Pipeline"
@@ -1928,10 +1481,6 @@ export default function Home({ user, onLogout }) {
               sub="Move trainers through structured stages from first contact to final confirmation. Auto-actions at every step."
             />
             <PipelineSection />
-          </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-            <ConversationThread />
-            <ClientInboxPreview />
           </div>
         </div>
       </section>
@@ -1985,296 +1534,14 @@ export default function Home({ user, onLogout }) {
         </div>
       </section>
 
-      {/* ══════════════════════════════════════════════
-          CLIENT OPS: Inbox + Smart Reply
-      ══════════════════════════════════════════════ */}
-      <section style={{ padding: '72px 28px', maxWidth: 1200, margin: '0 auto' }}>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 48, alignItems: 'start' }} className="cols-mobile-1">
-          {/* Smart Reply Detection */}
-          <div>
-            <SectionHeader
-              label="Smart Reply Handling"
-              labelIcon={BotMessageSquare}
-              title="AI Detects Incomplete Replies"
-              sub="When a trainer replies but misses key details — rate, availability, profile — the system automatically sends a targeted follow-up asking only for what's missing."
-            />
-            <Card style={{ padding: '20px' }}>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                {[
-                  { field: 'Availability',  status: 'received', color: T.green  },
-                  { field: 'Training Rate', status: 'received', color: T.green  },
-                  { field: 'Profile / CV',  status: 'missing',  color: T.red    },
-                  { field: 'ToC Document',  status: 'missing',  color: T.red    },
-                  { field: 'Domain Topics', status: 'received', color: T.green  },
-                ].map((r) => (
-                  <div key={`field-${r.field}`} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '9px 12px', borderRadius: 8, background: T.bg, border: `1px solid ${T.borderLight}` }}>
-                    <span style={{ fontSize: 13, fontWeight: 500, color: T.textPrimary }}>{r.field}</span>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                      {r.status === 'received'
-                        ? <><CheckCircle size={13} color={T.green} /><span style={{ fontSize: 11.5, color: T.green, fontWeight: 600 }}>Received</span></>
-                        : <><AlertCircle size={13} color={T.red} /><span style={{ fontSize: 11.5, color: T.red, fontWeight: 600 }}>Missing</span></>
-                      }
-                    </div>
-                  </div>
-                ))}
-                <div style={{ padding: '10px 12px', borderRadius: 8, background: T.brandLight, border: `1px solid ${T.brand}20`, display: 'flex', alignItems: 'flex-start', gap: 10 }}>
-                  <Cpu size={14} color={T.brand} style={{ marginTop: 1, flexShrink: 0 }} />
-                  <p style={{ fontSize: 12.5, color: T.brand, margin: 0, lineHeight: 1.5 }}>
-                    <strong>Auto follow-up sent:</strong> "Hi Rahul, could you share your Profile/CV and ToC document? We have everything else, thank you!"
-                  </p>
-                </div>
-              </div>
-            </Card>
-          </div>
 
-          {/* Outreach channels */}
-          <div>
-            <SectionHeader
-              label="Outreach Automation"
-              labelIcon={Send}
-              title="Email + WhatsApp in Parallel"
-              sub="Send personalised emails via Gmail and WhatsApp messages simultaneously to every shortlisted trainer. Track opens, replies, and sentiment on the live dashboard."
-            />
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              {/* Email preview */}
-              <Card style={{ padding: '16px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
-                  <div style={{ width: 32, height: 32, borderRadius: 9, background: T.brandLight, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                    <Mail size={15} color={T.brand} />
-                  </div>
-                  <div>
-                    <div style={{ fontSize: 12.5, fontWeight: 700, color: T.textPrimary }}>Gmail Outreach</div>
-                    <div style={{ fontSize: 11, color: T.textMuted }}>Personalised · Tracked · Auto follow-up</div>
-                  </div>
-                  <Badge color={T.green} bg={T.greenLight} style={{ marginLeft: 'auto' }}>14 sent</Badge>
-                </div>
-                <div style={{ background: T.bg, border: `1px solid ${T.border}`, borderRadius: 8, padding: '10px 12px', fontSize: 12, color: T.textSecondary, lineHeight: 1.6 }}>
-                  <strong style={{ color: T.textPrimary }}>To:</strong> arjun.singh@email.com<br />
-                  <strong style={{ color: T.textPrimary }}>Subject:</strong> React.js Training — Bangalore, July 2026<br /><br />
-                  Hi Arjun, we have a 2-day React.js training requirement in Bangalore...{' '}
-                  <span style={{ color: T.brand }}>personalised with AI ✨</span>
-                </div>
-              </Card>
-
-              {/* WhatsApp preview */}
-              <Card style={{ padding: '16px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
-                  <div style={{ width: 32, height: 32, borderRadius: 9, background: '#25D36615', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                    <MessageSquare size={15} color="#25D366" />
-                  </div>
-                  <div>
-                    <div style={{ fontSize: 12.5, fontWeight: 700, color: T.textPrimary }}>WhatsApp API</div>
-                    <div style={{ fontSize: 11, color: T.textMuted }}>Sent simultaneously with email</div>
-                  </div>
-                  <Badge color="#25D366" bg="#25D36615" style={{ marginLeft: 'auto' }}>6 delivered</Badge>
-                </div>
-                <div style={{ background: '#25D36608', border: '1px solid #25D36620', borderRadius: 8, padding: '10px 12px', fontSize: 12, color: T.textSecondary, lineHeight: 1.6 }}>
-                  Hi Arjun 👋 We have a React.js training opportunity in Bangalore. Interested? Reply YES to get details.
-                </div>
-              </Card>
-
-              {/* Teams notification */}
-              <Card style={{ padding: '14px 16px', display: 'flex', alignItems: 'center', gap: 12 }}>
-                <div style={{ width: 32, height: 32, borderRadius: 9, background: T.violetLight, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                  <Bell size={15} color={T.violet} />
-                </div>
-                <div style={{ flex: 1 }}>
-                  <div style={{ fontSize: 12.5, fontWeight: 700, color: T.textPrimary }}>Microsoft Teams Alert</div>
-                  <div style={{ fontSize: 11.5, color: T.textMuted }}>Arjun Singh replied — marked Interested</div>
-                </div>
-                <Badge color={T.violet} bg={T.violetLight}>Teams</Badge>
-              </Card>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* ══════════════════════════════════════════════
-          INTEGRATIONS
-      ══════════════════════════════════════════════ */}
-      <section id="integrations" style={{ padding: '72px 28px', maxWidth: 1200, margin: '0 auto' }}>
-        <SectionHeader
-          label="Integrations"
-          labelIcon={Webhook}
-          title="Connected Tools"
-          sub="Eight tools linked together in one automation network."
-          center
-        />
-        <div className="tools-zigzag-scroll fade-up">
-          <div className="tools-zigzag" role="list" aria-label="Connected TrainerSync tools">
-            <svg className="tools-zigzag-lines" viewBox="0 0 1000 270" preserveAspectRatio="none" aria-hidden="true">
-              <defs>
-                <linearGradient id="tools-zigzag-gradient" x1="0" y1="0" x2="1" y2="0">
-                  <stop offset="0%" stopColor={T.brand} />
-                  <stop offset="22%" stopColor={T.green} />
-                  <stop offset="44%" stopColor={T.violet} />
-                  <stop offset="66%" stopColor={T.amber} />
-                  <stop offset="84%" stopColor={T.sky} />
-                  <stop offset="100%" stopColor={T.teal} />
-                </linearGradient>
-              </defs>
-              <polyline className="tools-zigzag-path-base" points="80,78 200,186 320,78 440,186 560,78 680,186 800,78 920,186" />
-              <polyline className="tools-zigzag-path-active" points="80,78 200,186 320,78 440,186 560,78 680,186 800,78 920,186" />
-            </svg>
-
-            {INTEGRATIONS.map((integration, i) => (
-              <div
-                className="tools-zigzag-node"
-                role="listitem"
-                key={integration.name}
-                style={{
-                  '--zig-y': i % 2 === 0 ? '22px' : '130px',
-                  '--tool-color': integration.color,
-                  '--tool-soft': `${integration.color}22`,
-                }}
-              >
-                <span className="tools-zigzag-icon" style={{ background: integration.bg }}>
-                  <integration.icon size={23} color={integration.color} strokeWidth={2.2} />
-                </span>
-                <span className="tools-zigzag-name">{integration.shortName}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        {import.meta.env.VITE_SHOW_LEGACY_INTEGRATIONS === 'true' && (
-          <>
-        <div className="integration-layout" style={{ marginBottom: 34 }}>
-          <aside className="integration-rail fade-up">
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 8 }}>
-              <div>
-                <div style={{ fontSize: 13.5, fontWeight: 800, color: T.textPrimary }}>Connected Channels</div>
-                <div style={{ fontSize: 12, color: T.textMuted, marginTop: 3 }}>Production-ready service map</div>
-              </div>
-              <div className="live-ping">
-                <div style={{ width: 7, height: 7, borderRadius: '50%', background: T.green, position: 'relative', zIndex: 1 }} />
-              </div>
-            </div>
-
-            {INTEGRATIONS.map(integration => (
-              <div className="integration-channel" key={integration.name}>
-                <div className="integration-channel-icon" style={{ background: integration.bg }}>
-                  <integration.icon size={17} color={integration.color} />
-                </div>
-                <div style={{ minWidth: 0 }}>
-                  <div style={{ fontSize: 12.8, fontWeight: 800, color: T.textPrimary }}>{integration.name}</div>
-                  <div style={{ fontSize: 11.2, color: T.textMuted, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{integration.metric}</div>
-                </div>
-                <Badge color={integration.color} bg={integration.bg}>{integration.status}</Badge>
-              </div>
-            ))}
-
-            <div style={{ marginTop: 14, borderRadius: 12, background: T.bg, border: `1px solid ${T.borderLight}`, padding: 12 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
-                <Shield size={14} color={T.green} />
-                <span style={{ fontSize: 12.5, fontWeight: 800, color: T.textPrimary }}>Health Check</span>
-              </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                {['OAuth OK', 'Webhook OK', 'Pub/Sub OK', 'Queue OK'].map(item => (
-                  <span key={item} style={{ fontSize: 11.2, color: T.textSecondary, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 5 }}>
-                    <CheckCircle size={11} color={T.green} /> {item}
-                  </span>
-                ))}
-              </div>
-            </div>
-          </aside>
-
-          <div className="integration-console fade-up" style={{ animationDelay: '0.08s' }}>
-            <div className="integration-console-top">
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <div style={{ display: 'flex', gap: 5 }}>
-                  {['#FF5F57', '#FFBD2E', '#28C840'].map(color => (
-                    <span key={color} style={{ width: 10, height: 10, borderRadius: '50%', background: color, display: 'block' }} />
-                  ))}
-                </div>
-                <span className="mono" style={{ color: '#EEF0F4', fontSize: 12, fontWeight: 700 }}>integration-monitor/live</span>
-              </div>
-              <span style={{ color: '#8BE7B1', background: 'rgba(5,150,105,0.16)', border: '1px solid rgba(5,150,105,0.28)', borderRadius: 999, padding: '4px 9px', fontSize: 11, fontWeight: 800 }}>STREAMING</span>
-            </div>
-
-            <div className="integration-route">
-              {INTEGRATION_FLOW && INTEGRATION_FLOW.length > 0 ? (
-                INTEGRATION_FLOW.map((item, i) => (
-                  <div className="integration-route-step" key={item.label}>
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 8 }}>
-                      <span className="mono" style={{ color: '#727A8A', fontSize: 10, fontWeight: 800 }}>0{i + 1}</span>
-                      <item.icon size={15} color="#EEF0F4" />
-                    </div>
-                    <div style={{ color: '#D8DBE2', fontSize: 12, fontWeight: 700, lineHeight: 1.35 }}>{item.label}</div>
-                  </div>
-                ))
-              ) : (
-                <div style={{ color: '#727A8A', fontSize: 12, padding: '12px 0' }}>No integration flow data</div>
-              )}
-            </div>
-
-            <div style={{ padding: '13px 16px 0', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-              <div>
-                <div style={{ color: '#EEF0F4', fontSize: 13.5, fontWeight: 800 }}>Live Integration Logs</div>
-                <div style={{ color: '#8B93A4', fontSize: 11.5, marginTop: 2 }}>Clean event stream across mail, WhatsApp, AI, Teams, calendar, and cloud</div>
-              </div>
-              <div className="mono" style={{ color: '#8B93A4', fontSize: 11 }}>latency 1.2s</div>
-            </div>
-
-            <div className="integration-log-list">
-              {INTEGRATION_LOGS && INTEGRATION_LOGS.length > 0 ? (
-                INTEGRATION_LOGS.map(log => (
-                  <div className="integration-log-row" key={`${log.time}-${log.source}`}>
-                    <span className="mono" style={{ color: '#A6ADBB', fontSize: 11.5 }}>{log.time}</span>
-                    <div style={{ width: 34, height: 34, borderRadius: 10, background: `${log.color}22`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                      <log.icon size={15} color={log.color} />
-                    </div>
-                    <div style={{ minWidth: 0 }}>
-                      <div className="integration-log-message">{log.source}: {log.message}</div>
-                      <div className="integration-log-meta">{log.meta}</div>
-                    </div>
-                    <span className="integration-log-status" style={{ justifySelf: 'end', color: log.color, background: `${log.color}18`, border: `1px solid ${log.color}33`, borderRadius: 999, padding: '4px 8px', fontSize: 10.5, fontWeight: 800 }}>{log.status}</span>
-                  </div>
-                ))
-              ) : (
-                <div style={{ color: '#727A8A', fontSize: 12, padding: '12px 0' }}>No integration logs available</div>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* CTA Banner */}
-        <div style={{ background: T.brand, borderRadius: 16, padding: '40px 40px', textAlign: 'center', position: 'relative', overflow: 'hidden' }}>
-          <div style={{ position: 'absolute', inset: 0, backgroundImage: `radial-gradient(circle at 20% 50%, rgba(255,255,255,0.06) 0%, transparent 50%), radial-gradient(circle at 80% 50%, rgba(255,255,255,0.04) 0%, transparent 50%)`, pointerEvents: 'none' }} />
-          <div style={{ position: 'absolute', inset: 0, backgroundImage: 'radial-gradient(circle, rgba(255,255,255,0.04) 1px, transparent 1px)', backgroundSize: '28px 28px', pointerEvents: 'none' }} />
-          <div style={{ position: 'relative', zIndex: 1 }}>
-            <h2 style={{ fontSize: 'clamp(1.8rem,3.3vw,2.4rem)', fontWeight: 700, color: '#fff', margin: '0 0 10px', letterSpacing: '-0.03em' }}>
-              Ready to Automate Trainer Operations?
-            </h2>
-            <p style={{ fontSize: 15, color: 'rgba(255,255,255,0.78)', margin: '0 auto 28px', maxWidth: 460, lineHeight: 1.65 }}>
-              Upload a client requirement and watch the full pipeline — matching, outreach, replies, and confirmation — run on its own.
-            </p>
-            <div style={{ display: 'flex', gap: 12, justifyContent: 'center', flexWrap: 'wrap' }}>
-              <button onClick={() => navigate('/dashboard')}
-                style={{ background: '#fff', color: T.brand, padding: '11px 24px', borderRadius: 8, border: 'none', cursor: 'pointer', fontSize: 14.5, fontWeight: 700, fontFamily: 'Inter,sans-serif', boxShadow: '0 4px 16px rgba(0,0,0,0.14)', transition: 'all 0.18s' }}
-                onMouseEnter={e => { e.currentTarget.style.transform = 'translateY(-2px)'; e.currentTarget.style.boxShadow = '0 8px 24px rgba(0,0,0,0.2)' }}
-                onMouseLeave={e => { e.currentTarget.style.transform = ''; e.currentTarget.style.boxShadow = '0 4px 16px rgba(0,0,0,0.14)' }}>
-                Open Dashboard →
-              </button>
-              <button onClick={() => navigate('/shortlist1')}
-                style={{ background: 'rgba(255,255,255,0.12)', color: '#fff', padding: '11px 22px', borderRadius: 8, border: '1.5px solid rgba(255,255,255,0.3)', cursor: 'pointer', fontSize: 14.5, fontWeight: 600, fontFamily: 'Inter,sans-serif', transition: 'all 0.18s' }}
-                onMouseEnter={e => e.currentTarget.style.background = 'rgba(255,255,255,0.2)'}
-                onMouseLeave={e => e.currentTarget.style.background = 'rgba(255,255,255,0.12)'}>
-                View Pipeline
-              </button>
-            </div>
-          </div>
-        </div>
-          </>
-        )}
-      </section>
 
       {/* ══════════════════════════════════════════════
           FOOTER
       ══════════════════════════════════════════════ */}
       <footer style={{ background: T.textPrimary, padding: '44px 28px 28px' }}>
         <div style={{ maxWidth: 1200, margin: '0 auto' }}>
-          <div style={{ display: 'grid', gridTemplateColumns: '1.8fr 1fr 1fr 1fr', gap: 40, marginBottom: 36 }} className="cols-mobile-2">
+          <div style={{ display: 'grid', gridTemplateColumns: '1.8fr 1fr 1fr', gap: 40, marginBottom: 36 }} className="cols-mobile-2">
             {/* Brand */}
             <div>
               <BrandMark size="sm" theme="dark" className="mb-3" onClick={() => navigate('/home')} />
@@ -2285,7 +1552,6 @@ export default function Home({ user, onLogout }) {
 
             {[
               { title: 'Platform', links: ['Dashboard', 'AI Matching', 'Pipeline', 'Analytics', 'Client Inbox'] },
-              { title: 'Integrations', links: ['Gmail', 'WhatsApp API', 'Microsoft Teams', 'Google Calendar', 'Gemini AI'] },
               { title: 'Company', links: ['About', 'Contact', 'Privacy Policy', 'Terms', 'Support'] },
             ].map(({ title, links }) => (
               <div key={title}>

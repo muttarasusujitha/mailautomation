@@ -46,11 +46,18 @@ function formatPercent(v) {
 function formatDateTime(v) { if (!v) return ''; try { return new Date(v).toLocaleString() } catch { return String(v) } }
 
 function clientStatusLabel(s = '') {
-  return { pending_approval: 'Pending', auto_sent: 'Auto Sent', approved: 'Approved', rejected: 'Rejected', spam: 'Spam' }[s] || s || 'New'
+  return {
+    pending_approval: 'Pending',
+    auto_sent: 'Auto Sent',
+    missing_details_followup_sent: 'Follow-up Sent',
+    approved: 'Approved',
+    rejected: 'Rejected',
+    spam: 'Spam',
+  }[s] || s || 'New'
 }
 function clientStatusClass(s = '') {
   if (s === 'pending_approval') return 'badge-amber'
-  if (s === 'auto_sent') return 'badge-green'
+  if (s === 'auto_sent' || s === 'missing_details_followup_sent') return 'badge-green'
   if (s === 'approved') return 'badge-blue'
   if (s === 'rejected' || s === 'spam') return 'badge-red'
   return 'badge-slate'

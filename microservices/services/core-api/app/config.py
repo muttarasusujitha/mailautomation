@@ -1,3 +1,4 @@
+from pydantic import field_validator
 from pydantic_settings import BaseSettings
 from functools import lru_cache
 from typing import List
@@ -9,13 +10,28 @@ class Settings(BaseSettings):
     PORT: int = 8001
     DEBUG: bool = False
 
+    @field_validator("DEBUG", mode="before")
+    @classmethod
+    def normalize_debug(cls, value):
+        if isinstance(value, str):
+            normalized = value.strip().lower()
+            if normalized in {"release", "0", "false", "no", "n", "off"}:
+                return False
+            if normalized in {"1", "true", "yes", "y", "on", "debug"}:
+                return True
+        return value
+
     MONGODB_URL: str = "mongodb://127.0.0.1:27017"
     MONGODB_DB_NAME: str = "trainersync"
     REDIS_URL: str = "redis://127.0.0.1:6379"
     SCHEDULER_SERVICE_URL: str = "http://scheduler-service:8007"
     EMAIL_SERVICE_URL: str = "http://email-service:8002"
+    NOTIFICATION_SERVICE_URL: str = "http://notification-service:8003"
     INTELLIGENCE_SERVICE_URL: str = "http://intelligence-service:8005"
+    AUTH_SERVICE_URL: str = "http://auth-service:8008"
     INTERNAL_SERVICE_TOKEN: str = ""
+    AGENT_ROLE: str = ""
+    CORE_API_URL: str = "http://core-api:8001"
     SECRET_KEY: str = "change-me-in-production"
     RAZORPAY_KEY_ID: str = ""
     RAZORPAY_KEY_SECRET: str = ""

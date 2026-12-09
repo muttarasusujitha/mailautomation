@@ -1,5 +1,7 @@
 import re
 import uuid
+import logging
+import httpx
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException, Depends, Query
@@ -9,8 +11,10 @@ from datetime import datetime
 
 from shared.database.service import get_db
 from shared.generation_mode import application_ai_enabled
+from app.config import get_settings
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 
 EXCLUDED_TRAINER_STATUSES = {"interested", "confirmed", "declined"}
@@ -24,15 +28,38 @@ def _public_doc(doc: Optional[dict]) -> Optional[dict]:
     if "_id" in public:
         public["_id"] = str(public["_id"])
         public.setdefault("id", public["_id"])
-    pipeline_page = _clean(public.get("pipeline_page") or public.get("pipeline_target")).lower()
-    if pipeline_page == "shortlist":
+    if _has_explicit_proposal_intent(public):
         public["batch_flow"] = "proposal"
         public["batch_type"] = "proposal"
         public["requirement_type"] = "proposal_batch"
-    elif pipeline_page == "shortlist1":
+        public["pipeline_target"] = "shortlist"
+        public["pipeline_page"] = "shortlist"
+        return public
+    flow_value = _clean(
+        public.get("batch_flow") or public.get("batch_type") or public.get("requirement_type")
+    ).lower()
+    if "proposal" in flow_value:
+        public["batch_flow"] = "proposal"
+        public["batch_type"] = "proposal"
+        public["requirement_type"] = "proposal_batch"
+        public["pipeline_target"] = "shortlist"
+        public["pipeline_page"] = "shortlist"
+    elif "confirmed" in flow_value:
         public["batch_flow"] = "confirmed"
         public["batch_type"] = "confirmed"
         public["requirement_type"] = "confirmed_batch"
+        public["pipeline_target"] = "shortlist1"
+        public["pipeline_page"] = "shortlist1"
+    else:
+        pipeline_page = _clean(public.get("pipeline_page") or public.get("pipeline_target")).lower()
+        if pipeline_page == "shortlist":
+            public["batch_flow"] = "proposal"
+            public["batch_type"] = "proposal"
+            public["requirement_type"] = "proposal_batch"
+        elif pipeline_page == "shortlist1":
+            public["batch_flow"] = "confirmed"
+            public["batch_type"] = "confirmed"
+            public["requirement_type"] = "confirmed_batch"
     return public
 
 
@@ -45,6 +72,25 @@ def _requirement_query(req_id: str) -> dict:
 
 def _clean(value: Any) -> str:
     return str(value or "").strip()
+
+
+def _has_explicit_proposal_intent(data: Dict[str, Any]) -> bool:
+    """Recognize client requests for profiles/quotes even when routing fields conflict."""
+    metadata = data.get("metadata") if isinstance(data.get("metadata"), dict) else {}
+    intent = " ".join(_clean(value) for value in (
+        data.get("client_requirement_text"), data.get("client_request"),
+        data.get("original_body"), data.get("subject"), metadata.get("original_body"),
+        metadata.get("original_subject"),
+    )).lower()
+    if any(signal in intent for signal in (
+        "confirmed training", "training confirmed", "program confirmation",
+        "purchase order", "purchase order no", "po no", "po number",
+    )):
+        return False
+    return any(signal in intent for signal in (
+        "proposal", "trainer options", "suitable trainer", "share profiles",
+        "trainer profile", "trainer profiles", "quotation", "quote",
+    ))
 
 
 def _has_confirmed_requirement_value(value: Any) -> bool:
@@ -550,10 +596,8 @@ def _term_matches(terms: List[str], text: str) -> List[str]:
 
 
 def _score_trainer(trainer: Dict[str, Any], requirement: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    # A pending profile review must remain visible to the administrator; it is
-    # not evidence that the trainer is unsuitable for a new requirement.
-    # Keep the flag on the matched profile so the shortlist can show it.
-    profile_review_required = bool(trainer.get("profile_review_required", False))
+    # Profile extraction is automated; matching does not wait on a review queue.
+    profile_review_required = False
     if requirement.get("must_have_linkedin") and not trainer.get("linkedin"):
         return None
     if requirement.get("must_have_resume") and not _has_resume(trainer):
@@ -574,21 +618,21 @@ def _score_trainer(trainer: Dict[str, Any], requirement: Dict[str, Any]) -> Opti
     ))
     preferred_skills = _as_list(requirement.get("preferred_skills"))
     required_certifications = _as_list(requirement.get("required_certifications"))
+    preferred_certifications = _as_list(requirement.get("preferred_certifications"))
     required_terms = [term for term in [technology, *required_skills] if term]
 
     profile = _profile_text(trainer)
-    matched_certifications: List[str] = []
-    if required_certifications:
-        certification_evidence = _norm([
-            trainer.get("certifications"),
-            trainer.get("certification"),
-            trainer.get("certificates"),
-            trainer.get("licenses"),
-            trainer.get("summary"),
-            trainer.get("combined_text", "")[:8000] if isinstance(trainer.get("combined_text"), str) else "",
-            trainer.get("resume", "")[:5000] if isinstance(trainer.get("resume"), str) else "",
-        ])
-        matched_certifications = _term_matches(required_certifications, certification_evidence)
+    from shared.trainer_certifications import certification_matches, trainer_certification_evidence
+    certification_evidence = trainer_certification_evidence(trainer)
+    matched_certifications = [
+        cert for cert in required_certifications if certification_matches(cert, certification_evidence)
+    ]
+    matched_preferred_certifications = [
+        cert for cert in preferred_certifications if certification_matches(cert, certification_evidence)
+    ]
+    certification_required = bool(requirement.get("certification_required"))
+    if certification_required and not certification_evidence:
+        return None
     category = _category_text(trainer)
     score = 0.0
     breakdown: Dict[str, Any] = {}
@@ -623,6 +667,7 @@ def _score_trainer(trainer: Dict[str, Any], requirement: Dict[str, Any]) -> Opti
     breakdown["matched_required_skills"] = required_matches
     breakdown["matched_preferred_skills"] = preferred_matches
     breakdown["matched_required_certifications"] = matched_certifications
+    breakdown["matched_preferred_certifications"] = matched_preferred_certifications
 
     min_exp = _safe_float(requirement.get("min_experience_years"), 0.0)
     exp = _trainer_experience(trainer)
@@ -637,6 +682,10 @@ def _score_trainer(trainer: Dict[str, Any], requirement: Dict[str, Any]) -> Opti
         return None
     if len(matched_certifications) != len(required_certifications):
         return None
+    certification_preference_score = min(4.0, 2.0 * len(matched_preferred_certifications))
+    score += certification_preference_score
+    breakdown["preferred_certifications"] = certification_preference_score
+    breakdown["certification_required"] = certification_required
     if min_exp > 0:
         exp_score = 15.0 if exp >= min_exp else 10.0 * (exp / max(min_exp, 1.0))
     else:
@@ -645,10 +694,13 @@ def _score_trainer(trainer: Dict[str, Any], requirement: Dict[str, Any]) -> Opti
     breakdown["experience"] = round(exp_score, 2)
 
     preferred_location = _clean(requirement.get("preferred_location") or requirement.get("location"))
-    trainer_location = _clean(trainer.get("location"))
+    trainer_location = _clean(trainer.get("location") or trainer.get("current_location") or trainer.get("base_location"))
     location_score = 0.0
-    if preferred_location and trainer_location:
-        location_score = 10.0 if _norm(preferred_location) in _norm(trainer_location) else 0.0
+    if preferred_location:
+        from shared.trainer_location import locations_match
+        if not locations_match(preferred_location, trainer_location):
+            return None
+        location_score = 10.0
     score += location_score
     breakdown["location"] = round(location_score, 2)
 
@@ -701,6 +753,8 @@ def _normalise_requirement_payload(payload: Dict[str, Any], existing: Optional[D
     data["required_skills"] = _as_list(data.get("required_skills") or data.get("skills") or [technology])
     data["preferred_skills"] = _as_list(data.get("preferred_skills"))
     data["required_certifications"] = _as_list(data.get("required_certifications"))
+    data["preferred_certifications"] = _as_list(data.get("preferred_certifications"))
+    data["certification_required"] = bool(data.get("certification_required", False))
     data["client_name"] = _clean(data.get("client_name") or data.get("client_company"))
     data["client_company"] = _clean(data.get("client_company") or data.get("client_name"))
     data["client_email"] = _clean(data.get("client_email"))
@@ -768,14 +822,12 @@ def _normalise_requirement_payload(payload: Dict[str, Any], existing: Optional[D
                 "budget_min", "budget_max", "budget_range", "commercial", "commercials",
             )
         )
-        if "proposal" in batch_raw:
+        if _has_explicit_proposal_intent(data):
+            batch_flow = "proposal"
+        elif "proposal" in batch_raw:
             batch_flow = "proposal"
         elif "confirmed" in batch_raw:
             batch_flow = "confirmed"
-        elif "proposal" in intent_text and not any(signal in intent_text for signal in (
-            "confirmed training", "program confirmation", "purchase order", "po no",
-        )):
-            batch_flow = "proposal"
         elif "shortlist1" in pipeline_raw:
             batch_flow = "confirmed"
         elif "shortlist" in pipeline_raw:
@@ -885,9 +937,7 @@ async def _build_shortlist_for_requirement(
         old = old_by_id.get(_clean(trainer.get("trainer_id")))
         if old:
             trainer.update(_merge_pipeline_state(trainer, old))
-        if trainer.get("profile_review_required"):
-            trainer["pipeline_status"] = "profile_review"
-        elif _clean(trainer.get("pipeline_status")).lower() == "profile_review":
+        if _clean(trainer.get("pipeline_status")).lower() == "profile_review":
             trainer["pipeline_status"] = "shortlisted"
         else:
             trainer["pipeline_status"] = trainer.get("pipeline_status") or "shortlisted"
@@ -993,10 +1043,46 @@ async def list_requirements(
     if status:
         query["status"] = status
     pipeline_filter = _clean(pipeline or batch_type).lower()
-    if pipeline_filter in {"proposal", "shortlist"}:
-        query["pipeline_page"] = "shortlist"
-    elif pipeline_filter in {"confirmed", "shortlist1"}:
-        query["pipeline_page"] = "shortlist1"
+    if pipeline_filter in {"proposal", "shortlist", "confirmed", "shortlist1"}:
+        flow = "proposal" if pipeline_filter in {"proposal", "shortlist"} else "confirmed"
+        target = "shortlist" if flow == "proposal" else "shortlist1"
+        missing = {"$in": [None, ""]}
+        query["$or"] = [
+            {"batch_flow": {"$regex": flow, "$options": "i"}},
+            {"batch_flow": missing, "batch_type": {"$regex": flow, "$options": "i"}},
+            {"batch_flow": missing, "batch_type": missing, "requirement_type": {"$regex": flow, "$options": "i"}},
+            {
+                "batch_flow": missing,
+                "batch_type": missing,
+                "requirement_type": missing,
+                "$or": [{"pipeline_page": target}, {"pipeline_target": target}],
+            },
+        ]
+        if flow == "proposal":
+            text_fields = (
+                "client_requirement_text", "client_request", "original_body", "subject",
+                "metadata.original_body", "metadata.original_subject",
+            )
+            query["$or"].append({
+                "$and": [
+                    {"$or": [
+                        {field: {"$regex": signal, "$options": "i"}}
+                        for field in text_fields
+                        for signal in (
+                            "proposal", "trainer options", "suitable trainer", "share profiles",
+                            "trainer profiles?", "quotation", "quote",
+                        )
+                    ]},
+                    {"$nor": [
+                        {field: {"$regex": signal, "$options": "i"}}
+                        for field in text_fields
+                        for signal in (
+                            "confirmed training", "training confirmed", "program confirmation",
+                            "purchase order", "po no", "po number",
+                        )
+                    ]},
+                ]
+            })
     total = await db.requirements.count_documents(query)
     skip = (page - 1) * page_size
     cursor = db.requirements.find(query).skip(skip).limit(page_size).sort("created_at", -1)
@@ -1276,6 +1362,10 @@ async def update_requirement(
     result = await db.requirements.update_one(_requirement_query(req_id), {"$set": data})
     if result.matched_count == 0:
         raise HTTPException(404, "Requirement not found")
+    selected_trainer_changed = bool(
+        data.get("selected_trainer_id")
+        and str(data.get("selected_trainer_id")) != str(current.get("selected_trainer_id") or "")
+    )
     if data.get("selected_trainer_id"):
         selected_id = str(data["selected_trainer_id"])
         selected_name = data.get("selected_trainer_name") or ""
@@ -1292,6 +1382,88 @@ async def update_requirement(
             }},
             array_filters=[{"selected.trainer_id": selected_id}],
         )
+        if selected_trainer_changed:
+            shortlist = await db["shortlists"].find_one(
+                {"requirement_id": current.get("requirement_id") or req_id}, {"_id": 0, "top_trainers": 1},
+            ) or {}
+            trainer = next(
+                (item for item in (shortlist.get("top_trainers") or []) if str(item.get("trainer_id") or "") == selected_id),
+                {},
+            )
+            if not trainer:
+                trainer = await db["trainers"].find_one({"trainer_id": selected_id}, {"_id": 0}) or {}
+            trainer_name = _clean(data.get("selected_trainer_name") or trainer.get("name") or trainer.get("trainer_name"))
+            trainer_phone = _clean(
+                trainer.get("whatsapp") or trainer.get("whatsapp_number") or trainer.get("phone")
+                or trainer.get("mobile") or trainer.get("contact_number")
+            )
+            client_phone = _clean(current.get("client_whatsapp") or current.get("client_phone"))
+            group_task_id = f"trainer-selection:{current.get('requirement_id') or req_id}:{selected_id}"
+            group_payload = {
+                "requirement_id": current.get("requirement_id") or req_id,
+                "trainer_id": selected_id,
+                "trainer_name": trainer_name or "Trainer",
+                "trainer_phone": trainer_phone,
+                "client_name": _clean(current.get("client_name") or current.get("client_company")) or "Client",
+                "client_phone": client_phone,
+                "whatsapp_group_status": "pending",
+            }
+            await db["trainer_whatsapp_groups"].update_one(
+                {"_id": group_task_id},
+                {"$setOnInsert": {**group_payload, "_id": group_task_id, "created_at": datetime.utcnow()}},
+                upsert=True,
+            )
+            if not client_phone or not trainer_phone:
+                missing = [label for label, value in (("client WhatsApp number", client_phone), ("trainer WhatsApp number", trainer_phone)) if not value]
+                reason = f"Missing {' and '.join(missing)}"
+                await db["trainer_whatsapp_groups"].update_one(
+                    {"_id": group_task_id},
+                    {"$set": {"whatsapp_group_status": "staff_action_required", "whatsapp_group_error": reason, "updated_at": datetime.utcnow()}},
+                )
+                await db.requirements.update_one(
+                    _requirement_query(req_id),
+                    {"$set": {"whatsapp_training_group.status": "staff_action_required", "whatsapp_training_group.error": reason, "updated_at": datetime.utcnow()}},
+                )
+                trainer_phone = ""
+            if not client_phone or not trainer_phone:
+                # Keep trainer selection successful; staff can add missing numbers and retry group setup.
+                result = None
+            else:
+                result = True
+            settings = get_settings()
+            try:
+                if result is None:
+                    raise RuntimeError("Missing participant WhatsApp number")
+                async with httpx.AsyncClient(timeout=30) as client:
+                    response = await client.post(
+                        f"{settings.NOTIFICATION_SERVICE_URL.rstrip('/')}/api/v1/internal/notifications/whatsapp/groups/trainer-selection",
+                        json=group_payload,
+                        headers={"X-Internal-Service-Token": settings.INTERNAL_SERVICE_TOKEN},
+                    )
+                if response.status_code >= 400:
+                    raise RuntimeError(f"Notification service returned {response.status_code}")
+                result = response.json()
+                latest_group = await db["trainer_whatsapp_groups"].find_one({"_id": group_task_id}, {"_id": 0}) or {}
+                group_status = latest_group.get("whatsapp_group_status") or result.get("status", "awaiting_invite_webhook")
+                await db["trainer_whatsapp_groups"].update_one(
+                    {"_id": group_task_id, "whatsapp_group_status": {"$in": ["pending", "creating", "awaiting_invite_webhook"]}},
+                    {"$set": {"whatsapp_group_status": group_status, "whatsapp_group_error": result.get("reason", ""), "updated_at": datetime.utcnow()}},
+                )
+                await db.requirements.update_one(
+                    _requirement_query(req_id),
+                    {"$set": {"whatsapp_training_group.status": group_status, "whatsapp_training_group.trainer_id": selected_id, "updated_at": datetime.utcnow()}},
+                )
+            except Exception as exc:
+                if result is not None:
+                    logger.warning("Trainer-selection WhatsApp group request failed for %s: %s", req_id, exc)
+                    await db["trainer_whatsapp_groups"].update_one(
+                        {"_id": group_task_id},
+                        {"$set": {"whatsapp_group_status": "staff_action_required", "whatsapp_group_error": str(exc)[:500], "updated_at": datetime.utcnow()}},
+                    )
+                    await db.requirements.update_one(
+                        _requirement_query(req_id),
+                        {"$set": {"whatsapp_training_group.status": "staff_action_required", "whatsapp_training_group.trainer_id": selected_id, "updated_at": datetime.utcnow()}},
+                    )
     # A handoff paused for confirmed lab-cost inputs must resume after an
     # operator supplies one.  Mark only the linked paused trainer replies for
     # reprocessing; completed handoffs and unrelated inbox messages remain

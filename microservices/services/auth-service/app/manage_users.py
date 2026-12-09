@@ -33,9 +33,9 @@ def read_password():
 async def run(args):
     email = str(TypeAdapter(EmailStr).validate_python(args.email)).lower()
     settings = get_settings()
-    mongo = AsyncIOMotorClient(settings.MONGODB_URL, serverSelectionTimeoutMS=10000)
+    mongo = AsyncIOMotorClient(settings.AUTH_MONGODB_URL or settings.MONGODB_URL, serverSelectionTimeoutMS=10000)
     try:
-        db = mongo[settings.MONGODB_DB_NAME]
+        db = mongo[settings.AUTH_MONGODB_DB_NAME]
         await ensure_indexes(db)
         if args.action == 'create-admin':
             if await db.auth_users.find_one({'email_normalized': email}):

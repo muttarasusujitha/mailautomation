@@ -1,4 +1,4 @@
-from app.routes.requirements import _normalise_requirement_payload, _score_trainer
+from app.routes.requirements import _normalise_requirement_payload, _public_doc, _score_trainer
 
 
 def test_experience_and_location_cannot_qualify_unrelated_trainer():
@@ -69,6 +69,47 @@ def test_client_proposal_wording_beats_tentative_schedule_details():
     })
     assert result['batch_flow'] == 'proposal'
     assert result['pipeline_target'] == 'shortlist'
+
+
+def test_client_proposal_intent_overrides_conflicting_confirmed_routing_fields():
+    fields = {
+        'batch_flow': 'confirmed',
+        'batch_type': 'confirmed',
+        'requirement_type': 'confirmed_batch',
+        'pipeline_target': 'shortlist1',
+        'pipeline_page': 'shortlist1',
+        'client_requirement_text': 'Please share trainer profiles and a proposal for DevOps.',
+    }
+    normalized = _normalise_requirement_payload(fields)
+    public = _public_doc({'requirement_id': 'REQ-proposal', **fields})
+
+    for result in (normalized, public):
+        assert result['batch_flow'] == 'proposal'
+        assert result['requirement_type'] == 'proposal_batch'
+        assert result['pipeline_target'] == 'shortlist'
+
+
+def test_purchase_order_confirmation_does_not_get_downgraded_by_proposal_wording():
+    result = _normalise_requirement_payload({
+        'batch_flow': 'confirmed',
+        'pipeline_target': 'shortlist1',
+        'client_requirement_text': 'Proposal accepted. Purchase order number PO 123 is issued for confirmed training.',
+    })
+    assert result['batch_flow'] == 'confirmed'
+
+
+def test_public_requirement_preserves_proposal_flow_over_stale_confirmed_page():
+    result = _public_doc({
+        'requirement_id': 'REQ-test',
+        'batch_flow': 'proposal',
+        'pipeline_target': 'shortlist1',
+        'pipeline_page': 'shortlist1',
+    })
+    assert result['batch_flow'] == 'proposal'
+    assert result['batch_type'] == 'proposal'
+    assert result['requirement_type'] == 'proposal_batch'
+    assert result['pipeline_target'] == 'shortlist'
+    assert result['pipeline_page'] == 'shortlist'
 
 
 def test_placeholder_schedule_and_commercial_do_not_turn_request_into_confirmed_batch():

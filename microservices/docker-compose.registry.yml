@@ -1,26 +1,46 @@
 # CI deployment overrides. Local development keeps using docker-compose.yml.
 services:
   auth-service:
-    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/auth-service:latest
+    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/auth-service:${IMAGE_TAG:-latest}
   core-api:
-    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/core-api:latest
+    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/core-api:${IMAGE_TAG:-latest}
+  client-requirement-agent:
+    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/agent-worker-service:${IMAGE_TAG:-latest}
+  trainer-matching-agent:
+    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/agent-worker-service:${IMAGE_TAG:-latest}
+  outreach-agent:
+    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/agent-worker-service:${IMAGE_TAG:-latest}
+  commercial-agent:
+    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/agent-worker-service:${IMAGE_TAG:-latest}
+  interview-scheduling-agent:
+    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/agent-worker-service:${IMAGE_TAG:-latest}
+  exception-review-agent:
+    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/agent-worker-service:${IMAGE_TAG:-latest}
+  curriculum-toc-agent:
+    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/agent-worker-service:${IMAGE_TAG:-latest}
+  resume-evidence-agent:
+    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/agent-worker-service:${IMAGE_TAG:-latest}
+  travel-logistics-agent:
+    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/agent-worker-service:${IMAGE_TAG:-latest}
+  payment-control-agent:
+    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/agent-worker-service:${IMAGE_TAG:-latest}
   email-service:
-    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/email-service:latest
+    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/email-service:${IMAGE_TAG:-latest}
   notification-service:
-    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/notification-service:latest
+    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/notification-service:${IMAGE_TAG:-latest}
   trainer-service:
-    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/trainer-service:latest
+    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/trainer-service:${IMAGE_TAG:-latest}
   intelligence-service:
-    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/intelligence-service:latest
+    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/intelligence-service:${IMAGE_TAG:-latest}
   document-service:
-    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/document-service:latest
+    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/document-service:${IMAGE_TAG:-latest}
   scheduler-service:
-    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/scheduler-service:latest
+    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/scheduler-service:${IMAGE_TAG:-latest}
   meet-bot-service:
-    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/meet-bot-service:latest
+    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/meet-bot-service:${IMAGE_TAG:-latest}
   celery-worker:
-    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/scheduler-service:latest
+    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/scheduler-service:${IMAGE_TAG:-latest}
   celery-beat:
-    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/scheduler-service:latest
+    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/scheduler-service:${IMAGE_TAG:-latest}
   gateway:
-    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/gateway-service:latest
+    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/gateway-service:${IMAGE_TAG:-latest}

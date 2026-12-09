@@ -17,6 +17,7 @@ def _collection(count=0, docs=None):
     return SimpleNamespace(
         count_documents=AsyncMock(return_value=count),
         find=Mock(return_value=cursor),
+        aggregate=Mock(return_value=SimpleNamespace(to_list=AsyncMock(return_value=[{"total": count}]))),
     )
 
 
@@ -62,7 +63,7 @@ def test_dashboard_includes_linkedin_client_requirements_and_trainers():
     body = response.json()
     assert body["client_requests"]["inbox"] == 1
     assert body["client_requests"]["linkedin_total"] == 3
-    assert body["client_requests"]["total"] == 4
+    assert body["client_requests"]["total"] == 1
     requirement = body["client_requests"]["recent_linkedin"][0]
     assert requirement["domain"] == "Python"
     assert requirement["summary"].startswith("Looking for a Python trainer")

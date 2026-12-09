@@ -105,8 +105,8 @@ async def authenticate(db, request, *, method=None):
 
 
 async def require_admin(request: Request):
-    from shared.database.service import get_db
-    user, _ = await authenticate(await get_db(), request)
+    from app.database import get_auth_db
+    user, _ = await authenticate(await get_auth_db(), request)
     if user.get('role') != 'admin':
         raise HTTPException(403, 'Administrator access required')
     return user

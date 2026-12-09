@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, Field
 from shared.database.service import get_db
 from app.config import get_settings
+from app.clients.auth import get_user as get_auth_user, patch_user as patch_auth_user
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -20,7 +21,9 @@ CURRENCY = 'INR'
 async def _trainer(user_id: str, db):
     if not user_id:
         raise HTTPException(401, 'Sign in required')
-    user = await db['auth_users'].find_one({'user_id': user_id, 'status': 'active'})
+    user = await get_auth_user(user_id)
+    if user and user.get('status') != 'active':
+        user = None
     if not user or user.get('role') != 'trainer':
         raise HTTPException(403, 'Trainer account required')
     return user
@@ -105,7 +108,7 @@ async def _activate(db, payment_order, payment_id):
     membership = await db['trainer_memberships'].find_one(
         {'razorpay_order_id': payment_order['razorpay_order_id']}) or payment_order
     user_id = payment_order['trainer_user_id']
-    await db['auth_users'].update_one({'user_id': user_id}, {'$set': {
+    await patch_auth_user(user_id, **{'set': {
         'trainer_membership_status': 'active', 'trainer_membership_paid_at': membership.get('paid_at') or now,
         'trainer_membership_payment_id': membership.get('razorpay_payment_id') or payment_id,
         'trainer_membership_amount': AMOUNT_PAISE, 'trainer_priority': True, 'updated_at': now,

@@ -7,15 +7,16 @@ from fastapi import APIRouter, Depends, Query
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
 from shared.database.service import get_db
+from shared.trainer_identity import count_unique_trainers
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
 PENDING_CLIENT_STATUSES = ["pending_approval", "pending_review", "needs_manual_review"]
 HIDDEN_CLIENT_STATUSES = ["spam", "ignored", "deleted"]
-HIDDEN_CLIENT_CATEGORIES = ["bounce", "system", "newsletter", "marketing", "job_alert"]
+HIDDEN_CLIENT_CATEGORIES = ["bounce", "system", "system_notification", "newsletter", "marketing", "job_alert"]
 HIDDEN_CLIENT_SENDER_REGEX = (
     r"noreply|no-reply|donotreply|do-not-reply|postmaster|mailer-daemon|mail delivery subsystem|"
-    r"newsletter|updates-noreply|recommendationnc|onlinecourses|@linkedin\.com$|@naukri\.com$|"
+    r"newsletter|updates-noreply|fraud[-_.]?prevention|security[-_.]?alert|recommendationnc|onlinecourses|@linkedin\.com$|@naukri\.com$|"
     r"@googlemail\.com$|@alison\.com$|@reliancedigital\.in$|@nptel\.iitm\.ac\.in$"
 )
 OPEN_REQUIREMENT_STATUSES = ["active", "open", "pending", "in_progress"]
@@ -197,9 +198,35 @@ def _visible_client_request_query(extra: Optional[Dict[str, Any]] = None) -> Dic
         {"reply_status": {"$nin": HIDDEN_CLIENT_STATUSES}},
         {
             "$or": [
+                {"status": {"$in": [
+                    "pending_approval", "pending_review", "needs_manual_review", "received", "processed",
+                    "reply_failed", "send_failed", "trainer_email_failed", "trainer_email_missing",
+                    "calendar_failed", "client_email_failed",
+                ]}},
+                {"reply_status": {"$in": [
+                    "pending_approval", "pending_review", "needs_manual_review", "received", "processed",
+                    "reply_failed", "send_failed", "trainer_email_failed", "trainer_email_missing",
+                    "calendar_failed", "client_email_failed",
+                ]}},
+                {"extracted.is_training_request": True},
+                {"requirement_id": {"$exists": True, "$nin": ["", None]}},
+            ]
+        },
+        {
+            "$or": [
                 {"extracted.is_training_request": True},
                 {"extracted.direct_request_language": True},
                 {"requirement_id": {"$exists": True, "$nin": ["", None]}},
+                {
+                    "$and": [
+                        {"reply_status": {"$in": PENDING_CLIENT_STATUSES}},
+                        {"$or": [
+                            {"draft_reply": {"$exists": True, "$nin": ["", None]}},
+                            {"ai_reply": {"$exists": True, "$nin": ["", None]}},
+                            {"generated_reply.body": {"$exists": True, "$nin": ["", None]}},
+                        ]},
+                    ]
+                },
             ]
         },
         {
@@ -209,6 +236,9 @@ def _visible_client_request_query(extra: Optional[Dict[str, Any]] = None) -> Dic
                 {"office_mail_category": {"$in": HIDDEN_CLIENT_CATEGORIES}},
                 {"email_classification.scenario": {"$in": HIDDEN_CLIENT_CATEGORIES}},
                 {"email_classification.person_type": {"$in": ["bounce", "system"]}},
+                {"email_classification.scenario": {"$in": ["fraud_security", "legal_notice"]}},
+                {"email_classification.safety_reasons": {"$in": ["fraud_security", "legal_notice"]}},
+                {"email_classification.matched_scenarios": {"$in": ["fraud_security", "legal_notice"]}},
                 {"extracted.is_non_client_email": True},
             ]
         },
@@ -235,15 +265,19 @@ async def dashboard_stats(db: AsyncIOMotorDatabase = Depends(get_db)):
     new_req_week = await db["requirements"].count_documents({"created_at": {"$gte": week_ago}})
 
     # Trainers
-    # The headline must represent actual TrainerSync trainer records. Resume
-    # uploads can be reprocessed and LinkedIn profile leads are unverified
-    # discoveries, so neither is a reliable count of real trainers.
-    confirmed_trainers = await db["trainers"].count_documents({})
+    # Count people, not resume/import rows. Reprocessed copies of the same
+    # person share an email, phone, or LinkedIn identity and must not inflate
+    # the trainer total. Keep unverified LinkedIn leads and upload records in
+    # their own metrics below.
+    total_trainers = await count_unique_trainers(db["trainers"])
+    confirmed_trainers = await count_unique_trainers(db["trainers"], {"status": "confirmed"})
     uploaded_resume_records = await db["resume_uploads"].count_documents({})
     trainer_leads = await db["trainer_profile_leads"].count_documents({})
     recent_trainer_leads = await recent_lead_cards(db, "trainer_profile_leads", TRAINER_LEAD_FIELDS)
-    total_trainers = confirmed_trainers
-    new_confirmed_trainers_week = await db["trainers"].count_documents({"created_at": {"$gte": week_ago}})
+    new_confirmed_trainers_week = await count_unique_trainers(
+        db["trainers"],
+        {"status": "confirmed", "created_at": {"$gte": week_ago}},
+    )
     new_uploaded_resumes_week = await db["resume_uploads"].count_documents({"created_at": {"$gte": week_ago}})
     new_trainer_leads_week = await db["trainer_profile_leads"].count_documents({"created_at": {"$gte": week_ago}})
     new_trainers_week = max(new_confirmed_trainers_week, new_uploaded_resumes_week, new_trainer_leads_week)
@@ -359,9 +393,11 @@ async def dashboard_stats(db: AsyncIOMotorDatabase = Depends(get_db)):
         },
         "total_replies": total_replies,
         "client_requests": {
-            "total": total_client_requests + linkedin_client_requests,
+            # Keep the request KPI aligned with the inbox and latest-request
+            # list. LinkedIn prospects are leads, not received client requests.
+            "total": total_client_requests,
             "inbox": total_client_requests,
-            "today": client_requests_today + linkedin_client_today,
+            "today": client_requests_today,
             "pending_approval": client_pending,
             "requirements_created": client_requirements_created,
             "linkedin_total": linkedin_client_requests,

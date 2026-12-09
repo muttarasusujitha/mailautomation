@@ -523,13 +523,38 @@ def offline_client_requirement_reply(extracted: Optional[Dict[str, Any]], messag
         "training mode/location": "delivery mode or location",
         "participant count": "the number of participants",
     }
-    missing = list(dict.fromkeys(
-        missing_labels.get(str(item).strip().lower(), str(item).strip().rstrip("."))
-        for item in (safe.get("needs_clarification") or [])
-        if str(item).strip()
-        and "budget" not in str(item).lower()
-        and "commercial" not in str(item).lower()
+    def has_value(*values):
+        return any(
+            _text(value).lower() not in {"", "0", "0.0", "unknown", "tbd", "to be confirmed", "unspecified"}
+            for value in values
+        )
+
+    has_participants = has_value(safe.get("participant_count"), safe.get("audience_level"))
+    has_duration = has_value(
+        safe.get("duration_days"), safe.get("duration_hours"), safe.get("duration_text"),
+    )
+    has_dates = has_value(*(
+        safe.get(key) for key in ("training_dates", "preferred_dates", "timeline_start", "timing")
     ))
+    has_mode_or_location = has_value(*(
+        safe.get(key) for key in ("mode", "training_mode", "delivery_mode", "location", "preferred_location")
+    ))
+    already_known = {
+        "participant count": has_participants,
+        "training duration": has_duration,
+        "preferred dates or timings": has_dates,
+        "training mode/location": has_mode_or_location,
+    }
+    missing = []
+    for item in safe.get("needs_clarification") or []:
+        question = str(item).strip()
+        normalized = question.lower()
+        if (not question or "budget" in normalized or "commercial" in normalized
+                or already_known.get(normalized, False)):
+            continue
+        label = missing_labels.get(normalized, question.rstrip("."))
+        if label not in missing:
+            missing.append(label)
     # Ask only for the concrete facts that remain missing.
     next_step = ""
     if missing:

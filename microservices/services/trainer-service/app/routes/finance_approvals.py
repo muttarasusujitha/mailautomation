@@ -15,9 +15,15 @@ from pydantic import BaseModel
 
 from app.config import get_settings
 from app.travel_supplier import (
+    TravelLiveBookingDisabled,
     TravelSupplierConfigurationError,
     TravelSupplierError,
+    book_amadeus_flight_sandbox,
+    book_amadeus_hotel_sandbox,
+    list_amadeus_hotels_by_city_sandbox,
+    search_amadeus_hotels_sandbox,
     search_amadeus_flights,
+    search_amadeus_flights_sandbox,
 )
 from shared.database.service import get_db
 from shared.generation_mode import application_ai_enabled
@@ -49,10 +55,35 @@ class LiveFlightQuoteRequest(BaseModel):
     origin_iata: str
     destination_iata: str
     departure_date: str
+    return_date: str = ""
+
+
+class SandboxHotelSearchRequest(BaseModel):
+    city_code: str
+    check_in_date: str
+    check_out_date: str
+    adults: int = 1
+
+
+class SandboxBookingRequest(BaseModel):
+    offer_id: str
 
 
 def _clean(value: Any) -> str:
     return str(value or "").strip()
+
+
+def _explicit_booking_authorization(value: Any) -> bool:
+    text = _clean(value).lower()
+    book_words = r"(?:book|arrange|reserve|organise|organize|handle)"
+    clahan = r"(?:clahan|clahan technologies)"
+    return bool(
+        text
+        and (
+            re.search(rf"{clahan}.{{0,100}}{book_words}", text)
+            or re.search(rf"{book_words}.{{0,100}}{clahan}", text)
+        )
+    )
 
 
 async def _mark_batch_confirmed_and_pipeline_complete(db, approval: Dict[str, Any]) -> None:
@@ -124,11 +155,6 @@ async def _mark_batch_confirmed_and_pipeline_complete(db, approval: Dict[str, An
 @router.get("/approvals")
 async def list_finance_approvals(db: AsyncIOMotorDatabase = Depends(get_db)):
     rows = await db["finance_approvals"].find({}, {"_id": 0}).sort("created_at", -1).to_list(200)
-    coordination_tasks = await db["offline_coordination_tasks"].find(
-        {"status": "pending_completion"}, {"_id": 0},
-    ).sort("created_at", -1).to_list(100)
-    for task in coordination_tasks:
-        rows.append({**task, "finance_id": task.get("task_id"), "request_type": "offline_coordination", "status": "pending_human_approval"})
     travel_booking_tasks = await db["travel_booking_tasks"].find(
         {"status": {"$in": ["awaiting_finance_approval", "ready_to_book", "booked_pending_cost_review"]}}, {"_id": 0},
     ).sort("created_at", -1).to_list(100)
@@ -176,6 +202,7 @@ async def live_flight_quotes(
         origin_iata=payload.origin_iata.strip().upper(),
         destination_iata=payload.destination_iata.strip().upper(),
         departure_date=payload.departure_date.strip(),
+        return_date=payload.return_date.strip(),
     )
     quotes = [{key: value for key, value in quote.items() if key != "raw_offer"} for quote in raw_quotes]
     await db["travel_booking_tasks"].update_one(
@@ -193,6 +220,219 @@ async def live_flight_quotes(
         }},
     )
     return {"success": True, "booking_task_id": booking_task_id, "quotes": quotes}
+
+
+@router.post("/travel-bookings/{booking_task_id}/sandbox/flight-quotes")
+async def sandbox_flight_quotes(
+    booking_task_id: str,
+    payload: LiveFlightQuoteRequest,
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    task = await _authorized_sandbox_task(db, booking_task_id, "flight")
+    try:
+        raw_quotes = await search_amadeus_flights_sandbox(
+            origin_iata=payload.origin_iata.strip().upper(),
+            destination_iata=payload.destination_iata.strip().upper(),
+            departure_date=payload.departure_date.strip(),
+            return_date=payload.return_date.strip(),
+        )
+    except TravelLiveBookingDisabled as exc:
+        raise HTTPException(403, str(exc)) from exc
+    except TravelSupplierConfigurationError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    except TravelSupplierError as exc:
+        raise HTTPException(502, str(exc)) from exc
+    quotes = [{key: value for key, value in quote.items() if key != "raw_offer"} for quote in raw_quotes]
+    await db["travel_booking_tasks"].update_one(
+        {"booking_task_id": booking_task_id},
+        {"$set": {
+            "live_flight_search": {
+                "supplier": "amadeus_sandbox",
+                "origin_iata": payload.origin_iata.strip().upper(),
+                "destination_iata": payload.destination_iata.strip().upper(),
+                "departure_date": payload.departure_date.strip(),
+                "return_date": payload.return_date.strip(),
+                "quotes": quotes,
+                "searched_at": datetime.utcnow(),
+            },
+            "live_supplier_raw_offers": [quote.get("raw_offer") for quote in raw_quotes if quote.get("raw_offer")],
+            "updated_at": datetime.utcnow(),
+        }},
+    )
+    return {"success": True, "booking_task_id": booking_task_id, "quotes": quotes, "sandbox": True}
+
+
+def _sandbox_traveler() -> Dict[str, Any]:
+    """Synthetic identity only; Amadeus explicitly warns against real PII in test."""
+    return {
+        "id": "1",
+        "dateOfBirth": "1990-01-01",
+        "name": {"firstName": "TEST", "lastName": "TRAVELER"},
+        "gender": "MALE",
+        "contact": {
+            "emailAddress": "sandbox-traveler@example.com",
+            "phones": [{"deviceType": "MOBILE", "countryCallingCode": "1", "number": "2025550100"}],
+        },
+    }
+
+
+def _sandbox_guest(index: int = 1) -> Dict[str, str]:
+    return {
+        "title": "MR", "first_name": "TEST", "last_name": f"GUEST{index}",
+        "phone": "+12025550100", "email": f"sandbox-guest-{index}@example.com",
+    }
+
+
+async def _authorized_sandbox_task(db, booking_task_id: str, category: str) -> Dict[str, Any]:
+    task = await db["travel_booking_tasks"].find_one(
+        {"booking_task_id": booking_task_id}, {"_id": 0},
+    )
+    if not task:
+        raise HTTPException(404, "Travel booking task not found")
+    if (
+        not _explicit_booking_authorization(task.get("client_authorization_text"))
+        or not _explicit_booking_authorization(task.get("client_travel_terms"))
+        or not task.get("authorization_source")
+    ):
+        raise HTTPException(409, "Verified client authorization is required before sandbox booking.")
+    if _clean(task.get("status")).lower() not in {"awaiting_finance_approval", "ready_to_book"}:
+        raise HTTPException(409, "Sandbox bookings are only available for open, client-authorized travel tasks.")
+    if category == "flight" and not task.get("ticket_required"):
+        raise HTTPException(409, "This booking does not require a flight.")
+    if category == "hotel" and not task.get("hotel_required"):
+        raise HTTPException(409, "This booking does not require a hotel.")
+    return task
+
+
+@router.post("/travel-bookings/{booking_task_id}/sandbox/hotel-quotes")
+async def sandbox_hotel_quotes(
+    booking_task_id: str,
+    payload: SandboxHotelSearchRequest,
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    task = await _authorized_sandbox_task(db, booking_task_id, "hotel")
+    try:
+        hotels = await list_amadeus_hotels_by_city_sandbox(city_code=payload.city_code)
+        hotel_ids = [row["hotel_id"] for row in hotels]
+        if not hotel_ids:
+            return {"success": True, "booking_task_id": booking_task_id, "quotes": [], "sandbox": True}
+        raw_quotes = await search_amadeus_hotels_sandbox(
+            hotel_ids=hotel_ids,
+            check_in_date=payload.check_in_date,
+            check_out_date=payload.check_out_date,
+            adults=payload.adults,
+        )
+    except TravelLiveBookingDisabled as exc:
+        raise HTTPException(403, str(exc)) from exc
+    except TravelSupplierConfigurationError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    except TravelSupplierError as exc:
+        raise HTTPException(502, str(exc)) from exc
+    quotes = [{key: value for key, value in quote.items() if key != "raw_offer"} for quote in raw_quotes]
+    await db["travel_booking_tasks"].update_one(
+        {"booking_task_id": booking_task_id},
+        {"$set": {
+            "sandbox_hotel_search": {
+                "city_code": payload.city_code.strip().upper(),
+                "check_in_date": payload.check_in_date,
+                "check_out_date": payload.check_out_date,
+                "adults": max(1, min(int(payload.adults), 9)),
+                "quotes": quotes,
+                "searched_at": datetime.utcnow(),
+            },
+            "sandbox_hotel_raw_offers": [quote["raw_offer"] for quote in raw_quotes],
+            "updated_at": datetime.utcnow(),
+        }},
+    )
+    return {"success": True, "booking_task_id": booking_task_id, "quotes": quotes, "sandbox": True}
+
+
+@router.post("/travel-bookings/{booking_task_id}/sandbox/{category}/book")
+async def sandbox_book_travel_item(
+    booking_task_id: str,
+    category: str,
+    payload: SandboxBookingRequest,
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    if category not in {"flight", "hotel"}:
+        raise HTTPException(404, "Sandbox booking supports flight and hotel items only.")
+    task = await _authorized_sandbox_task(db, booking_task_id, category)
+    if category == "flight":
+        raw_offers = task.get("live_supplier_raw_offers") or []
+        offer = next((row for row in raw_offers if _clean(row.get("id")) == payload.offer_id), None)
+    else:
+        raw_offers = task.get("sandbox_hotel_raw_offers") or []
+        offer = next((row for row in raw_offers if _clean(row.get("id")) == payload.offer_id), None)
+    if not offer:
+        raise HTTPException(404, "Selected supplier offer was not found. Refresh the quote before booking.")
+
+    booking_path = f"sandbox_bookings.{category}"
+    claimed = await db["travel_booking_tasks"].update_one(
+        {
+            "booking_task_id": booking_task_id,
+            f"{booking_path}.status": {"$nin": ["booking_in_progress", "booked"]},
+        },
+        {"$set": {
+            f"{booking_path}.status": "booking_in_progress",
+            f"{booking_path}.offer_id": payload.offer_id,
+            f"{booking_path}.started_at": datetime.utcnow(),
+            "updated_at": datetime.utcnow(),
+        }},
+    )
+    if not claimed.modified_count:
+        raise HTTPException(409, "A sandbox booking for this item is already in progress or complete.")
+
+    try:
+        result = (
+            await book_amadeus_flight_sandbox(offer=offer, traveler=_sandbox_traveler())
+            if category == "flight"
+            else await book_amadeus_hotel_sandbox(
+                offer_id=payload.offer_id,
+                guests=[_sandbox_guest(index) for index in range(1, max(1, min(int((task.get("sandbox_hotel_search") or {}).get("adults") or 1), 9)) + 1)],
+            )
+        )
+        if not result.get("supplier_order_id"):
+            raise TravelSupplierError("Amadeus returned no sandbox booking reference.")
+    except TravelLiveBookingDisabled as exc:
+        await db["travel_booking_tasks"].update_one(
+            {"booking_task_id": booking_task_id},
+            {"$set": {f"{booking_path}.status": "blocked_live_purchase", f"{booking_path}.error": str(exc), "updated_at": datetime.utcnow()}},
+        )
+        raise HTTPException(403, str(exc)) from exc
+    except (TravelSupplierConfigurationError, TravelSupplierError) as exc:
+        await db["travel_booking_tasks"].update_one(
+            {"booking_task_id": booking_task_id},
+            {"$set": {f"{booking_path}.status": "failed", f"{booking_path}.error": str(exc), "updated_at": datetime.utcnow()}},
+        )
+        raise HTTPException(502, str(exc)) from exc
+
+    await db["travel_booking_tasks"].update_one(
+        {"booking_task_id": booking_task_id},
+        {"$set": {
+            f"{booking_path}.status": "booked",
+            f"{booking_path}.result": result,
+            f"{booking_path}.completed_at": datetime.utcnow(),
+            "updated_at": datetime.utcnow(),
+        }},
+    )
+    booked_items = {**(task.get("sandbox_bookings") or {}), category: {"status": "booked"}}
+    required_items = [
+        item for item, required in (("flight", task.get("ticket_required")), ("hotel", task.get("hotel_required")))
+        if required
+    ]
+    all_booked = all((booked_items.get(item) or {}).get("status") == "booked" for item in required_items)
+    await db["travel_booking_tasks"].update_one(
+        {"booking_task_id": booking_task_id},
+        {"$set": {"sandbox_booking_status": "sandbox_booking_complete" if all_booked else "sandbox_booking_partial"}},
+    )
+    return {
+        "success": True,
+        "booking_task_id": booking_task_id,
+        "category": category,
+        "booking": result,
+        "sandbox_booking_status": "sandbox_booking_complete" if all_booked else "sandbox_booking_partial",
+        "sandbox": True,
+    }
 
 
 @router.get("/approvals/{finance_id}/source-document")
@@ -235,7 +475,8 @@ async def reject_finance_approval(finance_id: str, payload: FinanceRejectRequest
 
 @router.post("/approvals/{finance_id}/approve-trainer-po")
 async def approve_and_send_trainer_po(finance_id: str, db: AsyncIOMotorDatabase = Depends(get_db)):
-    approval = await db["finance_approvals"].find_one({"finance_id": finance_id, "request_type": "trainer_po", "status": "pending_human_approval"}, {"_id": 0})
+    processable_statuses = ["pending_human_approval", "trainer_po_send_failed"]
+    approval = await db["finance_approvals"].find_one({"finance_id": finance_id, "request_type": "trainer_po", "status": {"$in": processable_statuses}}, {"_id": 0})
     if not approval:
         raise HTTPException(404, "Pending trainer PO approval not found")
     requirement = await db["requirements"].find_one(
@@ -250,7 +491,7 @@ async def approve_and_send_trainer_po(finance_id: str, db: AsyncIOMotorDatabase 
     if trainer_amount <= 0:
         raise HTTPException(400, "Training commercial amount is required before sending the trainer PO")
     claimed = await db["finance_approvals"].update_one(
-        {"finance_id": finance_id, "request_type": "trainer_po", "status": "pending_human_approval"},
+        {"finance_id": finance_id, "request_type": "trainer_po", "status": {"$in": processable_statuses}},
         {"$set": {"status": "sending_trainer_po", "updated_at": datetime.utcnow()}},
     )
     if not claimed.modified_count:
@@ -331,12 +572,18 @@ async def dispatch_offline_bookings(requirement_id: str, db=Depends(get_db)):
     logistics = requirement.get("offline_logistics") or {}
     owners = logistics.get("owners") or {}
     answers = logistics.get("answers") or {}
-    categories = [key for key in ("travel", "accommodation", "food") if owners.get(key) == "clahan"]
-    if not categories:
+    requested_categories = [key for key in ("travel", "accommodation", "food") if owners.get(key) == "clahan"]
+    blocked_live_categories = [key for key in requested_categories if key in {"travel", "accommodation"}]
+    categories = [key for key in requested_categories if key == "food"]
+    if not requested_categories:
         return {"status": "no_clahan_bookings"}
     admin = await db["admin_settings"].find_one({"settings_id": "default"}, {"offlineOperations": 1}) or {}
     agent_email = str((admin.get("offlineOperations") or {}).get("travelAgentEmail") or "").strip()
-    update = {"logistics_owners": owners, "updated_at": datetime.utcnow()}
+    update = {
+        "logistics_owners": owners,
+        "blocked_live_booking_categories": blocked_live_categories,
+        "updated_at": datetime.utcnow(),
+    }
     sent_items = set(task.get("booking_requested_items") or [])
     if task.get("booking_request_status") == "sent" and "booking_requested_items" not in task:
         sent_items.update(k for k,v in (task.get("logistics_owners") or {}).items() if v == "clahan")
@@ -370,8 +617,14 @@ async def dispatch_offline_bookings(requirement_id: str, db=Depends(get_db)):
         update.update(booking_request_status="sent", travel_agent_email=agent_email, booking_request_error="")
     except (ValueError, httpx.HTTPError) as exc:
         update.update(booking_request_status="failed", booking_request_error=str(exc)[:500])
+    if not categories:
+        update.update(booking_request_status="sandbox_only", booking_request_error="Live travel/accommodation dispatch is blocked; use the authorized Amadeus sandbox booking flow.")
     await db["offline_coordination_tasks"].update_one(task_key, {"$set": update})
-    return {"status": update["booking_request_status"], "error": update.get("booking_request_error", "")}
+    return {
+        "status": update["booking_request_status"],
+        "blocked_live_categories": blocked_live_categories,
+        "error": update.get("booking_request_error", ""),
+    }
 
 
 @router.post("/approvals/{finance_id}/approve-send")
@@ -424,7 +677,7 @@ async def approve_and_send_invoice(finance_id: str, payload: FinanceApproveReque
                 "subject": f"Invoice {invoice_id} - Clahan Technologies",
                 "body": finance_body,
                 "mail_type": "finance_invoice",
-                "idempotency_key": f"finance-invoice:{finance_id}",
+                "idempotency_key": f"finance-invoice:{invoice_id}:{payload.client_email.strip().lower()}",
                 "attachments": [{"filename": f"{invoice_id}.pdf", "content_base64": base64.b64encode(pdf.content).decode(), "subtype": "pdf"}],
                 "ai_generate": await application_ai_enabled(db),
                 "ai_context": {
@@ -441,9 +694,10 @@ async def approve_and_send_invoice(finance_id: str, payload: FinanceApproveReque
             if mail.json().get("success") is not True:
                 raise HTTPException(502, "Invoice email delivery is not confirmed")
     except Exception as exc:
-        await db["finance_approvals"].update_one({"finance_id": finance_id}, {"$set": {"status": "approved_invoice_send_failed", "error": str(exc), "updated_at": datetime.utcnow()}})
+        await db["finance_approvals"].update_one({"finance_id": finance_id}, {"$set": {"status": "approved_invoice_send_failed", "error": str(exc), "po_id": po_id, "invoice_id": invoice_id, "updated_at": datetime.utcnow()}})
         raise HTTPException(502, f"Invoice created but email failed: {exc}")
-    await db["invoices"].update_one({"invoice_id": invoice_id}, {"$set": {"status": "sent", "sent_to": payload.client_email, "sent_at": datetime.utcnow()}})
-    await db["finance_approvals"].update_one({"finance_id": finance_id}, {"$set": {"status": "invoice_sent", "po_id": po_id, "invoice_id": invoice_id, "reviewed_at": datetime.utcnow(), "updated_at": datetime.utcnow()}})
+    email_id = _clean((mail.json() or {}).get("email_id"))
+    await db["invoices"].update_one({"invoice_id": invoice_id}, {"$set": {"status": "sent", "sent_to": payload.client_email, "email_id": email_id, "sent_at": datetime.utcnow()}})
+    await db["finance_approvals"].update_one({"finance_id": finance_id}, {"$set": {"status": "invoice_sent", "po_id": po_id, "invoice_id": invoice_id, "email_id": email_id, "sent_to": payload.client_email, "reviewed_at": datetime.utcnow(), "updated_at": datetime.utcnow()}})
     await _mark_batch_confirmed_and_pipeline_complete(db, approval)
-    return {"success": True, "finance_id": finance_id, "po_id": po_id, "invoice_id": invoice_id, "status": "invoice_sent", "batch_confirmed": True, "pipeline_status": "completed"}
+    return {"success": True, "finance_id": finance_id, "po_id": po_id, "invoice_id": invoice_id, "email_id": email_id, "sent_to": payload.client_email, "status": "invoice_sent", "batch_confirmed": True, "pipeline_status": "completed"}

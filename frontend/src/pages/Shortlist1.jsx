@@ -28,15 +28,15 @@ function money(v) {
 }
 
 function requirementFlowType(req = {}) {
-  const explicitTarget = String(req.pipeline_target || req.pipeline_page || '').trim().toLowerCase()
-  if (explicitTarget === 'shortlist') return 'proposal'
-  if (explicitTarget === 'shortlist1') return 'confirmed'
-  if (explicitTarget === 'linkedin-pipeline' || explicitTarget === 'linkedin_pipeline') return 'linkedin'
-
   const raw = String(req.batch_flow || req.batch_type || req.requirement_type || req.training_status || req.source || req.metadata?.source || '').toLowerCase()
   if (raw.includes('linkedin')) return 'linkedin'
   if (raw.includes('proposal')) return 'proposal'
   if (raw.includes('confirmed')) return 'confirmed'
+
+  const explicitTarget = String(req.pipeline_target || req.pipeline_page || '').trim().toLowerCase()
+  if (explicitTarget === 'shortlist') return 'proposal'
+  if (explicitTarget === 'shortlist1') return 'confirmed'
+  if (explicitTarget === 'linkedin-pipeline' || explicitTarget === 'linkedin_pipeline') return 'linkedin'
 
   const text = [
     req.title,
@@ -249,8 +249,8 @@ const STAGES = {
   waiting_reply2:       { label: 'Waiting for Reply ',  color: 'bg-sky-100 text-sky-700',         step: 2 },
   slot_booked:          { label: 'Slot Booked 📅',        color: 'bg-amber-100 text-amber-700',     step: 3 },
   interview_scheduled:  { label: 'Interview Scheduled', color: 'bg-purple-100 text-purple-700',  step: 4 },
-  interview_completed:  { label: 'Interview Completed', color: 'bg-indigo-100 text-indigo-700',  step: 4 },
-  selected:             { label: 'Selected ✅',            color: 'bg-emerald-100 text-emerald-700', step: 5 },
+  interview_completed:  { label: 'Interview Completed', color: 'bg-indigo-100 text-indigo-700',  step: 5 },
+  selected:             { label: 'Selected ✅',            color: 'bg-emerald-100 text-emerald-700', step: 6 },
   rejected:             { label: 'Not Selected ',        color: 'bg-red-100 text-red-600',         step: 5 },
   stopped_selected:     { label: 'Stopped - Role Filled', color: 'bg-slate-100 text-slate-500',     step: 0 },
   toc_requested:        { label: 'ToC Sent',               color: 'bg-teal-100 text-teal-700',       step: 3 },
@@ -274,14 +274,14 @@ Object.assign(STAGES, {
   slot_booked: { ...STAGES.slot_booked, label: 'Slots Received' },
   selected: { ...STAGES.selected, label: 'Selected' },
   rejected: { ...STAGES.rejected, label: 'Not Selected' },
-  training_confirmed: { ...STAGES.training_confirmed, label: 'Training Confirmed', step: 6 },
+  training_confirmed: { ...STAGES.training_confirmed, label: 'Training Confirmed', step: 7 },
   po_requested: { ...STAGES.po_requested, step: 7 },
-  client_po_received: { ...STAGES.client_po_received, step: 7 },
+  client_po_received: { ...STAGES.client_po_received, step: 8 },
   invoice_generated: { ...STAGES.invoice_generated, label: 'Invoice Ready', step: 8 },
   invoice_draft_sent_for_review: { ...STAGES.invoice_draft_sent_for_review, step: 8 },
   invoice_sent: { ...STAGES.invoice_sent, label: 'Invoice Sent to Client', step: 8 },
-  toc_requested: { ...STAGES.toc_requested, label: 'ToC Shared', step: 5 },
-  toc_received_pending: { ...STAGES.toc_received_pending, label: 'ToC Received', step: 5 },
+  toc_requested: { ...STAGES.toc_requested, label: 'ToC Shared', step: 6 },
+  toc_received_pending: { ...STAGES.toc_received_pending, label: 'ToC Received', step: 6 },
 })
 
 //  Reminder intervals for Mail 1 (in ms)
@@ -457,6 +457,9 @@ function backendAuthoritativeStage(trainer, req) {
     }
     if (trainerStage && trainerStage !== 'stopped_selected') return trainerStage
     return 'selected'
+  }
+  if (trainer?.interview_completed === true || trainerStage === 'interview_completed') {
+    return 'interview_completed'
   }
   if (commercialStage && ['training_confirmed', 'po_requested', 'client_po_received', 'invoice_generated', 'invoice_draft_sent_for_review', 'invoice_sent'].includes(trainerStage)) {
     return commercialStage
@@ -2697,7 +2700,7 @@ function PipelineProgressSummary({ stage, req, trainer }) {
   )
   // Trainer details/three slots are not the end of the workflow.  The client
   // must select a slot and the Meet link must be delivered to both parties.
-  const selectionDelivered = afterTraining || ['interview_scheduled', 'selected', 'toc_requested', 'toc_received_pending', 'training_confirmed'].includes(stage)
+  const selectionDelivered = afterTraining || ['interview_scheduled', 'interview_completed', 'selected', 'toc_requested', 'toc_received_pending', 'training_confirmed'].includes(stage)
   const progressPct = stage === 'rejected' ? 100 : stage === 'invoice_sent' ? 100 :
     stage === 'invoice_generated' ? 95 :
     stage === 'invoice_draft_sent_for_review' ? 94 :
@@ -2705,6 +2708,7 @@ function PipelineProgressSummary({ stage, req, trainer }) {
     stage === 'po_requested' ? 82 :
     stage === 'training_confirmed' ? 75 :
     ['selected', 'toc_requested', 'toc_received_pending'].includes(stage) ? 68 :
+    stage === 'interview_completed' ? 63 :
     stage === 'interview_scheduled' ? 65 :
     clientSlotsSent ? 50 :
     clientHandoffRetryPending || stage === 'slot_booked' ? 40 :
@@ -2728,7 +2732,7 @@ function PipelineProgressSummary({ stage, req, trainer }) {
               ? 'Waiting for client PO'
               : ['selected', 'toc_requested', 'toc_received_pending'].includes(stage)
                 ? 'Training confirmation is next'
-                : stage === 'interview_scheduled'
+              : ['interview_scheduled', 'interview_completed'].includes(stage)
                   ? 'Waiting for the client decision'
                   : clientSlotsSent
                     ? 'Waiting for the client to select a slot'
@@ -3235,8 +3239,17 @@ function TrainerCard({ trainer, rank, state, req, onStatusUpdate, onRequirementP
 
     if (stage === 'selected') {
       return renderPostSelectionTools({
-        note: 'Trainer selected. Confirm the offline venue and travel/stay terms before bookings; the ToC was already included in Mail 1 and client handoff.',
-        children: <OfflineTravelAgent trainer={trainer} req={req} />,
+        note: 'Trainer selected. Confirm the training details and request the client PO to move this pipeline forward. Check the schedule and contact details before sending.',
+        children: <>
+          <button
+            type="button"
+            onClick={() => setMailModal('mail7_confirm')}
+            className={clsx(BTN, 'mt-2 bg-emerald-700 hover:bg-emerald-800')}
+          >
+            <CheckCircle2 className="h-3.5 w-3.5" /> Confirm training & request PO
+          </button>
+          <OfflineTravelAgent trainer={trainer} req={req} />
+        </>,
       })
     }
 

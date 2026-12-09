@@ -14,8 +14,11 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, Field
 from pymongo.errors import DuplicateKeyError
 from shared.database.service import get_db
+from shared.trainer_certifications import extract_certification_requirements
 from app.config import get_settings
+from app.clients.auth import get_user as get_auth_user, patch_user as patch_auth_user
 from app.routes.requirements import _build_shortlist_for_requirement, _normalise_requirement_payload
+from shared.client_communication import client_communication_signal
 
 router = APIRouter()
 webhook_router = APIRouter()
@@ -28,7 +31,9 @@ SUBSCRIPTION_DAYS = 365
 async def _client(user_id: str, db):
     if not user_id:
         raise HTTPException(401, 'Sign in required')
-    user = await db['auth_users'].find_one({'user_id': user_id, 'status': 'active'})
+    user = await get_auth_user(user_id)
+    if user and user.get('status') != 'active':
+        user = None
     if not user or user.get('role') != 'client':
         raise HTTPException(403, 'Client account required')
     return user
@@ -66,6 +71,9 @@ class ClientRequest(BaseModel):
     request_text: str = Field(min_length=20, max_length=12000)
     domain: str = Field(default='', max_length=120)
     required_skills: list[str] = Field(default_factory=list, max_length=30)
+    required_certifications: list[str] = Field(default_factory=list, max_length=20)
+    preferred_certifications: list[str] = Field(default_factory=list, max_length=20)
+    certification_required: bool = False
     min_experience_years: int = Field(default=0, ge=0, le=70)
     duration_days: Optional[int] = Field(default=None, ge=1, le=365)
     participant_count: Optional[int] = Field(default=None, ge=1, le=100000)
@@ -117,6 +125,7 @@ def _date_from_text(text):
 
 def parse_client_request_text(text):
     normalized = re.sub(r'\r', '', text).strip()
+    certification_requirements = extract_certification_requirements(normalized)
     domain_match = re.search(r'^\s*domain\s*:\s*(.+?)\s*$', normalized, re.I | re.M)
     domain = domain_match.group(1).strip(' .') if domain_match else ''
     if not domain:
@@ -148,6 +157,7 @@ def parse_client_request_text(text):
     return {
         'domain': domain,
         'required_skills': skills,
+        **certification_requirements,
         'duration_days': duration,
         'timeline_start': start,
         'delivery_mode': mode,
@@ -156,6 +166,7 @@ def parse_client_request_text(text):
         'participant_count': int(participants_match.group(1)) if participants_match else None,
         'training_approach': training_approach,
         'requested_deliverables': deliverables,
+        'client_communication_signal': client_communication_signal(normalized),
         'request_text': normalized,
     }
 
@@ -177,7 +188,7 @@ async def update_client_profile(payload: ClientProfileUpdate,
     values = {'name': payload.name.strip(), 'company': payload.company.strip(), 'phone': payload.phone.strip()}
     if any(not value for value in values.values()):
         raise HTTPException(400, 'Name, company, and contact phone are required')
-    await db['auth_users'].update_one({'user_id': user['user_id']}, {'$set': {**values, 'updated_at': datetime.utcnow()}})
+    await patch_auth_user(user['user_id'], **{'set': {**values, 'updated_at': datetime.utcnow()}})
     await db['requirements'].update_many({'client_portal_user_id': user['user_id']}, {'$set': {
         'client_name': values['name'], 'client_company': values['company'], 'client_phone': values['phone'],
     }})
@@ -196,7 +207,7 @@ async def send_client_email_code(x_authenticated_user_id: str = Header(default='
         raise HTTPException(429, 'Wait one minute before requesting another verification code')
     code = f'{secrets.randbelow(1_000_000):06d}'
     code_hash = hashlib.sha256((user['user_id'] + ':' + code).encode()).hexdigest()
-    await db['auth_users'].update_one({'user_id': user['user_id']}, {'$set': {
+    await patch_auth_user(user['user_id'], **{'set': {
         'client_email_code_hash': code_hash, 'client_email_code_expires_at': now + timedelta(minutes=10),
         'client_email_code_sent_at': now, 'client_email_code_attempts': 0,
     }})
@@ -213,8 +224,8 @@ async def send_client_email_code(x_authenticated_user_id: str = Header(default='
         if result.status_code >= 400 or not result.json().get('success'):
             raise RuntimeError('Verification mail was not accepted')
     except Exception:
-        await db['auth_users'].update_one({'user_id': user['user_id'], 'client_email_code_hash': code_hash},
-                                          {'$unset': {'client_email_code_hash': '', 'client_email_code_expires_at': ''}})
+        await patch_auth_user(user['user_id'], **{'unset': ['client_email_code_hash', 'client_email_code_expires_at'],
+                                                  'expected': {'client_email_code_hash': code_hash}})
         logger.warning('Client email verification delivery failed')
         raise HTTPException(502, 'Could not send the verification email. Try again shortly.')
     return {'success': True, 'message': 'Verification code sent to your account email'}
@@ -226,16 +237,19 @@ async def verify_client_email_code(payload: ClientEmailCode,
     user = await _client(x_authenticated_user_id, db)
     now = datetime.utcnow()
     expected = hashlib.sha256((user['user_id'] + ':' + payload.code).encode()).hexdigest()
-    record = await db['auth_users'].find_one({'user_id': user['user_id'], 'client_email_code_expires_at': {'$gt': now}})
-    if not record or record.get('client_email_code_attempts', 0) >= 5:
+    record = user
+    expires_at = record.get('client_email_code_expires_at')
+    if not expires_at or expires_at <= now or record.get('client_email_code_attempts', 0) >= 5:
         raise HTTPException(400, 'Verification code is invalid or expired. Request a new one.')
     if not hmac.compare_digest(record.get('client_email_code_hash', ''), expected):
-        await db['auth_users'].update_one({'user_id': user['user_id']}, {'$inc': {'client_email_code_attempts': 1}})
+        await patch_auth_user(user['user_id'], **{'inc': {'client_email_code_attempts': 1},
+                                                  'expected': {'client_email_code_hash': record.get('client_email_code_hash')}})
         raise HTTPException(400, 'Verification code is incorrect')
-    await db['auth_users'].update_one({'user_id': user['user_id']}, {'$set': {
+    await patch_auth_user(user['user_id'], **{'set': {
         'client_email_verified': True, 'client_email_verified_at': now,
-    }, '$unset': {'client_email_code_hash': '', 'client_email_code_expires_at': '',
-                  'client_email_code_attempts': '', 'client_email_code_sent_at': ''}})
+    }, 'unset': ['client_email_code_hash', 'client_email_code_expires_at',
+                 'client_email_code_attempts', 'client_email_code_sent_at'],
+       'expected': {'client_email_code_hash': record.get('client_email_code_hash')}})
     return {'success': True, 'verified': True}
 
 
@@ -281,6 +295,9 @@ async def create_client_request(payload: ClientRequest, x_authenticated_user_id:
         'requirement_id': req_id,
         'title': f'{domain} Trainer', 'technology_needed': domain, 'domain': domain,
         'required_skills': skills, 'preferred_skills': [],
+        'required_certifications': payload.required_certifications,
+        'preferred_certifications': payload.preferred_certifications,
+        'certification_required': payload.certification_required,
         'min_experience_years': payload.min_experience_years,
         'duration_days': payload.duration_days,
         'participant_count': payload.participant_count,
@@ -298,6 +315,7 @@ async def create_client_request(payload: ClientRequest, x_authenticated_user_id:
         'training_approach': payload.training_approach,
         'client_business_context': payload.business_context,
         'requested_deliverables': payload.requested_deliverables,
+        'client_communication_signal': client_communication_signal(payload.request_text),
         'priority': 'medium', 'status': 'active', 'send_emails': False,
         'client_subscription_paid': True, 'client_subscription_expires_at': user['client_subscription_expires_at'],
         'metadata': {'source': 'client_portal', 'client_user_id': user['user_id']},
@@ -364,7 +382,9 @@ async def list_client_requests(x_authenticated_user_id: str = Header(default='')
 @router.patch('/requests/{requirement_id}/stage')
 async def update_client_request_stage(requirement_id: str, payload: ClientRequestStage,
                                      x_authenticated_user_id: str = Header(default=''), db=Depends(get_db)):
-    user = await db['auth_users'].find_one({'user_id': x_authenticated_user_id, 'status': 'active'})
+    user = await get_auth_user(x_authenticated_user_id)
+    if user and user.get('status') != 'active':
+        user = None
     if not user or user.get('role') != 'admin':
         raise HTTPException(403, 'Staff access required')
     stage = payload.stage.strip().lower()
@@ -379,7 +399,7 @@ async def update_client_request_stage(requirement_id: str, payload: ClientReques
     if not result.matched_count:
         raise HTTPException(404, 'Client portal request not found')
     request = await db['requirements'].find_one({'requirement_id': requirement_id}, {'client_portal_user_id': 1}) or {}
-    client = await db['auth_users'].find_one({'user_id': request.get('client_portal_user_id')}, {'email': 1, 'name': 1})
+    client = await get_auth_user(request.get('client_portal_user_id') or '')
     if client and client.get('email'):
         label = {'received': 'Request received', 'matching': 'Finding trainers', 'team_review': 'TrainerSync team review',
                  'client_review': 'Client review', 'confirmed': 'Confirmed', 'closed': 'Closed'}[stage]
@@ -442,7 +462,7 @@ async def _activate_subscription(db, payment_order, payment_id):
     activated = await db['client_subscriptions'].find_one({'razorpay_order_id': payment_order['razorpay_order_id']}) or payment_order
     expiry = activated.get('expires_at') or (now + timedelta(days=SUBSCRIPTION_DAYS))
     started = activated.get('paid_at') or now
-    await db['auth_users'].update_one({'user_id': payment_order['client_user_id']}, {'$set': {
+    await patch_auth_user(payment_order['client_user_id'], **{'set': {
         'client_subscription_status': 'active', 'client_subscription_started_at': started,
         'client_subscription_expires_at': expiry, 'client_subscription_payment_id': activated.get('razorpay_payment_id') or payment_id,
         'client_subscription_amount': SUBSCRIPTION_AMOUNT_PAISE, 'updated_at': now,

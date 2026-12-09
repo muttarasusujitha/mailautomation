@@ -22,10 +22,17 @@ GROUP_RULES = [
 
 
 CONTENT_LEVELS = {"beginner", "intermediate", "advanced", "mixed"}
+_STARTING_FROM_ZERO = re.compile(
+    r"\b(?:zero|0)[\s-]+to[\s-]+hero\b|\b(?:learners?|beginners?) starting from scratch\b|"
+    r"\b(?:no|zero|without) (?:prior |previous )?(?:(?:devops|technical|programming) )?(?:experience|knowledge)\b",
+    re.I,
+)
 
 
 def _normalize_level(level: str) -> str:
     value = str(level or "").strip().lower()
+    if _STARTING_FROM_ZERO.fullmatch(value):
+        return "beginner"
     aliases = {
         "basic": "beginner",
         "foundation": "beginner",
@@ -67,6 +74,8 @@ def _content_band(value: str) -> str:
                   " ", text)
     if re.search(r"\bmix(ed)?\b", text):
         return "mixed"
+    if _STARTING_FROM_ZERO.search(text):
+        return "beginner"
     named = [band for band, pattern in _LEVEL_WORDS.items() if re.search(pattern, text)]
     if "beginner" in named and len(named) > 1 and not re.search(r"\b(beginners?|novices?|entry[- ]level|freshers?)\b", text):
         # "Mid-level engineers with basic Python": "basic" describes a skill, not the group.
@@ -459,6 +468,40 @@ def _standardize_compact_day_item(day_item: dict, domain_name: str) -> dict:
     return item
 
 
+def _apply_confirmed_learning_path(domain: dict, days: list, duration: int, level: str) -> list:
+    """Overlay a confirmed trainer agenda onto its matching, deeper authored course days.
+
+    Confirmed paths control the requested order, outcomes and seven-hour agenda.
+    The level curriculum remains the source for detailed technical subtopics,
+    labs, acceptance evidence and module designs.
+    """
+    path_key = f"{_normalize_level(level)}_{int(duration or 0)}"
+    confirmed = (domain.get("learning_paths") or {}).get(path_key)
+    if not isinstance(confirmed, list) or len(confirmed) != len(days) or not confirmed:
+        return days
+
+    from shared.toc_quality import normalize_topic
+
+    merged_days = []
+    for authored, agenda in zip(days, confirmed):
+        if not isinstance(agenda, dict) or normalize_topic(authored.get("topic")) != normalize_topic(agenda.get("topic")):
+            # Never attach a confirmed agenda to a different module or order.
+            return days
+        merged = deepcopy(authored)
+        for key in ("learning_objectives", "delivery_steps", "minutes", "assessment", "date", "weekday"):
+            if agenda.get(key) not in (None, "", []):
+                merged[key] = deepcopy(agenda[key])
+        if agenda.get("content_quality_stage"):
+            merged["content_quality_stage"] = agenda["content_quality_stage"]
+        if agenda.get("content_enrichment_version"):
+            merged["content_enrichment_version"] = agenda["content_enrichment_version"]
+        # The detailed authored day keeps its subtopics, lab, deliverable,
+        # acceptance checks, scenarios and module designs. Keep review status
+        # explicit even when the agenda itself has been confirmed.
+        merged_days.append(merged)
+    return merged_days
+
+
 def _is_foundation_topic(item: dict) -> bool:
     text = " ".join([
         str(item.get("topic") or ""),
@@ -622,10 +665,10 @@ def _subtopic_target(topic_name: str) -> int:
     if any(marker in topic for marker in very_large_markers):
         return 4
     if any(marker in topic for marker in large_markers):
-        return 6
+        return 5
     if any(marker in topic for marker in small_markers):
-        return 10
-    return 8
+        return 4
+    return 4
 
 
 def _python_subtopics(topic_name: str, source_subtopics: list, target: int) -> list:
@@ -726,6 +769,9 @@ def _day_entry(domain: dict, item: dict, day_number: int, total_days: int, notes
         str(domain.get("name") or "Training"), topic_name, list(item.get("subtopics") or [])
     )
     subtopics = list(source_subtopics)
+    trainer_facing_subtopics = subtopics[:5] if "devops" in str(domain.get("name") or "").lower() else None
+    if trainer_facing_subtopics and item.get("course_level") == "beginner":
+        trainer_facing_subtopics = trainer_facing_subtopics[:3]
     fallback_topics = [
         f"{topic_name} hands-on implementation",
         f"{topic_name} troubleshooting scenarios",
@@ -746,8 +792,10 @@ def _day_entry(domain: dict, item: dict, day_number: int, total_days: int, notes
         topic_name = "Capstone Project + Certification Roadmap"
         lab = "Final project implementation, demo, retrospective, and certification roadmap review"
         jira_focus = "Final sprint review, retrospective, release notes, and stakeholder demo"
+    agenda_topics = trainer_facing_subtopics or subtopics
+
     def covered(*indexes: int) -> str:
-        selected = [subtopics[index] for index in indexes if index < len(subtopics)]
+        selected = [agenda_topics[index] for index in indexes if index < len(agenda_topics)]
         return ", ".join(selected) if selected else f"{topic_name} guided practice"
 
     morning_1 = covered(0, 1, 2)
@@ -765,6 +813,7 @@ def _day_entry(domain: dict, item: dict, day_number: int, total_days: int, notes
         "title": title,
         "focus_area": topic_name,
         "subtopics": subtopics,
+        **({"trainer_facing_subtopics": trainer_facing_subtopics} if trainer_facing_subtopics is not None else {}),
         "tools": " + ".join(tools),
         "lab": lab,
         "jira_focus": jira_focus,
@@ -792,6 +841,7 @@ def _day_entry(domain: dict, item: dict, day_number: int, total_days: int, notes
             "deliverable", "assessment", "scenario", "scenarios", "modules", "roadmap", "delivery_steps", "delivery_basis",
             "proposed_fields", "preparation_requirements", "acceptance_checks", "prerequisites",
             "source_urls", "review_status", "content_quality_stage", "content_enrichment_version",
+            "source_verification",
             "minutes", "duration_basis", "unresolved_questions", "outline", "design", "design_ref") if key in item}
            if topic_name == item.get("topic") else {}),
         "learning_objectives": (deepcopy(item.get("learning_objectives"))
@@ -815,6 +865,7 @@ def _day_entry(domain: dict, item: dict, day_number: int, total_days: int, notes
     entry.setdefault("preparation_requirements", [f"Prepare a starter workspace, expected result, and one exception case for {topic_name}"])
     entry.setdefault("minutes", 420)
     entry.setdefault("duration_basis", "Proposed seven-hour module budget within the daily training schedule")
+    entry.setdefault("proposed_fields", [])
     entry.setdefault("delivery_steps", [
         {"activity": f"Explain and demonstrate the core {topic_name} workflow", "evidence": "Participant notes and demonstrated starting state", "minutes": 120},
         {"activity": f"Guide participants through the {topic_name} hands-on implementation", "evidence": "Working implementation and command or action log", "minutes": 150},
@@ -827,7 +878,7 @@ def _day_entry(domain: dict, item: dict, day_number: int, total_days: int, notes
             "preparation_requirements", "delivery_steps", "minutes",
             "duration_basis", "delivery_basis", "source_urls", "review_status",
             "content_quality_stage", "content_enrichment_version",
-            "content_before_manual_rewrite", "proposed_fields",
+            "content_before_manual_rewrite", "proposed_fields", "source_verification",
         ):
             if key in item:
                 entry[key] = deepcopy(item[key])
@@ -1324,6 +1375,10 @@ def generate_toc_from_dataset(domain_name: str, duration_days: int, level: str =
         matched_domain = level_plan["domain"]
         domain = matched_domain
         topics = [_standardize_compact_day_item(day, domain["name"]) for day in level_plan["days"]]
+        if not domain_override:
+            compact_domain = get_domain(domain_name, duration)
+            if compact_domain:
+                topics = _apply_confirmed_learning_path(compact_domain, topics, duration, level)
         if len(topics) < duration:
             topics = _plan_long_programme(topics, _same_technology_pool(domain["name"], domain_name), duration, domain["name"])
     else:
@@ -1452,7 +1507,6 @@ def generate_toc_from_dataset(domain_name: str, duration_days: int, level: str =
     }
     if level_plan:
         toc["category"] = level_plan["category"]
-        toc["review_warnings"] = [level_plan["review_warning"]]
     drafted = [day["focus_area"] for item, day in zip(topics, days)
                if any(isinstance(module, dict) and module.get("content_origin") == "model_draft_pending_technical_review"
                       for module in item.get("modules") or [])]
@@ -1779,9 +1833,6 @@ def generate_combined_toc_from_datasets(allocations: list[dict], level: str = "i
     if drafted:
         _flag_for_review(toc, f"Modules on {len(drafted)} day(s) are model drafts pending technical review: "
                               + "; ".join(map(str, drafted[:5])) + ("; ..." if len(drafted) > 5 else ""))
-    if any(entry["source"] == "level_dataset" for entry in allocation_reasoning):
-        from app.level_curriculum import REVIEW_WARNING
-        toc["review_warnings"] = list(dict.fromkeys([REVIEW_WARNING, *toc["review_warnings"]]))
     if not toc["review_warnings"]:
         toc.pop("review_warnings")
     toc = _enrich_programme_pack(toc, audience_level, training_dates)

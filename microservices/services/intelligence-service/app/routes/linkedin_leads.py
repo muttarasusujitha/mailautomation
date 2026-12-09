@@ -44,6 +44,11 @@ class LinkedInLeadSearchRequest(BaseModel):
     source: Optional[str] = "linkedin"
     # An ID from the page, saved with the run report (GET /search-runs?search_ref=...).
     search_ref: Optional[str] = ""
+    # Frontend sends these additional fields - accept them even if not used
+    max_domains: Optional[int] = None
+    concurrency: Optional[int] = None
+    deep_search: Optional[bool] = None
+    queue_retry_on_blocked: Optional[bool] = None
 
 
 class BackfillClientContactsRequest(BaseModel):

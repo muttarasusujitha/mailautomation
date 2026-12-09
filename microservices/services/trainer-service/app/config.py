@@ -7,6 +7,7 @@ from typing import List
 
 class Settings(BaseSettings):
     SERVICE_NAME: str = "trainer-service"
+    ENVIRONMENT: str = "development"
     HOST: str = "0.0.0.0"
     PORT: int = 8004
     DEBUG: bool = False
@@ -18,7 +19,14 @@ class Settings(BaseSettings):
     EMAIL_SERVICE_URL: str = "http://email-service:8002"
     NOTIFICATION_SERVICE_URL: str = "http://notification-service:8003"
     CORE_API_URL: str = "http://core-api:8001"
+    AUTH_SERVICE_URL: str = "http://auth-service:8008"
     INTERNAL_SERVICE_TOKEN: str = ""
+    CURRICULUM_S3_BUCKET: str = "trainersync-toc-datasets-856114195130-eu-north-1"
+    CURRICULUM_S3_KEY: str = "toc-datasets/current.zip"
+    RESUME_S3_BUCKET: str = "trainersync-toc-datasets-856114195130-eu-north-1"
+    RESUME_S3_PREFIX: str = "resumes"
+    AWS_REGION: str = "eu-north-1"
+    S3_REGION: str = "eu-north-1"
 
     # Live travel supplier. Keep these only in the service environment; never
     # expose them to the browser or store them in a booking task.
@@ -28,11 +36,23 @@ class Settings(BaseSettings):
 
     GEMINI_API_KEY: str = ""
     GEMINI_MODEL: str = "gemini-3.5-flash-lite"
+    AIMLAPI_API_KEY: str = ""
+    AIMLAPI_BASE_URL: str = "https://api.aimlapi.com/v1"
+    AIMLAPI_MODEL: str = ""
+    XAI_API_KEY: str = ""
+    XAI_MODEL: str = "grok-4.7"
+    BEDROCK_REGION: str = "eu-north-1"
+    BEDROCK_MODEL_ID: str = "global.openai.gpt-6-luna"
+    CLOUDFLARE_ACCOUNT_ID: str = ""
+    CLOUDFLARE_API_TOKEN: str = ""
+    CLOUDFLARE_MODEL: str = "@cf/meta/llama-3.1-8b-instruct-fp8-fast"
+    CLOUDFLARE_DAILY_REQUEST_LIMIT: int = 20
+    CLOUDFLARE_MAX_OUTPUT_TOKENS: int = 5000
     ANTHROPIC_API_KEY: str = ""
     OPENAI_API_KEY: str = ""
     OPENAI_MODEL: str = "gpt-5.5"
     TOC_EMBEDDING_MODEL: str = "text-embedding-3-small"
-    AI_PROVIDER: str = "openai"
+    AI_PROVIDER: str = "ollama"
     OLLAMA_URL: str = "http://localhost:11434/api/generate"
     OLLAMA_MODEL: str = "qwen3:8b"
     OLLAMA_TOC_TIMEOUT_SECONDS: int = 300

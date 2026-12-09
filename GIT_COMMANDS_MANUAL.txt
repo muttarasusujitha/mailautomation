@@ -1,0 +1,139 @@
+# Manual Git Commands - Copy & Paste These
+
+## Step 1: Install Git for Windows (if not installed)
+
+Download from: https://git-scm.com/download/win
+Install with default settings.
+
+After installation, restart PowerShell.
+
+---
+
+## Step 2: Open PowerShell in Project Directory
+
+Right-click in C:\Users\sujit\Desktop\mail folder
+Select "Open in Terminal" or "Open PowerShell here"
+
+Or in PowerShell:
+cd C:\Users\sujit\Desktop\mail
+
+---
+
+## Step 3: Configure Git (First Time Only)
+
+git config --global user.name "muttarasusujitha"
+git config --global user.email "your-email@example.com"
+
+---
+
+## Step 4: Check What Files Changed
+
+git status
+
+You should see:
+- Modified: Dockerfile.linkedin
+- Modified: linkedin_leads.py
+- Modified: nginx.conf
+- Modified: .env
+- And ~15 more files
+
+---
+
+## Step 5: Stage All Changes
+
+git add .
+
+Or stage specific files:
+git add microservices/services/intelligence-service/Dockerfile.linkedin
+git add microservices/services/intelligence-service/app/routes/linkedin_leads.py
+git add microservices/gateway/nginx.conf
+git add microservices/.env
+git add deploy-linkedin-fix.sh
+git add DEPLOY-NOW.ps1
+git add *.md
+
+---
+
+## Step 6: Commit Changes
+
+git commit -m "Fix: Enable LinkedIn search for trainers and clients
+
+- Add local curriculum datasets to Docker image (157 files, 13.57 MB)
+- Fix API validation for LinkedIn search requests (422 errors)
+- Add all missing Python modules (lead_queries, trainer_targets, etc.)
+- Restore production HTTPS configuration for nginx
+- LinkedIn session active with 24 cookies
+- 134 training domains loaded successfully
+- Enable trainer profile search and client post search"
+
+---
+
+## Step 7: Push to GitHub
+
+git push origin main
+
+Or if your branch is different:
+git push origin master
+
+---
+
+## Step 8: Verify Push
+
+Check your repository:
+https://github.com/muttarasusujitha/mailautomation
+
+You should see your commit there!
+
+---
+
+## If Git Push Asks for Credentials:
+
+Option A - Personal Access Token:
+1. Go to: https://github.com/settings/tokens
+2. Generate new token (classic)
+3. Select: repo (all permissions)
+4. Copy the token
+5. When git asks for password, paste the token
+
+Option B - SSH Key (if configured):
+git remote set-url origin git@github.com:muttarasusujitha/mailautomation.git
+git push origin main
+
+Option C - GitHub CLI:
+gh auth login
+git push origin main
+
+---
+
+## If Push Fails with Authentication Error:
+
+# Use GitHub CLI instead:
+gh auth login
+# Follow the prompts to authenticate
+
+# Then push:
+gh repo sync
+
+---
+
+## After Successful Push:
+
+✓ Code is now on GitHub
+✓ Ready to deploy to production
+
+Next: Deploy to production server
+See: PRODUCTION_DEPLOY_COMMANDS.txt
+
+---
+
+## Quick Reference - All Commands in Order:
+
+cd C:\Users\sujit\Desktop\mail
+git status
+git add .
+git commit -m "Fix: Enable LinkedIn search for trainers and clients"
+git push origin main
+
+Done! ✓
+
+---

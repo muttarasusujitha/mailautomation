@@ -21,9 +21,56 @@ def test_mail1_ai_receives_batch_rules_and_reference(monkeypatch, flow, expected
     assert 'Verified scope: five days.' in prompt
 
 
+def test_aimlapi_provider_generates_trainer_mail(monkeypatch):
+    import openai
+
+    create = AsyncMock(return_value=SimpleNamespace(choices=[SimpleNamespace(
+        message=SimpleNamespace(content="SUBJECT: Training\nBODY: Please confirm."),
+    )]))
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    captured = {}
+
+    def make_client(**kwargs):
+        captured.update(kwargs)
+        return client
+
+    monkeypatch.setattr(openai, "AsyncOpenAI", make_client, raising=False)
+    monkeypatch.setattr(shortlists.settings, "AI_PROVIDER", "aimlapi")
+    monkeypatch.setattr(shortlists.settings, "AIMLAPI_API_KEY", "test-aiml-key")
+    monkeypatch.setattr(shortlists.settings, "AIMLAPI_MODEL", "test-model")
+    monkeypatch.setattr(shortlists.settings, "AIMLAPI_BASE_URL", "https://api.aimlapi.com/v1")
+
+    result = asyncio.run(shortlists._invoke_mail_model("system instructions", "grounded prompt"))
+
+    assert result == "SUBJECT: Training\nBODY: Please confirm."
+    assert captured["api_key"] == "test-aiml-key"
+    assert captured["base_url"] == "https://api.aimlapi.com/v1"
+    assert create.call_args.kwargs["model"] == "test-model"
+    assert create.call_args.kwargs["messages"] == [
+        {"role": "system", "content": "system instructions"},
+        {"role": "user", "content": "grounded prompt"},
+    ]
+
+
+def test_explicit_batch_flow_wins_over_stale_page_target():
+    assert shortlists._is_proposal_requirement({'pipeline_target': 'shortlist1', 'batch_flow': 'proposal'}) is True
+    assert shortlists._is_proposal_requirement({'pipeline_target': 'shortlist', 'batch_flow': 'confirmed'}) is False
+
+
+def test_client_proposal_intent_overrides_incorrect_confirmed_batch_fields():
+    requirement = {
+        'pipeline_target': 'shortlist1',
+        'batch_flow': 'confirmed',
+        'batch_type': 'confirmed',
+        'client_requirement_text': 'Please share trainer profiles and a proposal for DevOps.',
+    }
+    assert shortlists._is_proposal_requirement(requirement) is True
+    assert shortlists._is_shortlist_proposal_requirement(requirement) is True
+
+
 @pytest.mark.parametrize('page,proposal', [('shortlist', True), ('shortlist1', False)])
-def test_explicit_page_controls_batch_flow(page, proposal):
-    assert shortlists._is_proposal_requirement({'pipeline_target': page, 'batch_flow': 'proposal'}) is proposal
+def test_page_target_is_fallback_when_batch_flow_is_missing(page, proposal):
+    assert shortlists._is_proposal_requirement({'pipeline_target': page}) is proposal
 
 
 def test_generate_ai_mail_refuses_template_mode():

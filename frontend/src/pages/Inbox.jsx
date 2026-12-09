@@ -85,7 +85,7 @@ const INBOX_PROVIDERS = new Set(['gmail_api', 'imap', 'smtp_only'])
 
 const normalizeClientInboxCfg = (cfg = {}) => ({
   ...cfg,
-  autoProcessingEnabled: true,
+  autoProcessingEnabled: cfg.autoSendEnabled ?? cfg.autoProcessingEnabled ?? false,
   inboxProvider: INBOX_PROVIDERS.has(cfg.inboxProvider) ? cfg.inboxProvider : 'smtp_only',
 })
 
@@ -311,7 +311,7 @@ export default function Inbox() {
   const [loading, setLoading] = useState(true)
   const [syncingNow, setSyncingNow] = useState(false)
   const [clientInboxCfg, setClientInboxCfg] = useState({ inboxProvider: 'smtp_only' })
-  const [autoSendEnabled, setAutoSendEnabled] = useState(true)
+  const [autoSendEnabled, setAutoSendEnabled] = useState(false)
   const [autoSendThreshold, setAutoSendThreshold] = useState(70)
 
   const queryStatus = filter === 'all' ? '' : filter
@@ -348,8 +348,8 @@ export default function Inbox() {
       const settings = res.data.settings || res.data
       const cfg = settings.clientInboxCfg || {}
       setClientInboxCfg(normalizeClientInboxCfg(cfg))
-      setAutoSendEnabled(true)
-      setAutoSendThreshold(Number(cfg.autoSendThreshold || 70))
+      setAutoSendEnabled(Boolean(cfg.autoSendEnabled ?? settings.autoSendCfg?.enabled ?? settings.schedulerCfg?.autoSendEnabled ?? false))
+      setAutoSendThreshold(Number(cfg.autoSendThreshold ?? settings.autoSendCfg?.threshold ?? settings.schedulerCfg?.autoSendConfidenceThreshold ?? 70))
     } catch {}
   }
 

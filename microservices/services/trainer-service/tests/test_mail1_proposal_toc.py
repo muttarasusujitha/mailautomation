@@ -72,11 +72,11 @@ def test_missing_toc_blocks_email_delivery(monkeypatch, toc, status):
     assert not any("/email/send" in url for url, _ in calls)
 
 
-@pytest.mark.parametrize("flow", [
-    {"batch_flow": "confirmed"},
-    {"batch_flow": "proposal", "pipeline_target": "shortlist1"},
+@pytest.mark.parametrize("flow,expected_suffix,expected_phrase", [
+    ({"batch_flow": "confirmed"}, " - Confirmed Batch TOC.xlsx", "for the confirmed batch is attached"),
+    ({"batch_flow": "proposal", "pipeline_target": "shortlist1"}, " - Proposed TOC.xlsx", "proposed ToC/course agenda is attached"),
 ])
-def test_confirmed_batch_still_generates_without_action(monkeypatch, flow):
+def test_batch_still_generates_without_action(monkeypatch, flow, expected_suffix, expected_phrase):
     result, calls, generate = setup_delivery(
         monkeypatch, requirement(**flow, toc_action=""), toc={"title": "DevOps"},
     )
@@ -84,9 +84,8 @@ def test_confirmed_batch_still_generates_without_action(monkeypatch, flow):
     generate.assert_awaited_once()
     assert calls[-1][1]["attachments"]
     mail = calls[-1][1]
-    assert mail["attachments"][0]["filename"].endswith(" - Confirmed Batch TOC.xlsx")
-    assert "for the confirmed batch is attached" in mail["body"]
-    assert "proposed ToC/course agenda is attached" not in mail["body"]
+    assert mail["attachments"][0]["filename"].endswith(expected_suffix)
+    assert expected_phrase in mail["body"]
 
 
 def test_proposal_without_generation_instruction_still_attaches_generated_toc(monkeypatch):

@@ -417,17 +417,16 @@ function trainerRating(t) {
     t.star_rating,
   ]
   const explicitRating = ratingFields.find(value => Number.isFinite(Number(value)) && Number(value) > 0)
-  const raw = explicitRating ?? trainerProfileScore(t)
-  let rating = Number(raw) || 0
-  if (rating > 5) rating /= 20
-  else if (rating > 0 && rating <= 1) rating *= 5
+  const rating = Number(explicitRating) || 0
+  if (rating > 5) return 0
   return Math.max(0, Math.min(5, Math.round(rating * 10) / 10))
 }
 
 function TrainerRatingStars({ trainer }) {
   const rating = trainerRating(trainer)
   const filledStars = Math.round(rating)
-  const label = rating > 0 ? `${rating.toFixed(1)} / 5` : 'Not rated'
+  const displayRating = Number.isInteger(rating) ? String(rating) : rating.toFixed(1)
+  const label = rating > 0 ? `${displayRating} / 5` : 'Not rated'
 
   return (
     <div className="inline-flex items-center gap-1 rounded-full border border-amber-100 bg-amber-50 px-2 py-1 text-xs font-semibold text-amber-700" title={`Trainer rating: ${label}`}>
@@ -486,11 +485,6 @@ function TrainerRankPill({ trainer }) {
 
 function trainerRecordId(trainer) {
   return displayText(trainer?.trainer_id || trainer?._id)
-}
-
-function dayRateText(value) {
-  const rate = numericValue(value)
-  return rate ? `INR ${rate.toLocaleString('en-IN')}` : 'Not available'
 }
 
 function trainerBreakdown(t) {
