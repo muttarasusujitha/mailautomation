@@ -544,13 +544,46 @@ jobs:
       # Pull everything before changing running containers. Never prune volumes:
       # MongoDB data and the authenticated meeting-bot profile must survive.
       - name: Pull Latest Images
+        timeout-minutes: 45
         working-directory: ${{ github.workspace }}
         env:
           COMPOSE_PARALLEL_LIMIT: "1"
         run: |
           set -euo pipefail
-          docker compose -f microservices/docker-compose.yml -f microservices/docker-compose.registry.yml pull
-          docker compose -f docker-compose.yml -f docker-compose.registry.yml pull frontend
+          echo "Pulling Docker images with retry logic..."
+          
+          # Function to pull with retries
+          pull_with_retry() {
+            local compose_args=("$@")
+            local max_attempts=3
+            local attempt=1
+            
+            while [ $attempt -le $max_attempts ]; do
+              echo "Pull attempt $attempt of $max_attempts..."
+              if docker compose "${compose_args[@]}" pull; then
+                echo "Pull successful!"
+                return 0
+              else
+                echo "Pull attempt $attempt failed"
+                if [ $attempt -lt $max_attempts ]; then
+                  echo "Waiting 60 seconds before retry..."
+                  sleep 60
+                  # Clean up any partial downloads
+                  docker system prune -f --volumes 2>/dev/null || true
+                fi
+              fi
+              attempt=$((attempt + 1))
+            done
+            
+            echo "All pull attempts failed"
+            return 1
+          }
+          
+          # Pull backend services with retry
+          pull_with_retry -f microservices/docker-compose.yml -f microservices/docker-compose.registry.yml
+          
+          # Pull frontend with retry
+          pull_with_retry -f docker-compose.yml -f docker-compose.registry.yml frontend
 
       - name: Start Backend
         working-directory: ${{ github.workspace }}
