@@ -20,7 +20,7 @@ def test_missing_input_is_not_reported_as_missing_trainer_slots():
     assert not summary['client_handoff_completed']
 
 
-def test_followup_requests_only_availability_when_profile_is_already_stored():
+def test_followup_requests_exact_slots_when_profile_is_already_stored():
     requirement = {"client_requirement_text": "Please confirm trainer availability for 10 October."}
     trainer = {
         "profile_summary": "DevOps corporate trainer with 12 years experience.",
@@ -29,7 +29,7 @@ def test_followup_requests_only_availability_when_profile_is_already_stored():
     }
 
     assert _trainer_missing_followup_details(trainer, requirement) == [
-        "Availability for the specified training dates"
+        "Exactly three interview/discussion slots (date, time, and time zone)"
     ]
 
 

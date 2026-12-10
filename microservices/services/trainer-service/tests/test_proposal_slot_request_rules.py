@@ -14,7 +14,7 @@ def _proposal(**overrides):
 def test_proposal_mail1_always_requests_exactly_three_slots():
     body = _clean_confirmed_mail1_body("Trainer", _proposal(), "SailPoint IdentityIQ", {})
     assert "Please share exactly three interview/discussion slot options" in body
-    assert "tentative availability" not in body
+    assert "tentative availability for the proposed engagement" in body
 
 
 def test_proposal_mail1_requests_three_slots_when_client_asks():

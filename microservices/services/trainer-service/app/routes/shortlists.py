@@ -876,10 +876,16 @@ def _clean_confirmed_mail1_body(trainer_name: str, requirement: Dict[str, Any], 
         selected.append('relevant certifications, if any')
     selected.extend(requested_documents(requirement))
     ask = _join_mail1_items(list(dict.fromkeys(selected)))
+    availability = (
+        "tentative availability for the proposed engagement"
+        if is_proposal else "availability for this schedule"
+    )
     request_line = (
-        f"Please confirm that you can deliver this training and share your {ask}.\n\n"
+        f"Please confirm that you can deliver this training, share your {ask}, and provide your {availability} "
+        "in the three slot options below.\n\n"
         if ask else
-        "Please confirm that you can deliver this training.\n\n"
+        f"Please confirm that you can deliver this training and provide your {availability} "
+        "in the three slot options below.\n\n"
     )
     # Commercials are deliberately not requested here. Clahan calculates the
     # trainer commercial: a proposal shows the offer for the trainer to

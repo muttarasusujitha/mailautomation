@@ -199,7 +199,7 @@ def test_devops_schedule_is_confirmed_and_mail1_states_only_those_facts():
     assert "updated CV" in body
     assert "[Your available date 1]" in body
     assert "[Your available date 3]" in body
-    assert "For example:\n- [Your available date 1]" in body
+    assert "Format only; replace each placeholder with your actual availability:\n- [Your available date 1]" in body
     assert "01 November 2026" not in body
     assert "03 November 2026" not in body
     assert "05 November 2026" not in body
