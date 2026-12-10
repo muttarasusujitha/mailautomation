@@ -166,17 +166,27 @@ def post_card(slug, title, snippet):
             f'<p>{snippet}</p></li>').encode()
 
 
+def _recent_activity_id(days_ago=1):
+    # LinkedIn activity IDs carry their post time (milliseconds << 22). A fixed ID
+    # ages past the 30-day "recent" filter and fails the test on a later date.
+    import time
+    return ((int(time.time()) - days_ago * 86400) * 1000) << 22
+
+
 def test_client_mode_finds_requirement_posts_with_recent_filter(tmp_path):
     from app.clients.trainer_finder import find_leads
     seen_urls = []
+    acme_id = _recent_activity_id()
+    saved_id = acme_id + 1
+    acme_url = f'https://www.linkedin.com/posts/acme_python-activity-{acme_id}-AbCd'
 
     def reply(url):
         seen_urls.append(url)
         return 200, page(
-            post_card('acme_python-activity-7525708804915200000-AbCd', 'Acme: Python trainer required',
+            post_card(f'acme_python-activity-{acme_id}-AbCd', 'Acme: Python trainer required',
                       'We are looking for a freelance Python trainer in Pune. Contact hr@acme.in'),
-            post_card('acme_python-activity-7525708804915200000-AbCd', 'Acme: Python trainer required', ''),
-            post_card('saved_python-activity-7525708804915200001-xy', 'Saved: Python trainer needed', 'need trainer'),
+            post_card(f'acme_python-activity-{acme_id}-AbCd', 'Acme: Python trainer required', ''),
+            post_card(f'saved_python-activity-{saved_id}-xy', 'Saved: Python trainer needed', 'need trainer'),
             post_card('ravi_my-python-course-activity-7111111111111111111-zz', 'Ravi: my Python course',
                       'I am a Python trainer, join my batch'),
             post_card('beta_java-activity-7222222222222222222-qq', 'Beta: Java trainer required', 'Need a Java trainer'),
@@ -185,9 +195,9 @@ def test_client_mode_finds_requirement_posts_with_recent_filter(tmp_path):
                    max_pages=1, min_interval=0, browser_fallback=False, recent={'month': {'df': 'm'}})
     fetcher = Fetcher({('www.alpha.test', 0): reply})
     rows, report = asyncio.run(find_leads(
-        'Python', 50, mode='client', exclude={'linkedin:activity:7525708804915200001'},
+        'Python', 50, mode='client', exclude={f'linkedin:activity:{saved_id}'},
         engines=[alpha], fetcher=fetcher, budget=30, health=EngineHealth(tmp_path / 'h.json')))
-    assert [row['url'] for row in rows] == ['https://www.linkedin.com/posts/acme_python-activity-7525708804915200000-AbCd']
+    assert [row['url'] for row in rows] == [acme_url]
     assert 'keyword_qualified' not in rows[0]
     assert report['mode'] == 'client' and report['recent_filter'] == 'month' and report['already_saved'] == 1
     assert all(url.endswith('&df=m') for url in seen_urls)
