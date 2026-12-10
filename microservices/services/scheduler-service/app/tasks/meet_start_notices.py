@@ -103,6 +103,7 @@ def _due_notice_query(now: datetime) -> dict:
         "direction": "outbound",
         "mail_type": "mail4",
         "meet_start_notice_sent": {"$ne": True},
+        "reschedule_requested": {"$ne": True},
         "$and": [
             has_link,
             {"$or": [
@@ -138,6 +139,33 @@ def _due_notice_query(now: datetime) -> dict:
     }
 
 
+async def _reschedule_in_progress(db, log: dict) -> bool:
+    """True while the trainer's interview is being rescheduled.
+
+    The inbox marks the shortlist entry (pipeline_status and
+    reschedule_requested) and only retires the old mail4 log after the new
+    booking succeeds, so the old log alone still looks due.
+    """
+    if log.get("reschedule_requested") is True:
+        return True
+    requirement_id = _clean(log.get("requirement_id"))
+    trainer_id = _clean(log.get("trainer_id"))
+    if not requirement_id or not trainer_id:
+        return False
+    shortlist = await db["shortlists"].find_one(
+        {"requirement_id": requirement_id, "top_trainers.trainer_id": trainer_id},
+        {"_id": 0, "top_trainers.$": 1},
+    ) or {}
+    trainer = next(
+        (item for item in shortlist.get("top_trainers") or [] if _clean(item.get("trainer_id")) == trainer_id),
+        {},
+    )
+    return (
+        trainer.get("reschedule_requested") is True
+        or _clean(trainer.get("pipeline_status")).lower() == "interview_reschedule_requested"
+    )
+
+
 async def _send_start_notices(*, dry_run: bool = False):
     db = get_db()
     now = datetime.utcnow()
@@ -157,6 +185,9 @@ async def _send_start_notices(*, dry_run: bool = False):
         interview_link = _clean(log.get("interview_link") or log.get("meet_link"))
         interview_date = _clean(log.get("interview_date") or log.get("date_time_text") or log.get("interview_at"))
         recipients = _notice_recipients(log)
+        if await _reschedule_in_progress(db, log):
+            skipped += 1
+            continue
         if dry_run:
             if not recipients or not interview_link:
                 skipped += 1

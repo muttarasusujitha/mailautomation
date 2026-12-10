@@ -1,0 +1,268 @@
+import asyncio
+from datetime import datetime, timedelta
+from unittest.mock import AsyncMock
+
+import httpx
+
+from app.tasks import meet_start_notices, reminders
+
+
+class Cursor:
+    def __init__(self, items):
+        self.items = list(items)
+
+    def limit(self, count):
+        return self
+
+    def __aiter__(self):
+        self._iter = iter(self.items)
+        return self
+
+    async def __anext__(self):
+        try:
+            return next(self._iter)
+        except StopIteration:
+            raise StopAsyncIteration
+
+
+def _matches(doc, query):
+    """Top-level equality / $ne matcher; operators the tests do not need are ignored."""
+    for key, cond in query.items():
+        if key.startswith("$"):
+            continue
+        if isinstance(cond, dict):
+            if "$ne" in cond and doc.get(key) == cond["$ne"]:
+                return False
+        elif doc.get(key) != cond:
+            return False
+    return True
+
+
+def _patch_followup_switches(monkeypatch):
+    monkeypatch.setattr(reminders, "_followup_automation_enabled", AsyncMock(return_value=True))
+    monkeypatch.setattr(reminders, "_gmail_quota_cooldown_active", AsyncMock(return_value={}))
+
+
+def test_mail1_retry_targets_only_the_claimed_trainer(monkeypatch):
+    class Shortlists:
+        def find(self, query, projection):
+            return Cursor([{"requirement_id": "REQ-1", "top_trainers": [{"trainer_id": "TRN-1"}]}])
+
+        async def find_one_and_update(self, query, update, projection=None):
+            return {"requirement_id": "REQ-1"}
+
+        update_one = AsyncMock()
+
+    class Requirements:
+        find_one = AsyncMock(return_value={"client_email": "client@example.com"})
+
+    posted = []
+
+    class Client:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url, json):
+            posted.append(json)
+            return httpx.Response(
+                200,
+                json={"results": [{"trainer_id": "TRN-1", "status": "sent"}]},
+                request=httpx.Request("POST", url),
+            )
+
+    monkeypatch.setattr(reminders, "get_db", lambda: {"shortlists": Shortlists(), "requirements": Requirements()})
+    monkeypatch.setattr(reminders, "_mail1_automation_enabled", AsyncMock(return_value=True))
+    monkeypatch.setattr(reminders, "_gmail_quota_cooldown_active", AsyncMock(return_value={}))
+    monkeypatch.setattr(reminders.httpx, "AsyncClient", Client)
+
+    result = asyncio.run(reminders._do_retry_failed_mail1())
+
+    assert result["sent"] == 1
+    assert posted == [{
+        "requirement_id": "REQ-1",
+        "trainer_id": "TRN-1",
+        "trainer_ids": ["TRN-1"],
+        "mail_type": "mail1",
+    }]
+
+
+def test_first_followup_skips_reply_received_and_posts_trainer_id(monkeypatch):
+    old = datetime.utcnow() - timedelta(hours=7)
+    logs = [
+        {"email_id": "E-REPLIED", "mail_type": "mail1", "direction": "outbound", "status": "sent",
+         "recipient": "replied@example.com", "trainer_id": "TRN-R", "reply_received": True, "sent_at": old},
+        {"email_id": "E-OPEN", "mail_type": "mail1", "direction": "outbound", "status": "sent",
+         "recipient": "open@example.com", "trainer_id": "TRN-O", "trainer_name": "Asha",
+         "requirement_id": "REQ-1", "sent_at": old},
+    ]
+
+    class EmailLogs:
+        def find(self, query):
+            return Cursor([doc for doc in logs if _matches(doc, query)])
+
+        async def find_one_and_update(self, query, update):
+            return next((doc for doc in logs if _matches(doc, query)), None)
+
+        update_one = AsyncMock()
+
+    sends = []
+
+    def post(url, **kwargs):
+        if "/templates/" in url:
+            return httpx.Response(200, json={"body": "Follow up"}, request=httpx.Request("POST", url))
+        sends.append(kwargs["json"])
+        return httpx.Response(200, json={"success": True})
+
+    monkeypatch.setattr(reminders, "get_db", lambda: {"email_logs": EmailLogs()})
+    _patch_followup_switches(monkeypatch)
+    monkeypatch.setattr(reminders.httpx, "post", post)
+
+    result = asyncio.run(reminders._do_followup_reminders())
+
+    assert result == {"sent": 1, "failed": 0}
+    assert [item["to"] for item in sends] == ["open@example.com"]
+    assert sends[0]["trainer_id"] == "TRN-O"
+    assert sends[0]["trainer_name"] == "Asha"
+
+
+def _followup2_db(original):
+    reminder = {"email_id": "F1", "mail_type": "mail1_reminder", "direction": "outbound", "status": "sent",
+                "requirement_id": "REQ-1", "recipient": "trainer@example.com",
+                "sent_at": datetime.utcnow() - timedelta(hours=25)}
+
+    class EmailLogs:
+        def find(self, query):
+            assert query["reply_received"] == {"$ne": True}
+            return Cursor([reminder])
+
+        async def find_one(self, query, projection=None):
+            if "$and" in query:
+                flags = query["$and"][0]["$or"]
+                replied = any(original.get(key) is True for flag in flags for key in flag)
+                return {"_id": "original"} if replied else None
+            return {"trainer_id": original["trainer_id"], "trainer_name": original["trainer_name"]}
+
+        find_one_and_update = AsyncMock(return_value={"email_id": "F1"})
+        update_one = AsyncMock()
+
+    return EmailLogs()
+
+
+def test_second_followup_stops_when_original_has_reply_received(monkeypatch):
+    collection = _followup2_db({"trainer_id": "TRN-1", "trainer_name": "Asha", "reply_received": True})
+    monkeypatch.setattr(reminders, "get_db", lambda: {"email_logs": collection})
+    _patch_followup_switches(monkeypatch)
+    monkeypatch.setattr(reminders.httpx, "post", lambda *a, **k: (_ for _ in ()).throw(AssertionError("sent")))
+
+    result = asyncio.run(reminders._do_followup2_reminders())
+
+    assert result == {"sent": 0, "failed": 0}
+    collection.find_one_and_update.assert_not_awaited()
+
+
+def test_second_followup_posts_trainer_id_from_original_mail1(monkeypatch):
+    collection = _followup2_db({"trainer_id": "TRN-1", "trainer_name": "Asha"})
+    sends = []
+
+    def post(url, **kwargs):
+        if "/templates/" in url:
+            return httpx.Response(200, json={"body": "Follow up"}, request=httpx.Request("POST", url))
+        sends.append(kwargs["json"])
+        return httpx.Response(200, json={"success": True})
+
+    monkeypatch.setattr(reminders, "get_db", lambda: {"email_logs": collection})
+    _patch_followup_switches(monkeypatch)
+    monkeypatch.setattr(reminders.httpx, "post", post)
+
+    result = asyncio.run(reminders._do_followup2_reminders())
+
+    assert result == {"sent": 1, "failed": 0}
+    assert sends[0]["trainer_id"] == "TRN-1"
+    assert sends[0]["trainer_name"] == "Asha"
+    assert sends[0]["mail_type"] == "mail2_reminder"
+
+
+def test_start_notice_skips_interview_being_rescheduled(monkeypatch):
+    interview_at = datetime.utcnow() + timedelta(minutes=10)
+    logs = [
+        {"email_id": "EML-RESCHEDULE", "mail_type": "mail4", "requirement_id": "REQ-1", "trainer_id": "TRN-1",
+         "trainer_email": "moving@example.com", "interview_link": "https://meet.google.com/a", "interview_at": interview_at},
+        {"email_id": "EML-NORMAL", "mail_type": "mail4", "requirement_id": "REQ-1", "trainer_id": "TRN-2",
+         "trainer_email": "normal@example.com", "interview_link": "https://meet.google.com/b", "interview_at": interview_at},
+    ]
+    trainers = {
+        "TRN-1": {"trainer_id": "TRN-1", "pipeline_status": "interview_reschedule_requested", "reschedule_requested": True},
+        "TRN-2": {"trainer_id": "TRN-2", "pipeline_status": "interview_scheduled", "reschedule_requested": False},
+    }
+    claimed = []
+
+    class EmailLogs:
+        def find(self, query):
+            assert query["reschedule_requested"] == {"$ne": True}
+            return Cursor(logs)
+
+        async def find_one_and_update(self, query, update):
+            claimed.append(query["email_id"])
+            return {"email_id": query["email_id"]}
+
+        update_one = AsyncMock()
+
+    class Shortlists:
+        async def find_one(self, query, projection=None):
+            return {"top_trainers": [trainers[query["top_trainers.trainer_id"]]]}
+
+    db = {"email_logs": EmailLogs(), "shortlists": Shortlists()}
+    sends = []
+
+    def post(url, **kwargs):
+        sends.append(kwargs["json"]["to"])
+        return httpx.Response(200, json={"success": True})
+
+    monkeypatch.setattr(meet_start_notices, "get_db", lambda: db)
+    monkeypatch.setattr(meet_start_notices.httpx, "post", post)
+
+    result = asyncio.run(meet_start_notices._send_start_notices())
+
+    assert sends == ["normal@example.com"]
+    assert claimed == ["EML-NORMAL"]
+    assert result["sent"] == 1
+    assert result["skipped"] == 1
+
+
+def test_start_notice_skips_log_flagged_for_reschedule_without_shortlist_lookup():
+    class NoShortlists:
+        def __getitem__(self, name):
+            raise AssertionError("shortlist lookup not needed")
+
+    assert asyncio.run(meet_start_notices._reschedule_in_progress(
+        NoShortlists(), {"reschedule_requested": True, "requirement_id": "REQ-1", "trainer_id": "TRN-1"}
+    )) is True
+
+
+def test_followups_only_consider_recent_outreach(monkeypatch):
+    # Follow-ups were never delivered before, so an unbounded query would mail
+    # every unanswered Mail 1 ever sent as soon as the fix deploys.
+    queries = []
+
+    class EmailLogs:
+        def find(self, query):
+            queries.append(query)
+            return Cursor([])
+
+    monkeypatch.setattr(reminders, "get_db", lambda: {"email_logs": EmailLogs()})
+    _patch_followup_switches(monkeypatch)
+    asyncio.run(reminders._do_followup_reminders())
+    asyncio.run(reminders._do_followup2_reminders())
+
+    now = datetime.utcnow()
+    assert len(queries) == 2
+    for query in queries:
+        oldest = query["sent_at"]["$gte"]
+        assert timedelta(days=reminders.FOLLOWUP_MAX_AGE_DAYS) - timedelta(minutes=1) < now - oldest
+        assert now - oldest < timedelta(days=reminders.FOLLOWUP_MAX_AGE_DAYS) + timedelta(minutes=1)

@@ -13,6 +13,10 @@ settings = get_settings()
 
 FIRST_FOLLOWUP_AFTER_HOURS = 6
 SECOND_FOLLOWUP_AFTER_FIRST_HOURS = 24
+# Follow-ups never sent before (the recipient guard rejected them). Without an age
+# limit, fixing that would mail every unanswered Mail 1 ever sent. Only recent
+# outreach is followed up.
+FOLLOWUP_MAX_AGE_DAYS = 3
 GMAIL_QUOTA_COOLDOWN_HOURS = 6
 MAIL1_RETRY_INTERVAL_MINUTES = 5
 MAIL1_RETRY_STALE_CLAIM_MINUTES = 15
@@ -156,6 +160,9 @@ async def _do_retry_failed_mail1():
                         json={
                             "requirement_id": requirement_id,
                             "trainer_id": trainer_id,
+                            # send-mail ignores trainer_id without to_email and
+                            # would otherwise target the whole shortlist.
+                            "trainer_ids": [trainer_id],
                             "mail_type": "mail1",
                         },
                     )
@@ -303,9 +310,11 @@ async def _do_followup_reminders():
         "direction": "outbound",
         "status": "sent",
         "replied": {"$ne": True},
+        # The inbox marks linked outbound mail with reply_received.
+        "reply_received": {"$ne": True},
         "reminder_sent": {"$ne": True},
         "followup_suppressed": {"$ne": True},
-        "sent_at": {"$lte": cutoff},
+        "sent_at": {"$lte": cutoff, "$gte": datetime.utcnow() - timedelta(days=FOLLOWUP_MAX_AGE_DAYS)},
     }
     sent = failed = 0
 
@@ -350,6 +359,9 @@ async def _do_followup_reminders():
                     "mail_type": "mail1_reminder",
                     "idempotency_key": f"followup-1:{email_id}",
                     "requirement_id": req_id,
+                    # Required by the email-service trainer recipient guard.
+                    "trainer_id": candidate.get("trainer_id") or "",
+                    "trainer_name": candidate.get("trainer_name") or "",
                 },
                 timeout=30,
             )
@@ -405,10 +417,11 @@ async def _do_followup2_reminders():
         "direction": "outbound",
         "status": "sent",
         "replied": {"$ne": True},
+        "reply_received": {"$ne": True},
         "followup2_sent": {"$ne": True},
         "followup2_claimed": {"$ne": True},
         "followup_suppressed": {"$ne": True},
-        "sent_at": {"$lte": cutoff},
+        "sent_at": {"$lte": cutoff, "$gte": datetime.utcnow() - timedelta(days=FOLLOWUP_MAX_AGE_DAYS)},
     }
     sent = failed = 0
 
@@ -425,11 +438,27 @@ async def _do_followup2_reminders():
 
         # Replies may be attached to the original outreach rather than the
         # first follow-up. Either reply ends the follow-up chain.
+        same_recipient = {"$or": [{"recipient": recipient}, {"trainer_email": recipient}, {"to_email": recipient}]}
         if req_id and await db["email_logs"].find_one({
-            "requirement_id": req_id, "mail_type": "mail1", "replied": True,
-            "$or": [{"recipient": recipient}, {"trainer_email": recipient}, {"to_email": recipient}],
+            "requirement_id": req_id, "mail_type": "mail1",
+            "$and": [
+                {"$or": [{"replied": True}, {"reply_received": True}]},
+                same_recipient,
+            ],
         }, {"_id": 1}):
             continue
+
+        # The email-service recipient guard needs the trainer identity. Older
+        # reminder logs lack it, so fall back to the original Mail 1 log.
+        trainer_id = candidate.get("trainer_id") or ""
+        trainer_log_name = candidate.get("trainer_name") or ""
+        if req_id and not trainer_id:
+            original = await db["email_logs"].find_one(
+                {"requirement_id": req_id, "mail_type": "mail1", "status": "sent", **same_recipient},
+                {"_id": 0, "trainer_id": 1, "trainer_name": 1},
+            ) or {}
+            trainer_id = original.get("trainer_id") or ""
+            trainer_log_name = trainer_log_name or original.get("trainer_name") or ""
 
         now = datetime.utcnow()
         claimed = await db["email_logs"].find_one_and_update(
@@ -458,6 +487,8 @@ async def _do_followup2_reminders():
                     "mail_type": "mail2_reminder",
                     "idempotency_key": f"followup-2:{email_id}",
                     "requirement_id": req_id,
+                    "trainer_id": trainer_id,
+                    "trainer_name": trainer_log_name,
                 },
                 timeout=30,
             )
