@@ -2902,6 +2902,18 @@ async def _build_toc(requirement: Dict[str, Any], trainer: Dict[str, Any], db: A
         if client_brief:
             personalization_lines.append("Original client brief (scope evidence): " + client_brief[:5000])
         personalization_lines = list(dict.fromkeys(personalization_lines))
+        regeneration_feedback = requirement.get("_toc_regeneration_feedback") or []
+        if isinstance(regeneration_feedback, str):
+            regeneration_feedback = [regeneration_feedback]
+        if regeneration_feedback:
+            feedback_text = "; ".join(
+                _clean(item) for item in regeneration_feedback if _clean(item)
+            )
+            if feedback_text:
+                personalization_lines.append(
+                    "AUTOMATIC REGENERATION: Correct these quality failures while preserving the client scope: "
+                    + feedback_text[:2000]
+                )
         client_notes = "\n".join(personalization_lines)[:8000]
         toc_req = TocRequest(
             domain=domain,
@@ -2927,7 +2939,11 @@ async def _build_toc(requirement: Dict[str, Any], trainer: Dict[str, Any], db: A
             client_notes=client_notes or _clean(requirement.get("notes") or requirement.get("description")),
         )
         saved = None
-        if toc_req.requirement_id and not _has_client_supplied_toc(requirement):
+        if (
+            toc_req.requirement_id
+            and not _has_client_supplied_toc(requirement)
+            and not requirement.get("_force_toc_regeneration")
+        ):
             from shared.lab_cost_inputs import saved_lab_agenda
             saved = await saved_lab_agenda(db, requirement, duration)
         toc_data = (saved or {}).get("toc")
@@ -4451,6 +4467,44 @@ async def send_shortlist_mail(
                         generated_toc = await _build_toc(requirement, t, db)
                         if generated_toc:
                             try:
+                                # A saved or generated ToC can fail deterministic quality
+                                # validation (for example, missing client-requested scope).
+                                # Regenerate it automatically with the validator's feedback,
+                                # then re-check it before attempting export or delivery.
+                                max_toc_regenerations = 2
+                                for regeneration in range(max_toc_regenerations + 1):
+                                    generated_quality = generated_toc.get("quality") or {}
+                                    if _clean(generated_quality.get("status")).lower() != "requires_regeneration":
+                                        break
+                                    issues = (
+                                        generated_quality.get("validation_errors")
+                                        or generated_quality.get("missing_requested_topics")
+                                        or (generated_quality.get("content_evaluation") or {}).get("blocking_issues")
+                                        or ["The ToC did not pass curriculum quality validation."]
+                                    )
+                                    if isinstance(issues, str):
+                                        issues = [issues]
+                                    if regeneration >= max_toc_regenerations:
+                                        raise RuntimeError(
+                                            "Mail 1 was not sent because automatic ToC regeneration failed "
+                                            f"quality review after {max_toc_regenerations} retries: "
+                                            + "; ".join(str(issue) for issue in issues)[:300]
+                                        )
+                                    logger.warning(
+                                        "Regenerating ToC for Mail 1 to %s after quality failure %s/%s: %s",
+                                        trainer_email, regeneration + 1, max_toc_regenerations,
+                                        "; ".join(str(issue) for issue in issues)[:300],
+                                    )
+                                    regeneration_requirement = {
+                                        **requirement,
+                                        "_force_toc_regeneration": True,
+                                        "_toc_regeneration_feedback": issues,
+                                    }
+                                    generated_toc = await _build_toc(regeneration_requirement, t, db)
+                                    if not generated_toc:
+                                        raise RuntimeError(
+                                            "Mail 1 was not sent because automatic ToC regeneration returned no curriculum"
+                                        )
                                 toc_is_review_draft = False
                                 toc_url = f"{DOC_SVC}/api/v1/documents/excel/toc"
                                 toc_response = await _post_with_local_fallback(
