@@ -15260,7 +15260,7 @@ async def _process_client_requirement_email(
         ):
             # The training invoice only; the PO's separate lab invoice also
             # carries source_finance_id and must not be overwritten here.
-            training_invoice_query = {"source_finance_id": finance_id, "invoice_kind": {"$ne": "lab"}}
+            training_invoice_query = {"source_finance_id": finance_id, "invoice_kind": {"$ne": "lab"}, "status": {"$ne": "superseded"}}
             existing_invoice = await db["invoices"].find_one(
                 training_invoice_query, {"_id": 0, "invoice_id": 1, "po_id": 1},
             ) or {}

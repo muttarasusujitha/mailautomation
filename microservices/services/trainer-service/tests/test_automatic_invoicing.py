@@ -253,3 +253,44 @@ def test_first_send_reuses_the_draft_invoice_saved_for_the_po(monkeypatch):
     # The lab invoice is a separate document and is not overwritten.
     [lab] = invoices_of(db, "lab")
     assert lab["invoice_id"] != "INV-DRAFT"
+
+def test_retry_with_a_changed_amount_sends_a_corrected_invoice(monkeypatch):
+    sent = []
+
+    def handle(request):
+        if "/documents/" in request.url.path:
+            return httpx.Response(200, content=b"%PDF-test")
+        body = json.loads(request.content)
+        sent.append(body)
+        if body["mail_type"] == "finance_invoice" and len(sent) == 1:
+            raise httpx.ReadTimeout("email-service did not answer in time", request=request)
+        return httpx.Response(200, json={"success": True, "email_id": f"MAIL-{len(sent)}"})
+
+    original = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: original(transport=httpx.MockTransport(handle), **kwargs))
+    db = client_po_db(lab_amount=0)
+
+    with pytest.raises(HTTPException):
+        asyncio.run(finance.approve_and_send_invoice("FIN-1", po_payload(70000), db))
+    first_id = db["finance_approvals"].rows[0]["invoice_id"]
+
+    result = asyncio.run(finance.approve_and_send_invoice("FIN-1", po_payload(65000), db))
+
+    assert result["invoice_id"] != first_id
+    old = next(row for row in db["invoices"].rows if row["invoice_id"] == first_id)
+    new = next(row for row in db["invoices"].rows if row["invoice_id"] == result["invoice_id"])
+    assert old["status"] == "superseded" and old["superseded_by"] == new["invoice_id"]
+    assert old["total_amount"] == 70000  # what the client may have received stays on record
+    assert new["status"] == "sent" and new["total_amount"] == 65000
+    keys = [mail["idempotency_key"] for mail in sent if mail["mail_type"] == "finance_invoice"]
+    assert keys == [f"finance-invoice:{first_id}:client@example.com",
+                    f"finance-invoice:{new['invoice_id']}:client@example.com"]
+
+
+def test_unsent_draft_is_repriced_in_place():
+    db = client_po_db(lab_amount=0)
+    draft = {"invoice_id": "INV-DRAFT", "status": "draft", "total_amount": 70000, "gst_rate": 18}
+    assert not finance._invoice_terms_changed(draft, po_payload(65000))
+    attempted = {**draft, "send_attempted_at": "2026-12-10"}
+    assert finance._invoice_terms_changed(attempted, po_payload(65000))
+    assert not finance._invoice_terms_changed(attempted, po_payload(70000))

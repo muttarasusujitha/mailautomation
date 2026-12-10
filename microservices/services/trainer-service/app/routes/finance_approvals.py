@@ -686,6 +686,26 @@ async def _send_lab_invoice_for_po(db, finance_id: str, approval: Dict[str, Any]
 INVOICE_SENDABLE_STATUSES = ("pending_human_approval", "automation_blocked", "automation_failed", "approved_invoice_send_failed")
 
 
+def _invoice_terms_changed(invoice: Dict[str, Any], payload: "FinanceApproveRequest") -> bool:
+    """True when a retry bills different figures than the stored invoice.
+
+    A draft that was never priced (email-service saves drafts with the PO's
+    figures) counts as changed only if it carries an amount.
+    """
+    def money(value):
+        try:
+            return round(float(value), 2)
+        except (TypeError, ValueError):
+            return None
+    stored_amount = money(invoice.get("total_amount"))
+    if stored_amount is None:
+        return False
+    if not invoice.get("send_attempted_at") and _clean(invoice.get("status")).lower() != "sent":
+        # Never emailed: the retry simply reprices the same draft.
+        return False
+    return stored_amount != money(payload.total_amount) or money(invoice.get("gst_rate")) != money(payload.gst_rate)
+
+
 async def _finance_document_ids(db, finance_id: str, approval: Dict[str, Any]):
     """PO and invoice IDs already tied to this finance item, or new ones for a first send."""
     po_id = _clean(approval.get("po_id"))
@@ -693,7 +713,8 @@ async def _finance_document_ids(db, finance_id: str, approval: Dict[str, Any]):
     if not invoice_id:
         # The training invoice only; the PO's lab invoice has invoice_kind "lab".
         existing = await db["invoices"].find_one(
-            {"source_finance_id": finance_id, "invoice_kind": {"$ne": "lab"}}, {"_id": 0, "invoice_id": 1, "po_id": 1},
+            {"source_finance_id": finance_id, "invoice_kind": {"$ne": "lab"}, "status": {"$ne": "superseded"}},
+            {"_id": 0, "invoice_id": 1, "po_id": 1},
         ) or {}
         invoice_id = _clean(existing.get("invoice_id"))
         po_id = po_id or _clean(existing.get("po_id"))
@@ -722,6 +743,17 @@ async def approve_and_send_invoice(finance_id: str, payload: FinanceApproveReque
     # idempotency key below is built from the invoice ID, so an invoice that was
     # delivered before a timeout is reported as already sent, never sent twice.
     po_id, invoice_id = await _finance_document_ids(db, finance_id, approval)
+    # Changed amounts are a corrected invoice: it gets a new number (and so a new
+    # idempotency key) and is emailed. The previous invoice, which may already
+    # have reached the client, is kept and marked superseded, so the records
+    # never show figures the client did not receive.
+    previous_invoice = await db["invoices"].find_one({"invoice_id": invoice_id}, {"_id": 0}) or {}
+    if previous_invoice and _invoice_terms_changed(previous_invoice, payload):
+        superseded_id = invoice_id
+        invoice_id = f"INV-{uuid.uuid4().hex[:10].upper()}"
+        await db["invoices"].update_one({"invoice_id": superseded_id}, {"$set": {
+            "status": "superseded", "superseded_by": invoice_id, "updated_at": now,
+        }})
     item = {"description": payload.description, "quantity": 1, "rate": payload.total_amount, "amount": payload.total_amount}
     gst_amount = round(payload.total_amount * payload.gst_rate / 100, 2)
     grand_total = round(payload.total_amount + gst_amount, 2)
@@ -758,6 +790,9 @@ async def approve_and_send_invoice(finance_id: str, payload: FinanceApproveReque
                 f"Please find the {invoice_label} attached against PO {payload.po_number}.\n\n"
                 "Thanks and Regards,\nMurali Mohan M\nBeulix Solutions Private Limited"
             )
+            # From here the client may receive this invoice even if the reply is
+            # lost, so a retry with different figures must use a new invoice.
+            await db["invoices"].update_one({"invoice_id": invoice_id}, {"$set": {"send_attempted_at": datetime.utcnow()}})
             mail = await client.post(f"{email_url}/api/v1/email/send", json={
                 "to": payload.client_email,
                 "subject": f"Invoice {invoice_id} - Clahan Technologies",
