@@ -121,6 +121,9 @@ class Settings(BaseSettings):
     OLLAMA_URL: str = "http://localhost:11434/api/generate"
     OLLAMA_MODEL: str = "qwen3:8b"
     OLLAMA_EMAIL_TIMEOUT_SECONDS: int = 300
+    # Per-call timeout for hosted LLM providers (OpenAI-compatible, Bedrock,
+    # Anthropic, Gemini); each client also retries at most once.
+    LLM_TIMEOUT_SECONDS: int = 60
     USE_OPENAI_FOR_EMAILS: bool = False
     USE_LLM_FOR_EMAILS: bool = False
     # Auto-send is opt-in. The LLM can draft email text, but application rules

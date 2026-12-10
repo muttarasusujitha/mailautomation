@@ -11,6 +11,19 @@ import os
 from types import SimpleNamespace
 from typing import Any
 
+DEFAULT_LLM_TIMEOUT_SECONDS = 60.0
+DEFAULT_LLM_MAX_RETRIES = 1
+
+
+def llm_timeout_seconds(settings=None) -> float:
+    """Per-call LLM timeout: settings.LLM_TIMEOUT_SECONDS, then the env var, then 60s."""
+    value = getattr(settings, "LLM_TIMEOUT_SECONDS", None) or os.getenv("LLM_TIMEOUT_SECONDS")
+    try:
+        seconds = float(value)
+    except (TypeError, ValueError):
+        return DEFAULT_LLM_TIMEOUT_SECONDS
+    return seconds if seconds > 0 else DEFAULT_LLM_TIMEOUT_SECONDS
+
 
 def _content_text(content: Any) -> str:
     if isinstance(content, str):
@@ -93,13 +106,21 @@ class _Responses:
 class BedrockAsyncClient:
     """Expose the Responses API shape used by TrainerSync over Bedrock Converse."""
 
-    def __init__(self, *, region=None, model_id=None):
+    def __init__(self, *, region=None, model_id=None, timeout=None, max_retries=None):
         import boto3
+        from botocore.config import Config
 
         self.region = region or os.getenv("BEDROCK_REGION") or os.getenv("AWS_REGION") or os.getenv("AWS_DEFAULT_REGION") or "eu-north-1"
         self.model_id = model_id or os.getenv("BEDROCK_MODEL_ID") or "global.openai.gpt-6-luna"
         self.reasoning_effort = "low"
-        self.client = boto3.client("bedrock-runtime", region_name=self.region)
+        self.timeout = float(timeout) if timeout is not None else llm_timeout_seconds()
+        self.max_retries = DEFAULT_LLM_MAX_RETRIES if max_retries is None else int(max_retries)
+        # botocore's max_attempts counts retries after the initial request.
+        config = Config(
+            connect_timeout=min(10.0, self.timeout), read_timeout=self.timeout,
+            retries={"max_attempts": self.max_retries, "mode": "standard"},
+        )
+        self.client = boto3.client("bedrock-runtime", region_name=self.region, config=config)
         self.responses = _Responses(self)
 
     async def __aenter__(self):
@@ -110,12 +131,21 @@ class BedrockAsyncClient:
 
 
 def async_llm_client(settings, *, timeout=None, max_retries=None):
-    """Return a provider client with the OpenAI Responses interface."""
+    """Return a provider client with the OpenAI Responses interface.
+
+    Calls default to LLM_TIMEOUT_SECONDS (60s) with one retry; callers that need
+    longer generations (for example curriculum planning) pass ``timeout``.
+    """
     provider = str(getattr(settings, "AI_PROVIDER", "openai") or "openai").strip().lower()
+    if timeout is None:
+        timeout = llm_timeout_seconds(settings)
+    if max_retries is None:
+        max_retries = DEFAULT_LLM_MAX_RETRIES
     if provider == "bedrock":
         return BedrockAsyncClient(
             region=getattr(settings, "BEDROCK_REGION", None),
             model_id=getattr(settings, "BEDROCK_MODEL_ID", None),
+            timeout=timeout, max_retries=max_retries,
         )
     from openai import AsyncOpenAI
 
@@ -131,10 +161,8 @@ def async_llm_client(settings, *, timeout=None, max_retries=None):
     kwargs = {"api_key": str(api_key or "").strip()}
     if base_url:
         kwargs["base_url"] = base_url
-    if timeout is not None:
-        kwargs["timeout"] = timeout
-    if max_retries is not None:
-        kwargs["max_retries"] = max_retries
+    kwargs["timeout"] = timeout
+    kwargs["max_retries"] = max_retries
     return AsyncOpenAI(**kwargs)
 
 

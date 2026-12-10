@@ -1659,16 +1659,18 @@ async def _gemini_email_draft(cfg, prompt: str, temperature: float = 0.35, max_o
     configured_model = str(getattr(cfg, "GEMINI_MODEL", "") or "").strip() or "gemini-3.5-flash-lite"
     configured_model = configured_model.removeprefix("models/")
     client = genai.Client(api_key=api_key)
+    from shared.bedrock_client import llm_timeout_seconds
+    timeout = llm_timeout_seconds(cfg)
 
     async def generate(model_name: str) -> str:
-        response = await client.aio.models.generate_content(
+        response = await asyncio.wait_for(client.aio.models.generate_content(
             model=model_name,
             contents=prompt,
             config=types.GenerateContentConfig(
                 temperature=temperature, max_output_tokens=max_output_tokens,
                 **({"response_mime_type": "application/json"} if json_output else {}),
             ),
-        )
+        ), timeout=timeout)
         return str(getattr(response, "text", "") or "").strip()
 
     try:
@@ -1704,7 +1706,7 @@ async def _gemini_email_draft(cfg, prompt: str, temperature: float = 0.35, max_o
             ),
         )
 
-    available_models = await asyncio.to_thread(list_generation_models)
+    available_models = await asyncio.wait_for(asyncio.to_thread(list_generation_models), timeout=timeout)
     if not available_models:
         raise RuntimeError(
             "Gemini could not find any models enabled for generateContent on this API key."
@@ -1826,7 +1828,11 @@ async def _llm_json(system: str, prompt: str, schema: Dict[str, Any]) -> Tuple[s
     if provider == "anthropic" or (provider not in {"openai", "xai", "bedrock", "gemini", "ollama"} and str(getattr(cfg, "ANTHROPIC_API_KEY", "") or "").strip()):
         import anthropic
 
-        client = anthropic.AsyncAnthropic(api_key=cfg.ANTHROPIC_API_KEY)
+        from shared.bedrock_client import llm_timeout_seconds
+
+        client = anthropic.AsyncAnthropic(
+            api_key=cfg.ANTHROPIC_API_KEY, timeout=llm_timeout_seconds(cfg), max_retries=1,
+        )
         message = await client.messages.create(
             model=getattr(cfg, "ANTHROPIC_MODEL", "claude-haiku-4-20250514") or "claude-haiku-4-20250514",
             max_tokens=2000, temperature=0, system=system,
@@ -2186,7 +2192,8 @@ async def _ai_draft_reply(
     if key:
         try:
             import anthropic
-            client = anthropic.AsyncAnthropic(api_key=key)
+            from shared.bedrock_client import llm_timeout_seconds
+            client = anthropic.AsyncAnthropic(api_key=key, timeout=llm_timeout_seconds(cfg), max_retries=1)
             anthropic_prompt = (
                 f"You are a professional training coordinator at {cfg.FROM_NAME or 'TrainerSync'}. "
                 "Draft a concise reply grounded only in the supplied workflow context and email. "
@@ -2209,90 +2216,6 @@ async def _ai_draft_reply(
     return grounded_reference
 
 
-async def _gemini_email_draft(cfg, prompt: str) -> str:
-    """Use the configured Gemini model, then discover a generateContent model if it is unavailable."""
-    from google import genai
-    from google.genai import types
-
-    api_key = str(getattr(cfg, "GEMINI_API_KEY", "") or "").strip()
-    if not api_key:
-        raise ValueError("GEMINI_API_KEY is not configured")
-
-    configured_model = str(getattr(cfg, "GEMINI_MODEL", "") or "").strip() or "gemini-3.5-flash-lite"
-    configured_model = configured_model.removeprefix("models/")
-    client = genai.Client(api_key=api_key)
-
-    async def generate(model_name: str) -> str:
-        response = await client.aio.models.generate_content(
-            model=model_name,
-            contents=prompt,
-            config=types.GenerateContentConfig(temperature=0.35, max_output_tokens=600),
-        )
-        return str(getattr(response, "text", "") or "").strip()
-
-    try:
-        draft = await generate(configured_model)
-        logger.info("Gemini email draft generated with configured model %s", configured_model)
-        return draft
-    except Exception as configured_error:
-        is_not_found = (
-            getattr(configured_error, "code", None) == 404
-            or getattr(configured_error, "status_code", None) == 404
-            or "not found" in str(configured_error).lower()
-        )
-        if not is_not_found:
-            raise
-
-    def list_generation_models() -> List[str]:
-        found = []
-        for model in client.models.list():
-            actions = getattr(model, "supported_actions", None) or []
-            if "generateContent" not in actions:
-                continue
-            name = str(getattr(model, "name", "") or "").removeprefix("models/").strip()
-            if name and name != configured_model:
-                found.append(name)
-        # Prefer inexpensive text models, while retaining other generation models
-        # in case this key has no Flash model enabled.
-        return sorted(
-            set(found),
-            key=lambda name: (
-                0 if "flash-lite" in name.lower() else
-                1 if "flash" in name.lower() else
-                2,
-                "preview" in name.lower(),
-                name,
-            ),
-        )
-
-    available_models = await asyncio.to_thread(list_generation_models)
-    if not available_models:
-        raise RuntimeError(
-            "Gemini could not find any models enabled for generateContent on this API key."
-        )
-
-    last_not_found = None
-    for model_name in available_models:
-        try:
-            draft = await generate(model_name)
-            logger.info("Gemini email draft generated with discovered available model %s", model_name)
-            return draft
-        except Exception as exc:
-            is_not_found = (
-                getattr(exc, "code", None) == 404
-                or getattr(exc, "status_code", None) == 404
-                or "not found" in str(exc).lower()
-            )
-            if not is_not_found:
-                raise
-            last_not_found = exc
-            logger.warning("Gemini model %s was listed but returned NotFound; trying the next available model", model_name)
-
-    if last_not_found:
-        raise last_not_found
-    raise RuntimeError("Gemini returned no usable draft from the available models.")
-
-
 async def _cloudflare_email_draft(cfg, prompt: str, *, max_output_tokens: int = 600,
                                   json_output: bool = False) -> str:
     """Generate using Workers AI and reserve against the shared daily app cap."""
@@ -2311,7 +2234,9 @@ async def _cloudflare_email_draft(cfg, prompt: str, *, max_output_tokens: int = 
     token_cap = min(max(1, int(max_output_tokens)),
                     max(1, int(getattr(cfg, "CLOUDFLARE_MAX_OUTPUT_TOKENS", 1000))))
     base_url = f"https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1"
-    async with AsyncOpenAI(api_key=api_token, base_url=base_url, timeout=90, max_retries=0) as client:
+    from shared.bedrock_client import llm_timeout_seconds
+    async with AsyncOpenAI(api_key=api_token, base_url=base_url, timeout=llm_timeout_seconds(cfg),
+                           max_retries=0) as client:
         response = await client.chat.completions.create(
             model=model,
             messages=[{"role": "user", "content": prompt}],
