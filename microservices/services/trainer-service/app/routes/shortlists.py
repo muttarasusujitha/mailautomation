@@ -770,7 +770,12 @@ def _trainer_missing_followup_details(trainer: Dict[str, Any], requirement: Dict
         combined = _dated_slot_option_count("\n".join(sources)) if sources else 0
         already_requested = any("slot" in item.lower() for item in missing)
         if 3 not in counts and combined != 3 and not already_requested:
-            missing.append("Exactly three dated interview/discussion slots (date, time, and time zone)")
+            requested_slots = any("availability" in item.lower() or "slot" in item.lower() for item in requested)
+            missing.append(
+                "Exactly three interview/discussion slots (date, time, and time zone)"
+                if requested_slots
+                else "Exactly three dated interview/discussion slots (date, time, and time zone)"
+            )
 
     return list(dict.fromkeys(missing))
 
@@ -4175,7 +4180,7 @@ async def send_shortlist_mail(
             trainer_id = _clean(trainer.get("trainer_id"))
             trainer_email = _clean(trainer.get("email") or trainer.get("trainer_email"))
             reply_query: Dict[str, Any] = {
-                "requirement_id": requirement_id,
+                "requirement_id": payload.requirement_id,
                 "direction": {"$in": ["inbound", "received"]},
                 "source_outbound_mail_type": {"$in": ["mail1", "mail1_reminder"]},
             }
