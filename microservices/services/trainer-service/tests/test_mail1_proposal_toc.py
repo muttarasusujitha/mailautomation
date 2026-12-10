@@ -132,17 +132,22 @@ def test_mail1_sends_when_quality_metadata_is_missing(monkeypatch):
     assert any("/email/send" in url for url, _ in calls)
 
 
-def test_mail1_blocks_regeneration_required_toc(monkeypatch):
+def test_mail1_retries_and_blocks_toc_when_regeneration_still_fails_quality(monkeypatch):
     from shared.toc_quality import toc_delivery_error
     toc = {"title": "DevOps", "quality": {"status": "requires_regeneration", "validation_errors": ["Missing requested scope"]},
            "days": [{"day": 1}]}
-    # The document service rejects the export with the shared delivery check.
+    # A ToC that remains invalid after retries must never reach export or email.
     assert "TOC requires review before export or delivery" in toc_delivery_error(toc)
-    result, calls, _ = setup_delivery(monkeypatch, requirement(), document_status=422, toc=toc)
+    result, calls, generate = setup_delivery(monkeypatch, requirement(), document_status=422, toc=toc)
 
     assert result["sent"] == 0
     assert result["failed"] == 1
-    assert [payload for url, payload in calls if "/documents/" in url] == [{"toc": toc}]
+    assert generate.await_count == 3
+    assert generate.await_args_list[0].args[0].get("_force_toc_regeneration") is None
+    for retry in generate.await_args_list[1:]:
+        assert retry.args[0]["_force_toc_regeneration"] is True
+        assert retry.args[0]["_toc_regeneration_feedback"] == ["Missing requested scope"]
+    assert not any("/documents/" in url for url, _ in calls)
     assert not any("/email/send" in url for url, _ in calls)
 
 
