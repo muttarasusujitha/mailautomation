@@ -266,6 +266,10 @@ def test_ai_on_sets_followup_generation_and_ai_off_keeps_the_body(monkeypatch):
 def test_already_sent_mail_is_not_resent(monkeypatch):
     result, calls, generate = setup_delivery(monkeypatch, requirement(), existing={"email_id": "OLD"})
     assert result["sent"] == 0
+    assert result["already_sent"] == 1
+    assert result["completed"] == 1
+    assert result["failed"] == 0
+    assert result["success"] is True
     assert result["results"][0]["status"] == "skipped_already_sent"
     generate.assert_not_awaited()
     assert calls == []

@@ -1234,6 +1234,7 @@ def _trainer_automation_update(send_result: Dict[str, Any]) -> Dict[str, Any]:
         return {
             "trainer_automation_status": "started",
             "trainer_automation_started_at": now,
+            "trainer_automation_error": "",
             "pending_trainer_automation": False,
             "auto_send_retry_after": None,
         }

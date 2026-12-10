@@ -4294,12 +4294,24 @@ async def send_shortlist_mail(
                 {"_id": 0, "email_id": 1, "sent_at": 1},
             )
             if existing_mail1:
+                already_sent_at = existing_mail1.get("sent_at") or datetime.now(timezone.utc)
+                await db["shortlists"].update_one(
+                    {"requirement_id": payload.requirement_id, "top_trainers.trainer_id": trainer_id},
+                    {"$set": {
+                        "top_trainers.$.pipeline_status": "waiting_reply1",
+                        "top_trainers.$.last_mail_type": "mail1",
+                        "top_trainers.$.last_mailed_at": already_sent_at,
+                        "top_trainers.$.last_mail_error": "",
+                        "top_trainers.$.mail1_email_id": existing_mail1.get("email_id", ""),
+                        "top_trainers.$.mail1_sent_at": already_sent_at,
+                    }},
+                )
                 results.append({
                     "trainer_id": trainer_id,
                     "email": trainer_email,
                     "status": "skipped_already_sent",
                     "email_id": existing_mail1.get("email_id", ""),
-                    "sent_at": existing_mail1.get("sent_at"),
+                    "sent_at": already_sent_at,
                 })
                 continue
 
@@ -4834,12 +4846,18 @@ async def send_shortlist_mail(
         )
 
     sent = sum(1 for r in results if r["status"] == "sent")
+    already_sent = sum(1 for r in results if r["status"] == "skipped_already_sent")
+    completed = sent + already_sent
     pending = sum(1 for r in results if r["status"] == "sending")
-    failed = len(results) - sent - pending
-    success = sent > 0 and failed == 0 and pending == 0
+    failed = len(results) - completed - pending
+    # An idempotency skip is a completed delivery from an earlier attempt,
+    # not a failed send. Keep the actual new-send count separate for audit.
+    success = completed > 0 and failed == 0 and pending == 0
     return {
         "success": success,
         "sent": sent,
+        "already_sent": already_sent,
+        "completed": completed,
         "failed": failed,
         "pending": pending,
         "total": len(results),

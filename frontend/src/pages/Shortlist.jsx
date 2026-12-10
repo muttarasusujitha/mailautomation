@@ -2410,10 +2410,14 @@ function useAutoPilot({ trainers, req, states, onStatusUpdate, enabled, allowRem
               idempotency_key: `mail1:${req.requirement_id}:${trainer.trainer_id}`,
             })
             const firstResult = Array.isArray(res?.data?.results) ? res.data.results[0] : null
-            const delivered = res?.data?.success === true && firstResult?.status === 'sent'
+            const delivered = res?.data?.success === true && ['sent', 'skipped_already_sent'].includes(firstResult?.status)
             sentResults.push({ trainer, result: res.data })
             if (delivered) {
-              setStage(trainer, 'waiting_reply1', { mail1SentAt: Date.now(), reminders: 0 })
+              setStage(trainer, 'waiting_reply1', {
+                mail1SentAt: Date.parse(firstResult?.sent_at || '') || Date.now(),
+                reminders: 0,
+                mail1AlreadySent: firstResult?.status === 'skipped_already_sent',
+              })
             } else {
               showSendStatusToast({
                 trainerName: trainer.name,
@@ -2422,15 +2426,15 @@ function useAutoPilot({ trainers, req, states, onStatusUpdate, enabled, allowRem
               })
             }
           }
-          const deliveredCount = sentResults.filter(item => {
+          const completedCount = sentResults.filter(item => {
             const firstResult = Array.isArray(item.result?.results) ? item.result.results[0] : null
-            return item.result?.success === true && firstResult?.status === 'sent'
+            return item.result?.success === true && ['sent', 'skipped_already_sent'].includes(firstResult?.status)
           }).length
-          const failedCount = pendingTrainers.length - deliveredCount
+          const failedCount = pendingTrainers.length - completedCount
           if (failedCount) {
-            toast.error(`Auto: Mail 1 sent to ${deliveredCount}/${pendingTrainers.length}. ${failedCount} failed.`)
+            toast.error(`Auto: Mail 1 completed for ${completedCount}/${pendingTrainers.length}. ${failedCount} failed.`)
           } else {
-            toast(`Auto: Mail 1 sent to all ${pendingTrainers.length} shortlisted trainers`, { icon: 'i', duration: 5000 })
+            toast(`Auto: Mail 1 is complete for all ${pendingTrainers.length} shortlisted trainers`, { icon: 'i', duration: 5000 })
           }
           runningRef.current = false
           return

@@ -86,7 +86,7 @@ function trainerMailStats(item = {}) {
   const trainerMail = automation.trainer_mail || automation
   const isHandoff = trainerMail.handoff === 'shortlist1' || item.trainer_automation_status === 'shortlist1_handoff' || item.client_email_doc?.trainer_automation_status === 'shortlist1_handoff'
   return {
-    sent: Number(trainerMail.sent || automation.sent || 0),
+    sent: Number(trainerMail.completed ?? trainerMail.sent ?? automation.completed ?? automation.sent ?? 0),
     total: Number(trainerMail.total || automation.total || 0),
     error: isHandoff ? '' : trainerMail.error || automation.error || item.trainer_automation_error || '',
     handoff: isHandoff,
