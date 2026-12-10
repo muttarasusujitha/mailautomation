@@ -684,12 +684,13 @@ def _proposal_slot_request_flow(requirement: Dict[str, Any]) -> bool:
 
 def _is_affirmative_availability_reply(trainer: Dict[str, Any]) -> bool:
     """Treat a bare affirmative on a proposal as interest, not dated availability."""
-    availability = _clean(
-        trainer.get("availability")
-        or trainer.get("available_dates")
-        or trainer.get("availability_text")
-        or trainer.get("slot_reply_text")
-        or trainer.get("slots")
+    availability = "\n".join(
+        _clean(trainer.get(key))
+        for key in (
+            "availability", "available_dates", "availability_text", "slot_reply_text", "slots",
+            "mail1_reply_text", "reply_text", "last_reply_snippet", "details_reply_text",
+        )
+        if _clean(trainer.get(key))
     )
     if not availability or _dated_slot_option_count(availability):
         return False
@@ -707,12 +708,13 @@ def _trainer_missing_followup_details(trainer: Dict[str, Any], requirement: Dict
     profile_text = " ".join(_clean(trainer.get(key)) for key in (
         "resume_text", "resume_summary", "resume", "profile", "profile_summary", "bio", "summary",
     )).strip()
-    availability = _clean(
-        trainer.get("availability")
-        or trainer.get("available_dates")
-        or trainer.get("availability_text")
-        or trainer.get("slot_reply_text")
-        or trainer.get("slots")
+    availability = "\n".join(
+        _clean(trainer.get(key))
+        for key in (
+            "availability", "available_dates", "availability_text", "slot_reply_text", "slots",
+            "mail1_reply_text", "reply_text", "last_reply_snippet", "details_reply_text",
+        )
+        if _clean(trainer.get(key))
     )
 
     commercial_only_reply = _is_affirmative_availability_reply(trainer)
@@ -4164,6 +4166,48 @@ async def send_shortlist_mail(
             if _clean(t.get("pipeline_status")).lower() in {"mail1_replied", "waiting_reply2", "details_received"}
             or _clean(t.get("reply_sentiment")).lower() == "positive"
         ]
+        # The shortlist poll stores only a short preview for display. A valid
+        # third slot often appears after the first 300 characters, so use the
+        # complete inbound Mail 1 body when deciding whether a follow-up is
+        # actually needed.
+        full_reply_targets = []
+        for trainer in targets:
+            trainer_id = _clean(trainer.get("trainer_id"))
+            trainer_email = _clean(trainer.get("email") or trainer.get("trainer_email"))
+            reply_query: Dict[str, Any] = {
+                "requirement_id": requirement_id,
+                "direction": {"$in": ["inbound", "received"]},
+                "source_outbound_mail_type": {"$in": ["mail1", "mail1_reminder"]},
+            }
+            if trainer_id:
+                reply_query["trainer_id"] = trainer_id
+            elif trainer_email:
+                email_regex = {"$regex": f"^{re.escape(trainer_email)}$", "$options": "i"}
+                reply_query["$or"] = [
+                    {"from_email": email_regex},
+                    {"sender": email_regex},
+                    {"sender_email": email_regex},
+                ]
+            else:
+                full_reply_targets.append(trainer)
+                continue
+
+            latest_reply = await db["email_logs"].find_one(
+                reply_query,
+                {"_id": 0, "clean_body": 1, "raw_body": 1, "body": 1, "reply_text": 1, "body_snippet": 1},
+                sort=[("created_at", -1)],
+            )
+            full_body = _clean(
+                (latest_reply or {}).get("clean_body")
+                or (latest_reply or {}).get("raw_body")
+                or (latest_reply or {}).get("body")
+                or (latest_reply or {}).get("reply_text")
+                or (latest_reply or {}).get("body_snippet")
+            )
+            if full_body:
+                trainer = {**trainer, "mail1_reply_text": full_body}
+            full_reply_targets.append(trainer)
+        targets = full_reply_targets
         # Never ask again unless the analysed record has a specific missing
         # item requested by the client.
         targets = [t for t in targets if _trainer_missing_followup_details(t, requirement)]
