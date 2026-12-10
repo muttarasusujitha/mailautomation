@@ -14712,19 +14712,23 @@ async def _process_client_requirement_email(
             _slot_reply_intent(latest_reply_text),
         )
         if missing_requested_details:
-            # If three valid slots were already provided with this partial
-            # reply, retain them while asking only for the remaining detail.
-            # When the trainer replies to the one follow-up, those stored slots
-            # can be handed to the client without another trainer email.
-            if _slot_reply_intent(latest_reply_text) == "valid_slots":
+            # Preserve every dated slot from the trainer's authored Mail 1
+            # reply. If Mail 2 asks only for the missing slot, combine that
+            # answer with these original options before forwarding to client.
+            mail1_slot_count = _dated_interview_slot_count(latest_reply_text)
+            if mail1_slot_count:
                 await db["shortlists"].update_one(
                     {"requirement_id": email_doc.get("requirement_id"), "top_trainers.trainer_id": email_doc.get("trainer_id")},
                     {"$set": {
                         "top_trainers.$.pending_slot_reply_text": latest_reply_text,
                         "top_trainers.$.slot_reply_text": latest_reply_text,
                         "top_trainers.$.availability_text": latest_reply_text,
-                        "top_trainers.$.slot_status": "received_pending_requested_details",
-                        "top_trainers.$.slot_count": 3,
+                        "top_trainers.$.slot_status": (
+                            "received_pending_requested_details"
+                            if _slot_reply_intent(latest_reply_text) == "valid_slots"
+                            else "partial_received_pending_followup"
+                        ),
+                        "top_trainers.$.slot_count": mail1_slot_count,
                         "top_trainers.$.updated_at": now,
                         "updated_at": now,
                     }},
@@ -15013,16 +15017,31 @@ async def _process_client_requirement_email(
             "email_classification": {"person_type": "trainer", "scenario": "trainer_details_sent"},
             "office_mail_category": "trainer_details_sent",
         }
-        latest_mail2_details_body = _strip_quoted_email_history(body) or body
+        latest_mail2_details_body = _latest_authored_email_text(body) or _strip_quoted_email_history(body) or body
         # Mail 2 is a legacy thread type.  The current workflow asks for the
         # profile and interview slots in Mail 1, so a reply containing valid
         # slots must go directly to the client handoff instead of triggering
         # another request for the same trainer details.
-        legacy_slot_intent = _slot_reply_intent(latest_mail2_details_body)
+        slot_followup_already_used = source_mail_type == "mail2_followup"
+        requested_followup_items = [
+            _clean(item)
+            for item in (current_trainer_state.get("missing_requested_details") or [])
+            if _clean(item)
+        ]
+        followup_requested_slots = any("slot" in item.lower() for item in requested_followup_items)
+        slot_was_the_only_followup_gap = bool(requested_followup_items) and all(
+            "slot" in item.lower() for item in requested_followup_items
+        )
+        pending_mail1_slot_text = _clean(current_trainer_state.get("pending_slot_reply_text"))
+        combined_slot_reply = latest_mail2_details_body
+        if slot_followup_already_used and followup_requested_slots and pending_mail1_slot_text:
+            combined_slot_reply = f"{pending_mail1_slot_text}\n{latest_mail2_details_body}"
+        legacy_slot_intent = _slot_reply_intent(
+            combined_slot_reply if slot_was_the_only_followup_gap else latest_mail2_details_body
+        )
         # A reply to the one slot follow-up is not asked again. Valid slots
         # still go straight to the client. An older Mail 2 thread may send
         # that single follow-up when the slots were never requested.
-        slot_followup_already_used = source_mail_type == "mail2_followup"
         if legacy_slot_intent == "valid_slots" or (
             not slot_followup_already_used
             and legacy_slot_intent in {"unclear_slots", "too_many_slots", "rejected"}
@@ -15031,6 +15050,7 @@ async def _process_client_requirement_email(
                 db,
                 {
                     **trainer_doc,
+                    "classification_body": combined_slot_reply,
                     "source_outbound_mail_type": "mail3",
                 },
             )
@@ -15120,6 +15140,8 @@ async def _process_client_requirement_email(
             or current_trainer_state.get("slot_reply_text")
             or current_trainer_state.get("availability_text")
         )
+        if slot_followup_already_used and followup_requested_slots and stored_slot_text:
+            stored_slot_text = f"{stored_slot_text}\n{latest_mail2_details_body}"
         slot_result: Dict[str, Any] = {"attempted": False, "success": False, "reason": "missing_valid_slots"}
         if _slot_reply_intent(stored_slot_text) == "valid_slots":
             slot_result = await _handle_trainer_slot_reply(
