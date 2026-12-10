@@ -2386,6 +2386,19 @@ async def _personalized_requirement_reply(
     if not understanding.get("is_training_requirement", True):
         # The model reads this as a pitch, newsletter, or no-ask reply: keep the workflow template.
         logger.info("Understanding for %s says this is not a training requirement", email_doc.get("email_id"))
+        if _clean(reply_plan.get("batch_type")).lower() == "confirmed":
+            # The deterministic intake check has already identified this as a
+            # confirmed training batch. Do not let a contradictory AI label
+            # replace its detailed client reply with the shorter acknowledgement.
+            return build(
+                rule_body,
+                rule_summary,
+                "understanding_conflicted_with_confirmed_batch",
+                "personalization_engine",
+                [],
+                understanding,
+                provider,
+            )
         from app.routes.inbox_actions import _workflow_reply_analysis
 
         analysis = _workflow_reply_analysis(classification, extracted, email_doc)
@@ -15599,8 +15612,9 @@ async def _process_client_requirement_email(
         extracted["is_non_client_email"] = False
         extracted["is_training_request"] = True
     should_start_trainer_search = _should_start_trainer_automation(subject, email_doc, extracted)
+    confirmed_first_mail = _confirmed_requirement_on_first_client_mail(subject, email_doc, extracted)
     is_first_client_mail = bool(
-        extracted.get("direct_request_language")
+        (extracted.get("direct_request_language") or confirmed_first_mail)
         and not _is_reply_thread(subject, email_doc)
         and not email_doc.get("requirement_id")
     )
@@ -15618,7 +15632,6 @@ async def _process_client_requirement_email(
         or details_later
         or email_doc.get("client_authorized_trainer_search")
     )
-    confirmed_first_mail = _confirmed_requirement_on_first_client_mail(subject, email_doc, extracted)
     if confirmed_first_mail:
         extracted["is_training_request"] = True
         extracted["is_non_client_email"] = False
@@ -15803,7 +15816,10 @@ async def _process_client_requirement_email(
     if (
         should_humanize_workflow_reply
         and is_first_client_mail
-        and selected_template_key in _PERSONALIZED_REQUIREMENT_TEMPLATES
+        and (
+            selected_template_key in _PERSONALIZED_REQUIREMENT_TEMPLATES
+            or confirmed_first_mail
+        )
         and not extracted.get("is_non_client_email")
         and classification.get("person_type") != "trainer"
     ):
