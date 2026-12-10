@@ -169,3 +169,11 @@ def test_clarification_route_lists_requested_details():
     assert "- Training dates\n- Participant count" in reply["body"]
     assert "Looking forward to sending these over to you." not in reply["body"]
     assert "Once we receive these, we'll share matching trainer profiles." in reply["body"]
+
+
+def test_ai_reply_subjects_never_double_the_re_prefix():
+    from app.agents.reply_templates import reply_subject
+    assert reply_subject("Re: DevOps training", "Your Enquiry") == "Re: DevOps training"
+    assert reply_subject("RE: Fwd: DevOps training", "Your Enquiry") == "Re: DevOps training"
+    assert reply_subject("DevOps training", "Your Enquiry") == "Re: DevOps training"
+    assert reply_subject("", "Your Enquiry") == "Re: Your Enquiry"

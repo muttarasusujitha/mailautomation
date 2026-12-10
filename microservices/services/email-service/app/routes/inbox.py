@@ -28,7 +28,7 @@ from app.config import get_settings
 from app.agents.email_classifier import SAFETY_SCENARIOS, classify_email
 from app.agents.po_document import extract_purchase_order_attachments
 from app.agents.natural_voice import ANNAPURNA, MURALI, apply_voice, greeting_line, signature_for
-from app.agents.reply_templates import build_auto_reply, render_delivery_reply
+from app.agents.reply_templates import build_auto_reply, render_delivery_reply, reply_subject
 from app.calendar_client import (
     add_google_calendar_attendees,
     cancel_google_calendar_event,
@@ -2105,7 +2105,7 @@ async def _generate_general_client_question_reply(
         if not _clean(generated):
             return None
         return {
-            "subject": f"Re: {subject}" if subject else "Re: Your Enquiry",
+            "subject": reply_subject(subject, "Your Enquiry"),
             "body": generated.strip(),
             "reply_analysis": context.get("reply_analysis") or {},
         }
@@ -2149,7 +2149,7 @@ async def _generate_verified_question_reply(
             require_openai=True,
         )
         if _clean(generated):
-            return {"subject": f"Re: {subject}" if subject else "Re: Your Enquiry", "body": generated.strip(),
+            return {"subject": reply_subject(subject, "Your Enquiry"), "body": generated.strip(),
                     "reply_analysis": context.get("reply_analysis") or {}}
     except Exception:
         logger.exception("Verified AI question reply failed for %s", email_doc.get("email_id"))
@@ -15671,7 +15671,7 @@ async def _process_client_requirement_email(
                 selected_template_key = "client_requirement_ack"
             else:
                 reply = _approved_question_reply(email_doc.get("from_name") or "")
-                reply["subject"] = f"Re: {subject}" if subject else "Re: Your Enquiry"
+                reply["subject"] = reply_subject(subject, "Your Enquiry")
                 template_reply = {"auto_send_safe": True}
                 selected_template_key = "general_client_question_template"
 
