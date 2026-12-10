@@ -46,11 +46,12 @@ def _sample_availability_slots() -> str:
 # The placeholders carry no real dates, so a short "For example:" is enough;
 # the slot parser cannot read "[Your available date 1]" as a booked time.
 MAIL1_SLOT_REQUEST = (
-    "Please also share three slots when you're free for a short discussion with the client, "
-    "with the date, time, and time zone."
+    "Please share exactly three interview/discussion slot options that work for you, "
+    "each with the date, start and end time, and time zone (IST). List one option per line. "
+    "These are options for a discussion with the client; no slot is booked until confirmed."
 )
 MAIL1_SLOT_EXAMPLES = (
-    "For example:\n"
+    "Format only; replace each placeholder with your actual availability:\n"
     "- [Your available date 1], [time], [time zone]\n"
     "- [Your available date 2], [time], [time zone]\n"
     "- [Your available date 3], [time], [time zone]"
@@ -135,8 +136,8 @@ ACTIVE_PIPELINE_STAGES = {
     "toc_received_pending",
     "training_confirmed",
 }
-# Mail 2 is the trainer slot request.  Only its explicit follow-up may ask
-# for a genuinely missing trainer detail.
+# Mail 1 requests exactly three interview/discussion slots. Mail 2 is only the
+# single permitted follow-up for a genuinely missing trainer detail.
 MAIL2_TYPES = {"mail2", "mail2_followup"}
 DETAIL_FOLLOWUP_TYPES = {"mail2_followup"}
 CLIENT_COMMERCIAL_MAIL_TYPES = {
@@ -671,21 +672,6 @@ def _trainer_has_verified_detail(trainer: Dict[str, Any], detail: str) -> bool:
     return False
 
 
-def _client_requested_interview_slots(requirement: Dict[str, Any]) -> bool:
-    """Only request interview slots when the client explicitly asked for them."""
-    client_text = _client_requirement_text(requirement)
-    return bool(re.search(
-        # Match explicit slot counts and ordinary requests such as
-        # "Please share three interview slots with the trainer profile".
-        r"\b(?:three|3|two|2|four|4|\d+)\s+(?:convenient\s+)?"
-        r"(?:interview|discussion|meeting)\s+slots?\b"
-        r"|\b(?:share|provide|send|suggest|propose|give|include|need|want|request)\b"
-        r".{0,80}\bslots?\b",
-        client_text,
-        flags=re.IGNORECASE,
-    ))
-
-
 def _proposal_slot_request_flow(requirement: Dict[str, Any]) -> bool:
     """Use proposal intent for slot requests without overriding page-flow routing."""
     flow_value = _clean(
@@ -736,7 +722,7 @@ def _trainer_missing_followup_details(trainer: Dict[str, Any], requirement: Dict
             if commercial_only_reply:
                 missing.append("Exactly three interview/discussion slots (date, time, and time zone)")
             elif not availability:
-                missing.append("Tentative availability for the proposed engagement" if _proposal_slot_request_flow(requirement) else "Availability for the specified training dates")
+                missing.append("Exactly three interview/discussion slots (date, time, and time zone)")
         elif "linkedin" in label or "linked in" in label:
             if not _trainer_has_verified_detail(trainer, "linkedin"):
                 missing.append("LinkedIn profile")
@@ -776,7 +762,7 @@ def _trainer_missing_followup_details(trainer: Dict[str, Any], requirement: Dict
             or bool(slot_reply)
         )
     )
-    if interested_reply and (not _proposal_slot_request_flow(requirement) or _client_requested_interview_slots(requirement)):
+    if interested_reply:
         sources = [part for part in (slot_reply, reply_text, availability) if part]
         counts = [_dated_slot_option_count(part) for part in sources]
         combined = _dated_slot_option_count("\n".join(sources)) if sources else 0
@@ -890,16 +876,10 @@ def _clean_confirmed_mail1_body(trainer_name: str, requirement: Dict[str, Any], 
         selected.append('relevant certifications, if any')
     selected.extend(requested_documents(requirement))
     ask = _join_mail1_items(list(dict.fromkeys(selected)))
-    known_dates = bool(dates) and not re.search(r"to be confirmed|\btbc\b|\btbd\b", dates, re.I)
-    availability = (
-        "availability for this schedule" if known_dates
-        else "tentative availability for the proposed engagement" if is_proposal
-        else "availability for this schedule"
-    )
     request_line = (
-        f"Please confirm that you can deliver this training and share your {availability}, along with your {ask}.\n\n"
+        f"Please confirm that you can deliver this training and share your {ask}.\n\n"
         if ask else
-        f"Please confirm that you can deliver this training and share your {availability}.\n\n"
+        "Please confirm that you can deliver this training.\n\n"
     )
     # Commercials are deliberately not requested here. Clahan calculates the
     # trainer commercial: a proposal shows the offer for the trainer to
@@ -915,14 +895,11 @@ def _clean_confirmed_mail1_body(trainer_name: str, requirement: Dict[str, Any], 
         # The client commercial is shown for context. It is not a trainer offer
         # and Mail 1 must not ask the trainer to confirm the 70% share.
         commercial_request = ""
-    slot_request = ""
-    if not _proposal_slot_request_flow(requirement) or _client_requested_interview_slots(requirement):
-        slot_request = (
-            f"{MAIL1_SLOT_REQUEST}\n"
-            f"{MAIL1_SLOT_EXAMPLES}\n\n"
-            "Once a slot is confirmed, we'll send you the meeting invite.\n\n"
-        )
-    next_step = "" if slot_request else "Once we hear from you, we'll share your profile with the client.\n\n"
+    slot_request = (
+        f"{MAIL1_SLOT_REQUEST}\n"
+        f"{MAIL1_SLOT_EXAMPLES}\n\n"
+        "Once a slot is confirmed, we'll send you the meeting invite.\n\n"
+    )
     introduction = (
         "We're reaching out about a proposed corporate training engagement."
         if is_proposal else
@@ -937,7 +914,6 @@ def _clean_confirmed_mail1_body(trainer_name: str, requirement: Dict[str, Any], 
         f"{request_line}"
         f"{commercial_request}"
         f"{slot_request}"
-        f"{next_step}"
         "Regards,\n"
         "Clahan Technologies"
     )
@@ -4445,8 +4421,7 @@ async def send_shortlist_mail(
                 if payload.mail_type in ("mail1", "first"):
                     body = _ensure_trainer_mail1_commercial_section(body, requirement, t)
                     body = _append_missing_offer_confirmation(body, requirement, t)
-                    if not _proposal_slot_request_flow(requirement) or _client_requested_interview_slots(requirement):
-                        body = _ensure_mail1_slot_examples(body)
+                    body = _ensure_mail1_slot_examples(body)
                     missing_documents = [label for label in requested_documents(requirement) if label.lower() not in body.lower()]
                     if missing_documents:
                         body = _insert_before_signature(body, "Please also attach your " + " and ".join(missing_documents) + ".")
@@ -4647,14 +4622,13 @@ async def send_shortlist_mail(
                         body = _append_missing_offer_confirmation(body, requirement, t)
                     else:
                         body = _ensure_trainer_mail1_commercial_section(body, requirement, t)
-                    if not _proposal_slot_request_flow(requirement) or _client_requested_interview_slots(requirement):
-                        # The bracketed placeholders are the format example.
-                        # Add the slot request only when they are missing.
-                        if "[Your available date 1]" not in body:
-                            body = _insert_before_signature(
-                                body,
-                                f"{MAIL1_SLOT_REQUEST}\n{MAIL1_SLOT_EXAMPLES}",
-                            )
+                    # The bracketed placeholders are the format example. Keep
+                    # the exact-three-slot request in Mail 1 for every batch flow.
+                    if "[Your available date 1]" not in body:
+                        body = _insert_before_signature(
+                            body,
+                            f"{MAIL1_SLOT_REQUEST}\n{MAIL1_SLOT_EXAMPLES}",
+                        )
                 send_payload["body"] = body
                 if mail_type in {"mail1", "first"}:
                     # Mail 1 is already written by _ai_trainer_mail1 when AI is

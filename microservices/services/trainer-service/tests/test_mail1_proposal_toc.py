@@ -174,7 +174,7 @@ def test_ai_off_confirmed_mail1_keeps_the_client_commercial_body(monkeypatch):
     assert "70%" not in mail["body"]
     assert "[Your available date 1]" in mail["body"]
     assert "[Your available date 3]" in mail["body"]
-    assert "For example:\n- [Your available date 1]" in mail["body"]
+    assert "Format only; replace each placeholder with your actual availability:\n- [Your available date 1]" in mail["body"]
     assert "01 November 2026" not in mail["body"]
     assert "Please confirm the offered commercials" not in mail["body"]
 
