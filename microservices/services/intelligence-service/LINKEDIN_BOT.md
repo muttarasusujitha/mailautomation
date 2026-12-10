@@ -189,3 +189,57 @@ Settings: `TRAINER_FINDER_ENABLED`, `TRAINER_FINDER_BUDGET_SECONDS` (default 180
 To check the parser against live pages, set `TRAINER_FINDER_DEBUG_DIR=/tmp/finder`
 for a diagnostic run. Each engine's first results page is saved there as
 `<engine>.html`, with the query in `<engine>.query.txt`.
+
+## PC search agent
+
+A PC on the office network can search LinkedIn (with its own signed-in browser or
+the web engines) and send what it finds to the server. The script is
+`microservices/tools/lead_agent.py`. The server trusts nothing the agent sends.
+
+**Token.** No new secret is configured. The token is derived from the existing
+`INTERNAL_SERVICE_TOKEN` (the deploy writes it into `.env`, and compose passes it
+to intelligence-service):
+
+    hmac_sha256(key=INTERNAL_SERVICE_TOKEN, msg=b"trainersync-lead-agent-v1").hexdigest()
+
+Print it on the server and give it to the PC script:
+
+```
+docker exec ts-intelligence-service python -m app.lead_agent_token
+```
+
+The agent sends it in the `X-Lead-Agent-Token` header. A missing or wrong token gets
+401. When `INTERNAL_SERVICE_TOKEN` is empty, both endpoints return 503 (disabled).
+Rotating `INTERNAL_SERVICE_TOKEN` changes the agent token too. The token is never logged.
+
+**Gateway.** Only `/api/v1/linkedin-leads/agent/ingest` and `/api/v1/linkedin-leads/agent/jobs`
+skip the staff session (one anchored regex location in `gateway/nginx.conf`, 2 MB body
+limit, 60 s timeout, `api` rate limit). Every other `/api/v1/linkedin-leads` path still
+needs a staff login.
+
+**GET /api/v1/linkedin-leads/agent/jobs** returns what to search:
+`trainer_domains` (trainer bot domains), `client_domains` (client bot domains, or the
+first 10 course catalog domains when the client bot uses all or catalog domains),
+`retries` (queued `lead_search_retries` that are due: mode, domain, location) and
+`default_location` ("India").
+
+**POST /api/v1/linkedin-leads/agent/ingest** takes
+`{"agent_id", "mode": "trainer"|"client", "domain", "location"?, "rows": [{"url", "title",
+"content", "engines"?, "provider": "pc_agent_account"|"pc_agent_web"}], "outcome"?}`.
+Limits: 200 rows; url and title 500 characters, content 4000, domain and location 120,
+agent_id 64, outcome 20 KB of JSON. Unknown fields are rejected (422), so an agent
+cannot set a status, lead ID or contact. Each row must be an https LinkedIn profile URL
+(trainer mode) or post URL (client mode). It goes through the same `_normalize_result`
+check and trainer finder qualifier (skill or alias, trainer wording, or a request for a
+trainer) as the server search. Client posts older than `CLIENT_POST_MAX_AGE` (default a
+month, read from the activity ID) are rejected. Valid rows are saved with
+`save_trainer_lead` / `save_client_post` as unverified leads, with `discovery_provider` set
+to the row's provider. Email and phone come only from the row text. A profile or post saved
+before keeps its ID and status. The response has `received`, `saved_count`,
+`skipped_count`, up to 50 `rejected` rows with a reason, and the `run_id` of the
+`pc_agent_ingest` search run report (`GET /api/v1/linkedin-leads/search-runs?kind=pc_agent_ingest`).
+
+**Finding saved leads.** `GET /api/v1/linkedin-leads/find?mode=trainer|client&q=<skill>&location=<city>&limit=50`
+(staff session) ranks the saved leads for a skill, PC agent rows included. Copies of one
+profile or post are merged and their sources combined. Each result has a 0-100 `score`
+and `match_reasons`. The point table is at the top of `app/routes/lead_find.py`.

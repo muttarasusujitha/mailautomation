@@ -378,6 +378,8 @@ services:
       PORT: "8005"
       MONGODB_URL: ${INTELLIGENCE_SERVICE_MONGODB_URL:-${AWS_MONGODB_URL:-${MONGODB_URL:-mongodb://mongo:27017}}}
       MONGODB_DB_NAME: ${INTELLIGENCE_SERVICE_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}
+      # Key for the PC search agent token (app/lead_agent_token.py); empty disables the agent endpoints.
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}

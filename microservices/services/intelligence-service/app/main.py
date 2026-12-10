@@ -18,6 +18,8 @@ from app.routes import (
     trainer_profile_leads,
     ai,
     assistant,
+    lead_find,
+    lead_agent,
 )
 
 settings = get_settings()
@@ -89,6 +91,9 @@ app.include_router(client_intelligence.router,  prefix="/api/v1/intelligence",  
 app.include_router(contact_finder.router,       prefix="/api/v1/contact-finder",            tags=["contact-finder"])
 app.include_router(free_search.router,          prefix="/api/v1/intelligence/trainers",     tags=["free-search"])
 app.include_router(linkedin_leads.router,        prefix="/api/v1/linkedin-leads",            tags=["linkedin-leads"])
+app.include_router(lead_find.router,             prefix="/api/v1/linkedin-leads",            tags=["linkedin-leads"])
+# /agent/ingest and /agent/jobs: no staff session at the gateway; X-Lead-Agent-Token is checked here.
+app.include_router(lead_agent.router,            prefix="/api/v1/linkedin-leads",            tags=["lead-agent"])
 app.include_router(lead_bot.router, prefix='/api/v1/linkedin-leads/bot', tags=['lead-bot'])
 app.include_router(client_leads.router,         prefix="/api/v1/client-leads",              tags=["client-leads"])
 app.include_router(trainer_profile_leads.router,prefix="/api/v1/trainer-profile-leads",     tags=["trainer-profile-leads"])

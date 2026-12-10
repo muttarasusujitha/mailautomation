@@ -110,3 +110,6 @@ microservices/services/intelligence-service/naukri-bot-profile/
 
 # Model drafts for level-course modules (applied content lives in datasets_levels)
 microservices/services/trainer-service/curriculum_module_drafts/
+
+# PC lead agent token (a credential; normally kept in %USERPROFILE%, outside the repo)
+.trainersync-lead-agent-token

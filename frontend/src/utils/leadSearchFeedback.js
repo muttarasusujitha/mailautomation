@@ -50,6 +50,92 @@ export function linkedInSearchPayload(mode, domainText) {
   }
 }
 
+// Best matches: ranked saved leads from GET /linkedin-leads/find.
+export const BEST_MATCH_LIMIT = 50
+export const OLD_POST_DAYS = 60
+const DAY_MS = 24 * 60 * 60 * 1000
+
+// The skill box starts with the first domain typed in the live-search domain box.
+export function bestMatchSkill(domainText) {
+  return String(domainText || '').split(',').map(item => item.trim()).find(Boolean) || ''
+}
+
+// Query params for /linkedin-leads/find, or null when there is no skill (the API answers 400).
+export function bestMatchParams(mode, skill, location) {
+  const q = String(skill || '').trim()
+  if (!q) return null
+  const params = { mode: mode === 'trainer' ? 'trainer' : 'client', q, limit: BEST_MATCH_LIMIT }
+  const place = String(location || '').trim()
+  if (place) params.location = place
+  return params
+}
+
+function textList(value) {
+  if (!Array.isArray(value)) return []
+  const items = []
+  for (const item of value) {
+    const text = String(item ?? '').trim()
+    if (text && !items.includes(text)) items.push(text)
+  }
+  return items
+}
+
+export function matchScore(value) {
+  const score = Number(value)
+  if (!Number.isFinite(score)) return 0
+  return Math.round(Math.min(100, Math.max(0, score)))
+}
+
+// Score 0-100 as a short badge, e.g. 85 -> "Strong match".
+export function matchScoreLabel(value) {
+  const score = matchScore(value)
+  if (score >= 80) return { score, level: 'strong', label: 'Strong match' }
+  if (score >= 60) return { score, level: 'good', label: 'Good match' }
+  if (score >= 40) return { score, level: 'fair', label: 'Possible match' }
+  return { score, level: 'weak', label: 'Weak match' }
+}
+
+// Rows from the find response, highest score first. Ties keep the server's order.
+export function bestMatchRows(data) {
+  const rows = Array.isArray(data?.results) ? data.results : []
+  return rows
+    .filter(row => row && (row.lead_id || row.source_url))
+    .map((row, index) => ({
+      ...row,
+      score: matchScore(row.score),
+      match_reasons: textList(row.match_reasons),
+      sources: textList(row.sources),
+      _order: index,
+    }))
+    .sort((a, b) => b.score - a.score || a._order - b._order)
+    .map(({ _order, ...row }) => row)
+}
+
+// How old a client post is. formatAge is the page's relative-time formatter ("12 days ago").
+export function postAgeLabel(createdAt, formatAge, now = Date.now()) {
+  if (!createdAt) return null
+  const time = new Date(createdAt).getTime()
+  if (!Number.isFinite(time)) return null
+  const age = Math.max(0, now - time)
+  const isOld = age > OLD_POST_DAYS * DAY_MS
+  return {
+    isOld,
+    text: `Posted ${formatAge(createdAt)}`,
+    warning: isOld ? 'old post, may be closed' : '',
+  }
+}
+
+export function bestMatchEmptyText(mode, query) {
+  const trainer = mode === 'trainer'
+  return `No saved ${trainer ? 'trainer profiles' : 'client posts'} match ${String(query || '').trim()}. Run ${trainer ? 'Find Profiles' : 'Find Client Posts'} to fetch new ones.`
+}
+
+// Only http(s) links are opened from result rows.
+export function externalUrl(value) {
+  const url = String(value || '').trim()
+  return /^https?:\/\//i.test(url) ? url : ''
+}
+
 export function mergeSearchLeads(saved, results) {
   const merged = []
   const seen = new Set()

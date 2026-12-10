@@ -3,11 +3,15 @@ import { useNavigate } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import clsx from 'clsx'
 import {
-  BriefcaseBusiness, CheckCircle2, ChevronRight, ExternalLink, Globe2, Mail, RefreshCw,
-  Search, Send, ShieldCheck, Target, Trash2, Users,
+  BriefcaseBusiness, CheckCircle2, ChevronRight, Clock, ExternalLink, Globe2, List, Mail, MapPin, RefreshCw,
+  Search, Send, ShieldCheck, Sparkles, Target, Trash2, Users,
 } from 'lucide-react'
 import api from '../utils/api'
-import { AUTOMATIC_LINKEDIN_DOMAINS, leadSearchWarnings, leadSourceLabel, linkedInSearchPayload, mergeSearchLeads, newSearchRef, visibleSearchLeads } from '../utils/leadSearchFeedback'
+import {
+  AUTOMATIC_LINKEDIN_DOMAINS, bestMatchEmptyText, bestMatchParams, bestMatchRows, bestMatchSkill, externalUrl,
+  leadSearchWarnings, leadSourceLabel, linkedInSearchPayload, matchScoreLabel, mergeSearchLeads, newSearchRef,
+  postAgeLabel, visibleSearchLeads,
+} from '../utils/leadSearchFeedback'
 import LeadBot from '../components/LeadBot'
 import SearchSourceReport from '../components/SearchSourceReport'
 import { LinkedInLeadVerifyButton, TrustLegend, VerificationBadge } from '../components/VerificationBadge'
@@ -118,6 +122,13 @@ function leadPhone(lead) {
   return String(lead?.phone || lead?.contact_phone || '').trim()
 }
 
+const SCORE_BADGE_CLASS = {
+  strong: 'border-emerald-200 bg-emerald-50 text-emerald-700',
+  good: 'border-blue-200 bg-blue-50 text-blue-700',
+  fair: 'border-amber-200 bg-amber-50 text-amber-700',
+  weak: 'border-slate-200 bg-slate-50 text-slate-600',
+}
+
 export default function LinkedInSearch() {
   const navigate = useNavigate()
   const [mode, setMode] = useState('client')
@@ -133,6 +144,14 @@ export default function LinkedInSearch() {
   const [showSearchMatches, setShowSearchMatches] = useState(false)
   const [deletingDomain, setDeletingDomain] = useState('')
   const [verifyingLead, setVerifyingLead] = useState('')
+  const [view, setView] = useState('saved')
+  // The skill box follows the domain box until the user types in it.
+  const [bestSkill, setBestSkill] = useState(null)
+  const [bestLocation, setBestLocation] = useState('')
+  const [bestLoading, setBestLoading] = useState(false)
+  const [bestError, setBestError] = useState('')
+  const [bestResult, setBestResult] = useState(null)
+  const bestToken = useRef(0)
   const listToken = useRef(0)
   const searchingRef = useRef(false)
   const skipFilterLoad = useRef(true)
@@ -256,9 +275,46 @@ export default function LinkedInSearch() {
     setSearchReport(null)
     setShowSearchMatches(false)
     setStoredTotal(0)
+    // Best matches belong to one mode; drop them (and any request in flight) on a switch.
+    bestToken.current += 1
+    setBestResult(null)
+    setBestError('')
+    setBestLoading(false)
     runSearch({ domainText: domains, automatic: true, searchMode: mode })
     return () => { listToken.current += 1 }
   }, [mode])
+
+  const bestSkillValue = bestSkill ?? bestMatchSkill(searchDomains)
+
+  const findBestMatches = async () => {
+    const params = bestMatchParams(mode, bestSkillValue, bestLocation)
+    if (!params) {
+      setBestError('Enter a skill to find best matches.')
+      return
+    }
+    const token = ++bestToken.current
+    setBestLoading(true)
+    setBestError('')
+    try {
+      const res = await api.get('/linkedin-leads/find', { params })
+      if (token !== bestToken.current) return
+      const rows = bestMatchRows(res.data)
+      setBestResult({
+        mode: params.mode,
+        query: res.data?.query || params.q,
+        location: res.data?.location || params.location || '',
+        rows,
+        total: Number(res.data?.total) || rows.length,
+      })
+    } catch (e) {
+      if (token !== bestToken.current) return
+      setBestResult(null)
+      setBestError(e.message || 'Unable to load best matches.')
+      toast.error(e.message || 'Unable to load best matches.')
+    } finally {
+      if (token === bestToken.current) setBestLoading(false)
+    }
+  }
 
 
 
@@ -517,7 +573,163 @@ export default function LinkedInSearch() {
         </div>
       )}
 
-      {loading && !visibleLeads.length ? (
+      <div className="linkedin-glow-panel flex flex-wrap gap-2 rounded-lg border border-[#d8e6f5] bg-[#edf5ff] p-2" role="group" aria-label="Results view">
+        <button
+          type="button"
+          aria-pressed={view === 'saved'}
+          onClick={() => setView('saved')}
+          className={clsx('inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold transition', view === 'saved' ? 'bg-blue-600 text-white' : 'text-slate-600 hover:bg-slate-50')}
+        >
+          <List className="h-4 w-4" aria-hidden="true" /> Saved results
+        </button>
+        <button
+          type="button"
+          aria-pressed={view === 'best'}
+          onClick={() => setView('best')}
+          className={clsx('inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold transition', view === 'best' ? 'bg-blue-600 text-white' : 'text-slate-600 hover:bg-slate-50')}
+        >
+          <Sparkles className="h-4 w-4" aria-hidden="true" /> Best matches
+        </button>
+      </div>
+
+      {view === 'best' && (
+        <section className="space-y-4" aria-labelledby="best-matches-title">
+          <form
+            className="linkedin-glow-panel rounded-lg border border-[#d8e6f5] bg-[#edf5ff] p-4"
+            onSubmit={e => { e.preventDefault(); findBestMatches() }}
+          >
+            <div className="mb-2 flex items-center gap-2">
+              <Sparkles className="h-4 w-4 text-blue-700" aria-hidden="true" />
+              <h2 id="best-matches-title" className="text-sm font-bold text-slate-900">
+                Best saved {isTrainer ? 'trainer profiles' : 'client posts'} for a skill
+              </h2>
+            </div>
+            <div className="grid gap-3 md:grid-cols-[1fr_1fr_auto] md:items-end">
+              <div>
+                <label htmlFor="best-match-skill" className="mb-1 block text-xs font-semibold text-slate-600">Skill</label>
+                <input
+                  id="best-match-skill"
+                  className="input bg-[#eaf6ff]"
+                  value={bestSkillValue}
+                  onChange={e => setBestSkill(e.target.value)}
+                  placeholder="Python"
+                />
+              </div>
+              <div>
+                <label htmlFor="best-match-location" className="mb-1 block text-xs font-semibold text-slate-600">Location (optional)</label>
+                <input
+                  id="best-match-location"
+                  className="input bg-[#eaf6ff]"
+                  value={bestLocation}
+                  onChange={e => setBestLocation(e.target.value)}
+                  placeholder="Bengaluru"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={bestLoading || !bestSkillValue.trim()}
+                aria-label={`Find best ${isTrainer ? 'trainer profile' : 'client post'} matches`}
+                className="btn-primary text-sm disabled:opacity-50"
+              >
+                {bestLoading ? <RefreshCw className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Search className="h-4 w-4" aria-hidden="true" />}
+                {bestLoading ? 'Finding…' : 'Find best matches'}
+              </button>
+            </div>
+            <p className="mt-1 text-xs text-slate-400">
+              Ranks the {isTrainer ? 'trainer profiles' : 'client posts'} already saved; it does not run a new LinkedIn search or send email.
+            </p>
+            {bestError && <p role="alert" className="mt-2 text-sm font-semibold text-red-600">{bestError}</p>}
+          </form>
+
+          <div role="status" aria-live="polite">
+            {bestLoading && !bestResult ? (
+              <div className="py-10 text-center text-sm text-slate-400">Finding best matches...</div>
+            ) : bestResult && !bestResult.rows.length ? (
+              <div className="linkedin-glow-panel rounded-lg border border-[#d8e6f5] bg-[#edf5ff] py-12 text-center text-slate-500">
+                <Globe2 className="mx-auto mb-3 h-10 w-10 opacity-40" aria-hidden="true" />
+                <p>{bestMatchEmptyText(bestResult.mode, bestResult.query)}</p>
+              </div>
+            ) : bestResult ? (
+              <p className="text-sm font-semibold text-slate-700">
+                {bestResult.rows.length} best match{bestResult.rows.length === 1 ? '' : 'es'} for {bestResult.query}
+                {bestResult.location ? ` in ${bestResult.location}` : ''}
+                {bestResult.total > bestResult.rows.length ? ` (top ${bestResult.rows.length} of ${bestResult.total})` : ''}, highest score first.
+              </p>
+            ) : (
+              <p className="text-sm text-slate-500">Enter a skill and choose Find best matches to rank the saved {isTrainer ? 'trainer profiles' : 'client posts'}.</p>
+            )}
+          </div>
+
+          {bestResult?.rows.length > 0 && (
+            <ol className="flex flex-col gap-4">
+              {bestResult.rows.map((row, index) => {
+                const badge = matchScoreLabel(row.score)
+                const clientPost = row.kind ? row.kind === 'client_post' : bestResult.mode === 'client'
+                const title = row.name || row.headline || row.domain || (clientPost ? 'Client post' : 'Trainer profile')
+                const age = clientPost ? postAgeLabel(row.created_at, relativeTime) : null
+                const link = externalUrl(row.source_url)
+                const email = String(row.email || '').trim()
+                const phone = String(row.phone || '').trim()
+                return (
+                  <li key={row.lead_id || row.source_url} className="rounded-xl border border-slate-300 bg-white p-5 shadow-sm">
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-xs font-bold text-slate-400">#{index + 1}</span>
+                          <h3 className="font-bold text-slate-900">{title}</h3>
+                          {row.status && <span className={clsx('rounded-lg border px-2 py-0.5 text-xs font-semibold capitalize', statusClass(row.status))}>{row.status}</span>}
+                        </div>
+                        {row.headline && row.headline !== title && <p className="mt-1 text-sm text-slate-600">{row.headline}</p>}
+                        <p className="mt-1 flex flex-wrap items-center gap-3 text-xs text-slate-500">
+                          {row.domain && <span className="font-semibold text-slate-700">{row.domain}</span>}
+                          {row.location && <span className="inline-flex items-center gap-1"><MapPin className="h-3 w-3" aria-hidden="true" /> {row.location}</span>}
+                          {age && <span className="inline-flex items-center gap-1"><Clock className="h-3 w-3" aria-hidden="true" /> {age.text}</span>}
+                          {age?.isOld && <span className="rounded-lg bg-amber-50 px-2 py-0.5 font-semibold text-amber-700">{age.warning}</span>}
+                        </p>
+                      </div>
+                      <span
+                        className={clsx('shrink-0 rounded-lg border px-2.5 py-1 text-xs font-bold', SCORE_BADGE_CLASS[badge.level])}
+                        title={`Match score ${badge.score} of 100`}
+                      >
+                        {badge.score} · {badge.label}
+                      </span>
+                    </div>
+
+                    {row.summary && <p className="mt-3 line-clamp-3 text-sm leading-6 text-slate-600">{row.summary}</p>}
+
+                    {row.match_reasons.length > 0 && (
+                      <ul className="mt-3 flex flex-wrap gap-1.5" aria-label="Why this matches">
+                        {row.match_reasons.map(reason => (
+                          <li key={reason} className="rounded-full border border-blue-100 bg-blue-50 px-2 py-0.5 text-xs text-blue-700">{reason}</li>
+                        ))}
+                      </ul>
+                    )}
+
+                    <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                      {row.sources.length > 0 && <span>Found via {row.sources.join(', ')}</span>}
+                      {email && <a className="rounded-lg bg-amber-50 px-2 py-1 font-semibold text-amber-700" href={`mailto:${email}`}>{email}</a>}
+                      {phone && <span className="rounded-lg bg-slate-50 px-2 py-1">{phone}</span>}
+                      {link && (
+                        <a
+                          className="inline-flex items-center gap-1 rounded-lg bg-blue-50 px-2 py-1 font-semibold text-blue-700"
+                          href={link}
+                          target="_blank"
+                          rel="noreferrer"
+                          aria-label={`${clientPost ? 'Open post' : 'Open LinkedIn profile'}: ${title} (opens in a new tab)`}
+                        >
+                          <ExternalLink className="h-3 w-3" aria-hidden="true" /> {clientPost ? 'Open Post' : 'Open LinkedIn Profile'}
+                        </a>
+                      )}
+                    </div>
+                  </li>
+                )
+              })}
+            </ol>
+          )}
+        </section>
+      )}
+
+      {view === 'saved' && (loading && !visibleLeads.length ? (
         <div className="py-14 text-center text-sm text-slate-400">Loading LinkedIn results...</div>
       ) : visibleLeads.length ? (
         <div className="flex flex-col gap-5">
@@ -609,7 +821,7 @@ export default function LinkedInSearch() {
           <Globe2 className="mx-auto mb-3 h-10 w-10 opacity-40" />
           <p>No {isTrainer ? 'trainer profiles' : 'client posts'} in this domain/status view.</p>
         </div>
-      )}
+      ))}
     </div>
   )
 }

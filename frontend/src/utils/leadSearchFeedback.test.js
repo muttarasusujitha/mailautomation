@@ -1,6 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  bestMatchEmptyText,
+  bestMatchParams,
+  bestMatchRows,
+  bestMatchSkill,
+  externalUrl,
+  matchScoreLabel,
+  postAgeLabel,
   leadSourceLabel,
   linkedInSearchPayload,
   mergeSearchLeads,
@@ -130,4 +137,62 @@ test('each search gets its own reference for its saved report', () => {
   const first = newSearchRef()
   assert.match(first, /^[\w-]{8,64}$/)
   assert.notEqual(first, newSearchRef())
+})
+
+test('best matches ask the find API with the current mode, the skill and an optional location', () => {
+  assert.deepEqual(bestMatchParams('trainer', ' Python ', ''), { mode: 'trainer', q: 'Python', limit: 50 })
+  assert.deepEqual(bestMatchParams('client', 'SAP', ' Pune '), { mode: 'client', q: 'SAP', limit: 50, location: 'Pune' })
+  // An empty skill would get a 400, so no request is made.
+  assert.equal(bestMatchParams('client', '   ', 'Pune'), null)
+  assert.equal(bestMatchSkill(' SAP , Python'), 'SAP')
+  assert.equal(bestMatchSkill(''), '')
+})
+
+test('a match score shows as a short badge', () => {
+  assert.deepEqual(matchScoreLabel(85), { score: 85, level: 'strong', label: 'Strong match' })
+  assert.equal(matchScoreLabel(80).label, 'Strong match')
+  assert.equal(matchScoreLabel(79.6).label, 'Strong match')
+  assert.equal(matchScoreLabel(60).label, 'Good match')
+  assert.equal(matchScoreLabel(40).label, 'Possible match')
+  assert.equal(matchScoreLabel(39).label, 'Weak match')
+  assert.deepEqual(matchScoreLabel(140), { score: 100, level: 'strong', label: 'Strong match' })
+  assert.deepEqual(matchScoreLabel(undefined), { score: 0, level: 'weak', label: 'Weak match' })
+})
+
+test('best match rows are ranked by score with clean reasons and sources', () => {
+  const rows = bestMatchRows({ results: [
+    { lead_id: 'CL-1', score: 40, match_reasons: ['Skill in post', '', 'Skill in post'], sources: null },
+    { lead_id: 'CL-2', score: '92', match_reasons: ['Skill in headline'], sources: ['bing', 'bing', 'linkedin'] },
+    { name: 'no id or link', score: 99 },
+    { source_url: 'https://www.linkedin.com/posts/x', score: 40 },
+  ] })
+  assert.deepEqual(rows.map(row => row.lead_id || row.source_url), ['CL-2', 'CL-1', 'https://www.linkedin.com/posts/x'])
+  assert.equal(rows[0].score, 92)
+  assert.deepEqual(rows[0].sources, ['bing', 'linkedin'])
+  assert.deepEqual(rows[1].match_reasons, ['Skill in post'])
+  assert.deepEqual(rows[1].sources, [])
+  assert.equal('_order' in rows[0], false)
+  assert.deepEqual(bestMatchRows({}), [])
+  assert.deepEqual(bestMatchRows(null), [])
+})
+
+test('a client post older than 60 days is marked as possibly closed', () => {
+  const now = Date.parse('2025-06-30T00:00:00Z')
+  const formatAge = () => 'some time ago'
+  assert.deepEqual(postAgeLabel('2025-06-20T00:00:00Z', formatAge, now), { isOld: false, text: 'Posted some time ago', warning: '' })
+  assert.equal(postAgeLabel('2025-05-01T00:00:00Z', formatAge, now).isOld, false)
+  assert.deepEqual(postAgeLabel('2025-04-01T00:00:00Z', formatAge, now), { isOld: true, text: 'Posted some time ago', warning: 'old post, may be closed' })
+  assert.equal(postAgeLabel('', formatAge, now), null)
+  assert.equal(postAgeLabel('not a date', formatAge, now), null)
+})
+
+test('the best matches empty state names the mode, the skill and the search to run', () => {
+  assert.equal(bestMatchEmptyText('trainer', 'Python'), 'No saved trainer profiles match Python. Run Find Profiles to fetch new ones.')
+  assert.equal(bestMatchEmptyText('client', ' SAP '), 'No saved client posts match SAP. Run Find Client Posts to fetch new ones.')
+})
+
+test('only http links are opened from best match rows', () => {
+  assert.equal(externalUrl('https://www.linkedin.com/in/ada'), 'https://www.linkedin.com/in/ada')
+  assert.equal(externalUrl('javascript:alert(1)'), '')
+  assert.equal(externalUrl(null), '')
 })
