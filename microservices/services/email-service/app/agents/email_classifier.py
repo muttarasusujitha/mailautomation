@@ -359,6 +359,9 @@ def _scenario(text: str) -> Tuple[str, List[str]]:
 
     if best in {"legal_notice", "fraud_security", "bounce", "ooo"}:
         return best, matched
+    # A cancellation must not be hidden behind a client_* workflow match.
+    if "cancellation" in matched:
+        return "cancellation", matched
 
     if "client_budget_negotiation" in matched:
         best = "client_budget_negotiation"

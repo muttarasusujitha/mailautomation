@@ -33,6 +33,19 @@ from app.gmail_client import generate_message_id, send_email_async
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
+# Every mail_type logged when an inbound email is answered, manually or
+# automatically. Approving must not send again once any of these went out.
+INBOUND_REPLY_MAIL_TYPES = [
+    "client_reply",
+    "client_auto_reply",
+    "office_auto_reply",
+    "trainer_auto_reply",
+    "client_lab_cost_estimate",
+    "client_lab_cost_revised",
+    "client_toc_and_lab_cost",
+    "client_toc_only",
+]
+
 def writing_guidance(voice: str = ANNAPURNA) -> str:
     """Shared natural-reply rules plus the one person who should sign this message."""
     return (
@@ -578,7 +591,7 @@ async def approve_inbox_reply(
             duplicate_markers.append({"source_gmail_message_id": source_gmail_message_id})
         existing_sent_log = await db["email_logs"].find_one(
             {
-                "mail_type": "client_reply",
+                "mail_type": {"$in": INBOUND_REPLY_MAIL_TYPES},
                 "status": "sent",
                 "$and": [
                     {"$or": [{"recipient": to}, {"to_email": to}]},
@@ -779,13 +792,9 @@ async def reject_inbox_reply(
     return {"success": True, "email_id": email_id, "reply_status": "rejected"}
 
 
-async def _send_regenerated_reply_if_enabled(email_id: str, db: AsyncIOMotorDatabase) -> Dict[str, Any]:
-    """Send a newly generated reply when the deployment has auto-send enabled."""
-    from app.config import get_settings
-
-    if not get_settings().AUTO_SEND_ENABLED:
-        return {"status": "pending_approval", "reply_status": "pending_review", "error": ""}
-    return await approve_inbox_reply(email_id, ApproveRequest(send_now=True), db)
+def _regenerated_draft_status() -> Dict[str, Any]:
+    """A regenerated reply is only a new draft; a human approves before it is sent."""
+    return {"status": "pending_approval", "reply_status": "pending_review", "error": ""}
 
 
 @router.post("/{email_id}/regenerate-reply")
@@ -837,7 +846,7 @@ async def regenerate_reply(
                 "generation_source": "template",
             }},
         )
-        send_result = await _send_regenerated_reply_if_enabled(email_id, db)
+        send_result = _regenerated_draft_status()
         return {
             "success": True,
             "email_id": email_id,
@@ -918,7 +927,7 @@ async def regenerate_reply(
             "updated_at": now,
         }},
     )
-    send_result = await _send_regenerated_reply_if_enabled(email_id, db)
+    send_result = _regenerated_draft_status()
     return {"success": True, "email_id": email_id, "reply": generated_reply["body"], "generated_reply": generated_reply,
             "reply_analysis": reply_analysis,
             "status": send_result.get("status"),

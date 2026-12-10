@@ -812,6 +812,14 @@ def _should_attempt_auto_reply(
             email_doc.get("email_id"),
         )
         return False
+    safety_hold = _classifier_safety_hold(email_doc.get("email_classification"))
+    if safety_hold:
+        logger.info(
+            "Auto-reply blocked: classifier requires human review (%s). email_id=%s",
+            safety_hold,
+            email_doc.get("email_id"),
+        )
+        return False
     confidence_score = (
         _safe_float(confidence, 0)
         if confidence is not None
@@ -876,8 +884,27 @@ def _auto_send_risk_reason(email_doc: Dict[str, Any]) -> str:
     text = f"{subject}\n{body}".lower()
     for keyword in keywords:
         # Whole words only: "quote" must not match "quoted", nor "contract" "contractor".
-        if re.search(rf"(?<!\w){re.escape(keyword)}(?!\w)", text):
+        # A plain plural suffix is allowed so "refunds"/"payments" still match.
+        if re.search(rf"(?<!\w){re.escape(keyword)}(?:s|es)?(?!\w)", text):
             return f"risky_keyword:{keyword}"
+    return ""
+
+
+def _classifier_safety_hold(classification: Optional[Dict[str, Any]]) -> str:
+    """Return why the original classifier result must be held for a human.
+
+    Only safety scenarios and angry sentiment hold a reply. Critical urgency and
+    frustrated sentiment fire on everyday words ("ASAP", "issue", "delay").
+    """
+    classification = classification or {}
+    stored_reason = str(classification.get("classifier_safety_hold") or "").strip()
+    if stored_reason:
+        return stored_reason
+    scenario = str(classification.get("scenario") or "").strip().lower()
+    if scenario in SAFETY_SCENARIOS:
+        return scenario
+    if str(classification.get("sentiment") or "").strip().lower() == "angry":
+        return "angry"
     return ""
 
 
@@ -11725,6 +11752,14 @@ async def _send_client_auto_reply(
             "blocked": True,
             "reason": risk_reason,
         }
+    safety_hold = _classifier_safety_hold(email_doc.get("email_classification"))
+    if safety_hold:
+        return {
+            "success": False,
+            "error": "Auto-send blocked: classifier requires human review",
+            "blocked": True,
+            "reason": f"requires_human_review:{safety_hold}",
+        }
 
     source_mail_type_guard = _clean(email_doc.get("source_outbound_mail_type") or "").lower()
     classification_guard = email_doc.get("email_classification") or {}
@@ -15141,12 +15176,13 @@ async def _process_client_requirement_email(
                     "client_email": sender_email,
                     "po_number": extracted_po.get("po_number"),
                     "po_date": extracted_po.get("po_date") or "",
-                    "total_amount": float(extracted_po["total_amount"]),
+                    # Bill the training share only; the lab invoice is sent separately.
+                    "total_amount": amount,
                     "gst_rate": float(extracted_po.get("gst_rate") or 0),
                     "billing_address": extracted_po.get("billing_address") or "",
                     "gstin": extracted_po.get("gstin") or "",
                     "payment_terms": extracted_po.get("payment_terms") or "",
-                    "description": extracted_po.get("description") or extracted_po.get("training_dates") or f"Training services for {email_doc.get('requirement_id')}",
+                    "description": description,
                     "due_date": extracted_po.get("due_date") or "",
                 }
                 try:
@@ -15206,6 +15242,11 @@ async def _process_client_requirement_email(
             )
         await db["client_emails"].update_one({"email_id": email_doc.get("email_id")}, {"$set": {"processed": True, "status": fallback_status, "reply_status": fallback_status, "office_mail_category": "finance_automation", "classification_reason": "po_invoice_automation_blocked" if not auto_eligible else "po_invoice_automation_failed", "finance_approval_id": finance_id, "purchase_order_extraction": po_extraction if is_client_po else {}, "updated_at": now}})
         return {"processed": True, "email_id": email_doc.get("email_id"), "status": fallback_status, "reason": "po_invoice_automation_blocked" if not auto_eligible else "po_invoice_automation_failed", "finance_id": finance_id, "invoice_generated": bool(is_client_po and extracted_po.get("po_number") and (extracted_po.get("total_amount") or 0) > 0), "purchase_order_extraction": po_extraction if is_client_po else {}}
+    # Evaluate the classifier's own result before the overrides below rewrite
+    # scenario/requires_human, and carry the reason with the classification.
+    classifier_safety_hold = _classifier_safety_hold(classification)
+    if classifier_safety_hold:
+        classification = {**classification, "classifier_safety_hold": classifier_safety_hold}
     extracted_client_requirement = bool(
         not extracted.get("is_non_client_email")
         and extracted.get("direct_request_language")
@@ -15578,7 +15619,7 @@ async def _process_client_requirement_email(
             ),
         }
     payment_approval_reason = _auto_send_risk_reason(email_doc)
-    classifier_blocked_auto_send = bool(payment_approval_reason)
+    classifier_blocked_auto_send = bool(payment_approval_reason or classifier_safety_hold)
     classified_auto_reply_candidate = bool(
         template_reply.get("auto_send_safe")
         and classification.get("scenario") != "general_enquiry"
@@ -15600,7 +15641,9 @@ async def _process_client_requirement_email(
     auto_send_eligible = auto_send_candidate and settings["enabled"] and confidence >= settings["threshold"]
     auto_send_ready = settings["enabled"] and auto_send_candidate and confidence >= settings["threshold"]
     auto_send_block_reason = ""
-    if reply and classifier_blocked_auto_send:
+    if reply and classifier_safety_hold:
+        auto_send_block_reason = f"requires_human_review:{classifier_safety_hold}"
+    elif reply and classifier_blocked_auto_send:
         auto_send_block_reason = "requires_human_review" if classification.get("requires_human") else "classifier_auto_send_blocked"
     elif reply and not settings["enabled"]:
         auto_send_block_reason = "auto_send_disabled"
