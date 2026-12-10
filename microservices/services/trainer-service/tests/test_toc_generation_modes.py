@@ -16,6 +16,26 @@ def test_ai_failure_falls_back_to_template(monkeypatch):
     assert db['toc_generations'].inserted
 
 
+def test_generator_failure_returns_placeholder_that_cannot_be_delivered(monkeypatch, caplog):
+    from app import reference_planner
+    from shared.toc_quality import toc_delivery_error
+
+    def broken(*args, **kwargs):
+        raise RuntimeError('dataset unavailable')
+    monkeypatch.setattr(reference_planner, 'reference_draft', lambda payload: None)
+    monkeypatch.setattr(toc_route, 'generate_toc_from_dataset', broken)
+    monkeypatch.setattr(toc_route, 'generate_combined_toc_from_datasets', broken)
+    with caplog.at_level('ERROR', logger=toc_route.logger.name):
+        result = asyncio.run(toc_route.generate_toc(
+            toc_route.TocRequest(domain='Python', duration_days=2, generation_mode='template'), _Db()))
+    toc = result['toc_data']
+    assert toc['days'][0]['title'] == 'Day 1: Python Module 1'
+    assert toc['quality']['status'] == 'requires_regeneration'
+    assert any('ToC generator failed' in error for error in toc['quality']['validation_errors'])
+    assert toc_delivery_error(toc).startswith('TOC requires review before export or delivery')
+    assert any(record.exc_info and 'dataset unavailable' in str(record.exc_info[1]) for record in caplog.records)
+
+
 class _Collection:
     def __init__(self, document=None):
         self.document = document

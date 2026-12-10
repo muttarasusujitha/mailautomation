@@ -132,14 +132,18 @@ def test_mail1_sends_when_quality_metadata_is_missing(monkeypatch):
     assert any("/email/send" in url for url, _ in calls)
 
 
-def test_mail1_sends_regeneration_required_toc_without_review(monkeypatch):
+def test_mail1_blocks_regeneration_required_toc(monkeypatch):
+    from shared.toc_quality import toc_delivery_error
     toc = {"title": "DevOps", "quality": {"status": "requires_regeneration", "validation_errors": ["Missing requested scope"]},
            "days": [{"day": 1}]}
-    result, calls, _ = setup_delivery(monkeypatch, requirement(), document_status=200, toc=toc)
+    # The document service rejects the export with the shared delivery check.
+    assert "TOC requires review before export or delivery" in toc_delivery_error(toc)
+    result, calls, _ = setup_delivery(monkeypatch, requirement(), document_status=422, toc=toc)
 
-    assert result["sent"] == 1
+    assert result["sent"] == 0
+    assert result["failed"] == 1
     assert [payload for url, payload in calls if "/documents/" in url] == [{"toc": toc}]
-    assert any("/email/send" in url for url, _ in calls)
+    assert not any("/email/send" in url for url, _ in calls)
 
 
 def test_existing_client_toc_is_forwarded_without_regeneration(monkeypatch):

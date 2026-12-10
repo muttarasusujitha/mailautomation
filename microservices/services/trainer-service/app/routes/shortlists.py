@@ -5348,7 +5348,13 @@ async def send_client_slots(
     client_toc_attachments = [] if confirmed_handoff else (
         _client_toc_scope_attachments(req) if client_toc_supplied else []
     )
-    toc_requirement = {**req, "duration_days": 1} if provisional_scope else req
+    # Missing dates alone must not shrink a stated duration to one day.
+    from shared.requirement_duration import training_duration
+    stated_duration = training_duration(req)
+    provisional_one_day = provisional_scope and not (
+        stated_duration.get("duration_days") or stated_duration.get("duration_hours")
+    )
+    toc_requirement = {**req, "duration_days": 1} if provisional_one_day else req
     toc_data = await _build_toc(toc_requirement, trainer, db)
     if confirmed_handoff and not toc_data and client_toc_topics:
         toc_data = {
@@ -5658,7 +5664,7 @@ async def send_client_slots(
         client_toc_supplied=client_toc_supplied,
     )
     trainer_details_section = f"Trainer details shared for your review:\n{trainer_details}\n\n" if trainer_details else ""
-    if provisional_scope:
+    if provisional_one_day:
         trainer_details_section += "The agenda and lab estimate use a provisional one-day scope. Final training duration and dates are pending.\n\n"
     training_summary = _client_training_summary(req)
     training_summary_section = f"Training details:\n{training_summary}\n\n" if training_summary else ""

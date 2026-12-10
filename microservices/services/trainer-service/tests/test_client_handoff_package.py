@@ -135,6 +135,31 @@ def test_proposal_handoff_with_unspecified_duration_dates_and_headcount(monkeypa
     assert "provisional one-day scope" in requests[-1][1]["body"]
 
 
+def test_handoff_without_dates_keeps_the_stated_five_day_duration(monkeypatch):
+    db, requests = prepare(monkeypatch, requirement_overrides={"training_dates": "", "duration_days": 5})
+    result = asyncio.run(shortlists.send_client_slots(shortlists.SendClientSlotsRequest(
+        requirement_id="REQ-TEST", trainer_id="T-TEST", slot_text=SLOTS,
+    ), db))
+    assert result["success"]
+    assert shortlists._build_toc.await_args.args[0]["duration_days"] == 5
+    assert "provisional one-day scope" not in requests[-1][1]["body"]
+
+
+def test_proposal_handoff_blocks_a_toc_that_requires_regeneration(monkeypatch):
+    db, requests = prepare(monkeypatch)
+    monkeypatch.setattr(shortlists, "_build_toc", AsyncMock(return_value={
+        "title": "DevOps", "days": [{"day": 1}],
+        "quality": {"status": "requires_regeneration", "validation_errors": ["Placeholder ToC"]},
+    }))
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(shortlists.send_client_slots(shortlists.SendClientSlotsRequest(
+            requirement_id="REQ-TEST", trainer_id="T-TEST", slot_text=SLOTS,
+        ), db))
+    assert error.value.status_code == 422
+    assert "TOC requires review before export or delivery" in error.value.detail["message"]
+    assert not any(path.endswith("/email/send") for path, _ in requests)
+
+
 def test_issuer_check_holds_cached_package_before_email_delivery(monkeypatch):
     db, requests = prepare(monkeypatch, requirement_overrides={
         "client_requirement_text": "Please verify the authenticity of the trainer's degree.",

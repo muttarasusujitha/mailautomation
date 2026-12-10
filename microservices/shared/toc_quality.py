@@ -24,9 +24,11 @@ def topic_is_covered(topic, curriculum):
 
 
 def toc_delivery_error(toc):
-    # Quality findings are advisory and must not add a trainer-review step
-    # before delivery. Keep only the structural requirement needed to produce
-    # a usable curriculum document.
+    # Review warnings are advisory and must not add a trainer-review step
+    # before delivery. A ToC flagged for regeneration (unknown domain,
+    # placeholder, wrong day count) is not a usable curriculum and is blocked.
+    if (toc.get("quality") or {}).get("status") == "requires_regeneration":
+        return "TOC requires review before export or delivery; it must be regenerated first"
     if not toc.get("days"):
         return "TOC has no day-wise curriculum"
     return ""

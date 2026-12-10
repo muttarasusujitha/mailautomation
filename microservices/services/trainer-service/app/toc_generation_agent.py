@@ -989,14 +989,23 @@ def _programme_phase(week_number: int, total_weeks: int) -> str:
 def _training_start_date(value: str) -> datetime | None:
     raw = str(value or "")
     # Client emails commonly write ranges as “21 September to 25 September
-    # 2026”; use the first day and the shared trailing year.
-    match = re.search(r"\b(\d{1,2})\s+([A-Za-z]{3,9})\s+to\s+\d{1,2}\s+[A-Za-z]{3,9}\s+(\d{4})\b", raw, re.IGNORECASE)
-    if match:
-        for fmt in ("%d %B %Y", "%d %b %Y"):
-            try:
-                return datetime.strptime(f"{match.group(1)} {match.group(2)} {match.group(3)}", fmt)
-            except ValueError:
-                continue
+    # 2026”, “21-25 September 2026” or “September 21-25, 2026”; use the first
+    # day and the shared trailing year. Ranges are matched before single
+    # dates so the end date is never taken as Day 1.
+    separator = r"\s*(?:[-\u2013\u2014]|to|till|until|through)\s*"
+    range_patterns = (
+        (rf"\b(\d{{1,2}})\s+([A-Za-z]{{3,9}}){separator}\d{{1,2}}\s+[A-Za-z]{{3,9}},?\s+(\d{{4}})\b", (1, 2, 3)),
+        (rf"\b(\d{{1,2}}){separator}\d{{1,2}}\s+([A-Za-z]{{3,9}}),?\s+(\d{{4}})\b", (1, 2, 3)),
+        (rf"\b([A-Za-z]{{3,9}})\s+(\d{{1,2}}){separator}(?:[A-Za-z]{{3,9}}\s+)?\d{{1,2}},?\s+(\d{{4}})\b", (2, 1, 3)),
+    )
+    for pattern, (day_group, month_group, year_group) in range_patterns:
+        for match in re.finditer(pattern, raw, re.IGNORECASE):
+            text = f"{match.group(day_group)} {match.group(month_group)} {match.group(year_group)}"
+            for fmt in ("%d %B %Y", "%d %b %Y"):
+                try:
+                    return datetime.strptime(text, fmt)
+                except ValueError:
+                    continue
     match = re.search(r"\b\d{4}-\d{2}-\d{2}\b", raw)
     if match:
         return datetime.strptime(match.group(0), "%Y-%m-%d")

@@ -3,6 +3,8 @@ from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import pytest
+
 from app import curriculum_reasoning as cr
 from app.routes.toc import TocRequest, _apply_requirement_quality
 from shared.toc_quality import toc_delivery_error
@@ -245,3 +247,15 @@ def test_devops_bank_uses_archive_name_and_preserves_requested_depth():
     assert {r["title"] for r in selected} == {"Pipeline intermediate", "Jenkins beginner", "Jenkins intermediate"}
     assert all(r["prerequisites"] == ["Git"] for r in external)
     assert len(cr.select_level_sources(records, "DevOps", "mixed")) == 7
+
+
+@pytest.mark.parametrize("status,blocked", [
+    ("approved", False), ("requires_review", False), (None, False), ("requires_regeneration", True),
+])
+def test_only_regeneration_required_tocs_are_blocked_from_delivery(status, blocked):
+    toc = {"days": [{"day": 1}], "quality": {"status": status} if status else {}}
+    error = toc_delivery_error(toc)
+    assert bool(error) is blocked
+    if blocked:
+        assert "TOC requires review before export or delivery" in error
+    assert toc_delivery_error({"days": []}) == "TOC has no day-wise curriculum"

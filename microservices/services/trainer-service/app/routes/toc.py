@@ -949,8 +949,11 @@ async def generate_toc(payload: TocRequest, db: AsyncIOMotorDatabase = Depends(g
             # AI OFF must remain offline even if an older caller sends the
             # legacy enrichment flag. Model planning requires AI ON.
     except Exception:
-        # Fallback to minimal if generator fails
+        # Keep a minimal placeholder for the UI, but never let it be delivered.
+        logger.exception("ToC generator failed for %s; returning a placeholder ToC", payload.domain)
         toc = _minimal_toc(payload.domain, payload.duration_days)
+        reason = "ToC generator failed; this placeholder outline must be regenerated before delivery"
+        toc["quality"] = {"status": "requires_regeneration", "validation_errors": [reason], "review_warnings": [reason]}
 
     if ai_too_long:
         message = "Programmes longer than 30 days are planned from the curriculum datasets, not AI."
@@ -997,7 +1000,14 @@ async def generate_toc(payload: TocRequest, db: AsyncIOMotorDatabase = Depends(g
     quality["content_evaluation"] = evaluation
     quality["content_score"] = evaluation["score"]
     if evaluation["status"] != "pass":
-        if evaluation.get("blocking_issues"):
+        # A day planned longer than the client's daily hours is a schedule
+        # review item (as in _apply_requirement_quality), not a reason to
+        # block delivery of an otherwise complete curriculum.
+        regeneration_issues = [
+            issue for issue in evaluation.get("blocking_issues") or []
+            if not str(issue).endswith("planned modules exceed daily hours")
+        ]
+        if regeneration_issues:
             quality["status"] = "requires_regeneration"
         elif quality.get("status") != "requires_regeneration":
             quality["status"] = "requires_review"
