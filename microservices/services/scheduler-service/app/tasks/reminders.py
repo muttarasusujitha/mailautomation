@@ -491,8 +491,10 @@ async def _do_followup2_reminders():
             continue
 
         try:
+            # The second follow-up has its own, shorter and final, template so
+            # the trainer never receives the first follow-up text twice.
             tmpl_resp = httpx.post(
-                f"{settings.EMAIL_SERVICE_URL}/api/v1/email/templates/retry",
+                f"{settings.EMAIL_SERVICE_URL}/api/v1/email/templates/followup2",
                 json={"trainer_name": trainer_name, "technology": technology, "req_id": req_id},
                 headers={"X-INTERNAL-TOKEN": settings.INTERNAL_SERVICE_TOKEN},
                 timeout=10,

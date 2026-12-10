@@ -188,6 +188,32 @@ def test_second_followup_posts_trainer_id_from_original_mail1(monkeypatch):
     assert sends[0]["mail_type"] == "mail2_reminder"
 
 
+def test_second_followup_uses_its_own_final_template(monkeypatch):
+    collection = _followup2_db({"trainer_id": "TRN-1", "trainer_name": "Asha"})
+    template_urls = []
+    sends = []
+
+    def post(url, **kwargs):
+        if "/templates/" in url:
+            template_urls.append(url)
+            return httpx.Response(200, json={"subject": "Final Follow-Up: DevOps", "body": "Last follow-up"},
+                                  request=httpx.Request("POST", url))
+        sends.append(kwargs["json"])
+        return httpx.Response(200, json={"success": True})
+
+    monkeypatch.setattr(reminders, "get_db", lambda: {"email_logs": collection})
+    _patch_followup_switches(monkeypatch)
+    monkeypatch.setattr(reminders.httpx, "post", post)
+
+    asyncio.run(reminders._do_followup2_reminders())
+
+    assert len(template_urls) == 1
+    assert template_urls[0].endswith("/api/v1/email/templates/followup2")
+    assert not template_urls[0].endswith("/templates/retry")
+    assert sends[0]["idempotency_key"] == "followup-2:F1"
+    assert sends[0]["subject"] == "Final Follow-Up: DevOps"
+
+
 def test_start_notice_skips_interview_being_rescheduled(monkeypatch):
     interview_at = datetime.utcnow() + timedelta(minutes=10)
     logs = [
