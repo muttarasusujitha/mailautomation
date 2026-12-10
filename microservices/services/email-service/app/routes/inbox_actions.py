@@ -158,6 +158,7 @@ VISIBLE_DEFAULT_STATUSES = [
     "trainer_email_missing",
     "calendar_failed",
     "client_email_failed",
+    "auto_acknowledged",
 ]
 HIDDEN_DEFAULT_STATUSES = ["spam", "ignored", "deleted"]
 HIDDEN_DEFAULT_SENDER_REGEX = (
@@ -172,6 +173,7 @@ CLIENT_REQUEST_SIGNAL = {
         {"extracted.is_training_request": True},
         {"extracted.direct_request_language": True},
         {"requirement_id": {"$exists": True, "$nin": ["", None]}},
+        {"needs_attention": True, "attention_resolved": {"$ne": True}},
         {
             "$and": [
                 {"reply_status": {"$in": PENDING_STATUSES}},
@@ -593,6 +595,9 @@ async def approve_inbox_reply(
             {
                 "mail_type": {"$in": INBOUND_REPLY_MAIL_TYPES},
                 "status": "sent",
+                # The automatic neutral acknowledgment is a reply, but the owner
+                # may still send the full reply that was held back.
+                "neutral_acknowledgment": {"$ne": True},
                 "$and": [
                     {"$or": [{"recipient": to}, {"to_email": to}]},
                     {"$or": duplicate_markers},
@@ -667,6 +672,8 @@ async def approve_inbox_reply(
             update["reply_sent"] = False
             update["reply_error"] = error
 
+    if doc.get("needs_attention") and update["status"] != "send_failed":
+        update.update({"attention_resolved": True, "attention_resolved_at": now})
     await db["client_emails"].update_one({"email_id": email_id}, {"$set": update})
     return {
         "success": True,
@@ -785,7 +792,7 @@ async def reject_inbox_reply(
     """Reject a pending auto-generated reply (marks it as discarded)."""
     result = await db["client_emails"].update_one(
         {"email_id": email_id},
-        {"$set": {"status": "rejected", "reply_status": "rejected", "approved": False, "updated_at": datetime.utcnow()}},
+        {"$set": {"status": "rejected", "reply_status": "rejected", "approved": False, "attention_resolved": True, "updated_at": datetime.utcnow()}},
     )
     if result.matched_count == 0:
         raise HTTPException(404, "Inbox email not found")
@@ -793,8 +800,53 @@ async def reject_inbox_reply(
 
 
 def _regenerated_draft_status() -> Dict[str, Any]:
-    """A regenerated reply is only a new draft; a human approves before it is sent."""
+    """A regenerated reply that may not be sent automatically stays a draft."""
     return {"status": "pending_approval", "reply_status": "pending_review", "error": ""}
+
+
+async def _regenerated_reply_hold(db: AsyncIOMotorDatabase, doc: Dict[str, Any]) -> str:
+    """Return why a regenerated reply must stay a draft, or "" when it may be sent now."""
+    from app.routes.inbox import (
+        _auto_send_risk_reason, _auto_send_settings, _classifier_safety_hold, _is_obvious_non_client_email,
+    )
+
+    try:
+        # The same Inbox/Admin switch the automatic reply path uses.
+        settings = await _auto_send_settings(db)
+    except Exception:
+        logger.warning("Auto-send settings unavailable; keeping regenerated reply %s as a draft", doc.get("email_id"))
+        return "auto_send_settings_unavailable"
+    if not settings.get("enabled"):
+        return "auto_send_disabled"
+    risk_reason = _auto_send_risk_reason(doc)
+    if risk_reason:
+        return risk_reason
+    safety_hold = _classifier_safety_hold(doc.get("email_classification"))
+    if safety_hold:
+        return f"requires_human_review:{safety_hold}"
+    if _is_obvious_non_client_email(doc.get("from_email") or "", doc.get("subject") or "", doc.get("body") or ""):
+        return "automated_sender"
+    return ""
+
+
+async def _regenerated_reply_status(
+    db: AsyncIOMotorDatabase,
+    email_id: str,
+    doc: Dict[str, Any],
+    generated_reply: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Send the regenerated reply when auto-send is on and nothing holds it; otherwise keep the draft."""
+    if await _regenerated_reply_hold(db, doc):
+        return _regenerated_draft_status()
+    try:
+        result = await approve_inbox_reply(
+            email_id,
+            ApproveRequest(send_now=True, body=generated_reply.get("body"), subject=generated_reply.get("subject") or None),
+            db,
+        )
+    except HTTPException as exc:
+        return {**_regenerated_draft_status(), "error": str(exc.detail)}
+    return {"status": result.get("status"), "reply_status": result.get("reply_status"), "error": result.get("error", "")}
 
 
 @router.post("/{email_id}/regenerate-reply")
@@ -846,7 +898,7 @@ async def regenerate_reply(
                 "generation_source": "template",
             }},
         )
-        send_result = _regenerated_draft_status()
+        send_result = await _regenerated_reply_status(db, email_id, doc, generated_reply)
         return {
             "success": True,
             "email_id": email_id,
@@ -927,7 +979,7 @@ async def regenerate_reply(
             "updated_at": now,
         }},
     )
-    send_result = _regenerated_draft_status()
+    send_result = await _regenerated_reply_status(db, email_id, doc, generated_reply)
     return {"success": True, "email_id": email_id, "reply": generated_reply["body"], "generated_reply": generated_reply,
             "reply_analysis": reply_analysis,
             "status": send_result.get("status"),

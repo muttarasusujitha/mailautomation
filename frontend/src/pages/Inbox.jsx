@@ -21,6 +21,7 @@ const FILTERS = [
 const STATUS_LABELS = {
   pending_approval: 'Pending Approval',
   auto_sent: 'Auto Sent',
+  auto_acknowledged: 'Auto Acknowledged',
   sent: 'Sent',
   approved: 'Approved',
   rejected: 'Rejected',
@@ -172,6 +173,12 @@ function EmailCard({ email, onApprove, onReject, onRegenerate }) {
             <span className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-600">
               {STATUS_LABELS[email.status] || email.status}
             </span>
+            {email.needs_attention && !email.attention_resolved && (
+              <span className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-700">
+                <AlertTriangle className="h-3.5 w-3.5" /> Needs attention
+                {email.attention_reason && `: ${String(email.attention_reason).replaceAll('_', ' ').replace(':', ': ')}`}
+              </span>
+            )}
           </div>
         </div>
 
@@ -398,6 +405,11 @@ export default function Inbox() {
     setEmails(items => items.map(item =>
       item.email_id === emailId ? { ...item, generated_reply: res.data.generated_reply } : item
     ))
+    if (res.data.status === 'sent') {
+      toast.success('Reply regenerated and sent')
+      fetchInbox()
+      return
+    }
     toast.success('Reply regenerated')
   }
 

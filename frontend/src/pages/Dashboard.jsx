@@ -350,7 +350,7 @@ export default function Dashboard() {
 
   const statCards = [
     { icon: BriefcaseBusiness, label: 'Client Requests', value: clientTotal, sub: `${clientToday} received today`, tone: 'blue', linkTo: '/client-requests' },
-    { icon: Inbox,             label: 'Client Pending',  value: clientPending, sub: 'Needs approval', tone: 'amber',  linkTo: '/client-requests' },
+    { icon: Inbox,             label: 'Client Pending',  value: clientPending, sub: 'Needs attention', tone: 'amber',  linkTo: '/client-requests' },
     { icon: Users,             label: 'Total Trainers',  value: totalTrainers, sub: `${confirmedTrainers} confirmed · ${linkedinTrainerTotal} LinkedIn`, tone: 'blue', linkTo: '/trainers' },
     { icon: Mail,              label: 'Emails Sent',     value: totalEmails, sub: 'Outreach emails', tone: 'purple', linkTo: '/emails' },
     { icon: TrendingUp,        label: 'Replies',         value: totalReplies, sub: 'Trainer replies', tone: 'emerald', linkTo: '/emails' },

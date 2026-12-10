@@ -93,16 +93,19 @@ def test_classifier_safety_hold_uses_scenario_and_angry_sentiment_only():
     assert inbox._classifier_safety_hold(classify_email(body=NORMAL_REQUEST)) == ""
 
 
-def test_angry_training_request_is_held_for_approval(monkeypatch):
+def test_angry_training_request_gets_only_the_neutral_acknowledgment(monkeypatch):
     result, stored, sender = _process_inbound(monkeypatch, ANGRY_REQUEST)
 
-    sender.assert_not_awaited()
+    # The generated reply is held; only the fixed neutral acknowledgment goes out.
+    sender.assert_awaited_once()
+    assert sender.await_args.kwargs["fixed_reply_kind"] == "neutral_acknowledgment"
     automation = stored["mail_automation"]
     assert automation["auto_send_candidate"] is False
     assert automation["auto_send_eligible"] is False
     assert automation["auto_send_block_reason"] == "requires_human_review:angry"
     assert stored["auto_send_block_reason"] == "requires_human_review:angry"
-    assert stored["status"] == "pending_approval"
+    assert stored["status"] == "auto_acknowledged"
+    assert stored["needs_attention"] is True
     assert stored["email_classification"]["classifier_safety_hold"] == "angry"
     assert stored.get("draft_reply")
     assert result.get("status") != "auto_sent"

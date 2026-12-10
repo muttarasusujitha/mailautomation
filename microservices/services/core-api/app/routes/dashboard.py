@@ -12,6 +12,7 @@ from shared.trainer_identity import count_unique_trainers
 router = APIRouter()
 logger = logging.getLogger(__name__)
 PENDING_CLIENT_STATUSES = ["pending_approval", "pending_review", "needs_manual_review"]
+NEEDS_ATTENTION_QUERY = {"needs_attention": True, "attention_resolved": {"$ne": True}}
 HIDDEN_CLIENT_STATUSES = ["spam", "ignored", "deleted"]
 HIDDEN_CLIENT_CATEGORIES = ["bounce", "system", "system_notification", "newsletter", "marketing", "job_alert"]
 HIDDEN_CLIENT_SENDER_REGEX = (
@@ -210,6 +211,7 @@ def _visible_client_request_query(extra: Optional[Dict[str, Any]] = None) -> Dic
                 ]}},
                 {"extracted.is_training_request": True},
                 {"requirement_id": {"$exists": True, "$nin": ["", None]}},
+                NEEDS_ATTENTION_QUERY,
             ]
         },
         {
@@ -217,6 +219,7 @@ def _visible_client_request_query(extra: Optional[Dict[str, Any]] = None) -> Dic
                 {"extracted.is_training_request": True},
                 {"extracted.direct_request_language": True},
                 {"requirement_id": {"$exists": True, "$nin": ["", None]}},
+                NEEDS_ATTENTION_QUERY,
                 {
                     "$and": [
                         {"reply_status": {"$in": PENDING_CLIENT_STATUSES}},
@@ -319,8 +322,13 @@ async def dashboard_stats(db: AsyncIOMotorDatabase = Depends(get_db)):
     client_requests_today = await db["client_emails"].count_documents(
         _visible_client_request_query({"created_at": {"$gte": today_start}})
     )
+    # Automatic replies no longer wait for approval; emails answered with a
+    # neutral acknowledgment (or a blocked PO) are flagged needs_attention.
+    client_needs_attention = await db["client_emails"].count_documents(
+        _visible_client_request_query(NEEDS_ATTENTION_QUERY)
+    )
     client_pending = await db["client_emails"].count_documents(
-        _visible_client_request_query(_client_status_query(PENDING_CLIENT_STATUSES))
+        _visible_client_request_query({"$or": [_client_status_query(PENDING_CLIENT_STATUSES), NEEDS_ATTENTION_QUERY]})
     )
     client_requirements_created = await db["client_emails"].count_documents(
         _visible_client_request_query({"requirement_id": {"$exists": True, "$nin": ["", None]}})
@@ -399,6 +407,7 @@ async def dashboard_stats(db: AsyncIOMotorDatabase = Depends(get_db)):
             "inbox": total_client_requests,
             "today": client_requests_today,
             "pending_approval": client_pending,
+            "needs_attention": client_needs_attention,
             "requirements_created": client_requirements_created,
             "linkedin_total": linkedin_client_requests,
             "linkedin_today": linkedin_client_today,

@@ -27,7 +27,7 @@ from pymongo.errors import DuplicateKeyError
 from app.config import get_settings
 from app.agents.email_classifier import SAFETY_SCENARIOS, classify_email
 from app.agents.po_document import extract_purchase_order_attachments
-from app.agents.natural_voice import ANNAPURNA, apply_voice, signature_for
+from app.agents.natural_voice import ANNAPURNA, MURALI, apply_voice, greeting_line, signature_for
 from app.agents.reply_templates import build_auto_reply, render_delivery_reply
 from app.calendar_client import (
     add_google_calendar_attendees,
@@ -906,6 +906,146 @@ def _classifier_safety_hold(classification: Optional[Dict[str, Any]]) -> str:
     if str(classification.get("sentiment") or "").strip().lower() == "angry":
         return "angry"
     return ""
+
+
+NEUTRAL_ACKNOWLEDGMENT_TEXT = (
+    "Thank you for your email. We have received your message and will get back to you shortly."
+)
+# Automated senders get no reply at all, not even the neutral acknowledgment.
+# Fraud/phishing mail gets none either: any reply confirms the mailbox is live.
+NO_ACKNOWLEDGMENT_HOLDS = {"ooo", "bounce", "system_notification", "fraud_security"}
+NO_ACKNOWLEDGMENT_PERSON_TYPES = {"ooo", "bounce", "system"}
+# Plain-words version of the PO validation blockers from po_document.py.
+PO_BLOCKER_PLAIN_WORDS = (
+    ("PO is marked draft", "The PO is marked as draft or not yet approved"),
+    ("PO contains placeholder values", "Some fields contain placeholder values such as TBD"),
+    ("PO currency is missing", "Currency missing or not in INR"),
+    ("PO amount or tax basis is ambiguous", "It is not clear whether the amount includes GST"),
+    ("PO subtotal, GST rate, and grand total do not reconcile", "Totals do not add up"),
+    ("PO does not state a GST rate", "GST rate missing"),
+    ("PO supplier is missing", "Supplier name missing or not Clahan Technologies"),
+    ("Missing required PO field: po number", "PO number missing"),
+    ("Missing required PO field: po date", "PO date missing"),
+    ("Missing required PO field: total amount", "Total amount missing"),
+    ("Missing required PO field: client name", "Client name missing"),
+    ("Missing required PO field: vendor name", "Supplier name missing or not Clahan Technologies"),
+)
+
+
+def _attention_reason(payment_reason: str, safety_hold: str) -> str:
+    if payment_reason:
+        return f"payment_keyword:{payment_reason.split(':', 1)[-1]}"
+    if safety_hold:
+        return f"requires_human_review:{safety_hold}"
+    return ""
+
+
+def _fixed_reply_first_name(email_doc: Dict[str, Any]) -> str:
+    first = (_clean(email_doc.get("from_name")).split() or [""])[0].strip(",")
+    return first.title() if first.isalpha() and len(first) > 1 and not _looks_like_company_name(first) else ""
+
+
+def _neutral_acknowledgment_reply(email_doc: Dict[str, Any]) -> Dict[str, str]:
+    """Content-free reply for emails that must not get the generated reply."""
+    body = (
+        f"{greeting_line(_fixed_reply_first_name(email_doc))}\n\n"
+        f"{NEUTRAL_ACKNOWLEDGMENT_TEXT}\n\n"
+        f"{_reply_signature()}"
+    )
+    return {"subject": email_doc.get("subject") or "Your email", "body": body, "template_key": "neutral_acknowledgment"}
+
+
+def _neutral_acknowledgment_allowed(
+    email_doc: Dict[str, Any],
+    classification: Dict[str, Any],
+    settings: Dict[str, Any],
+    reply: Dict[str, Any],
+    payment_reason: str,
+    safety_hold: str,
+) -> bool:
+    """True when the reply is held only by a risk keyword or classifier hold and a person sent it."""
+    if not (payment_reason or safety_hold) or not reply or not settings.get("enabled"):
+        return False
+    if safety_hold in NO_ACKNOWLEDGMENT_HOLDS:
+        return False
+    if str(classification.get("scenario") or "").strip().lower() in NO_ACKNOWLEDGMENT_HOLDS:
+        return False
+    if str(classification.get("person_type") or "").strip().lower() in NO_ACKNOWLEDGMENT_PERSON_TYPES:
+        return False
+    if _is_obvious_non_client_email(
+        email_doc.get("from_email") or email_doc.get("sender") or "",
+        email_doc.get("subject") or "",
+        email_doc.get("clean_body") or email_doc.get("raw_body") or email_doc.get("body") or "",
+    ):
+        return False
+    if email_doc.get("status") in BLOCKED_CLIENT_STATUSES or email_doc.get("reply_status") in BLOCKED_CLIENT_STATUSES:
+        return False
+    return not _has_replied_to_latest_message(email_doc)
+
+
+async def _send_neutral_acknowledgment(
+    db: AsyncIOMotorDatabase,
+    send_email_doc: Dict[str, Any],
+    attention_reason: str,
+    requirement_id: str = "",
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """Send the neutral acknowledgment once; return (mail_automation entry, email update)."""
+    result = await _send_client_auto_reply(
+        db,
+        send_email_doc,
+        _neutral_acknowledgment_reply(send_email_doc),
+        requirement_id,
+        fixed_reply_kind="neutral_acknowledgment",
+    )
+    summary = {
+        "sent": bool(result.get("success")),
+        "neutral_acknowledgment": True,
+        "to": result.get("to"),
+        "subject": result.get("subject"),
+        "error": result.get("error", ""),
+    }
+    update: Dict[str, Any] = {
+        "needs_attention": True,
+        "attention_reason": attention_reason,
+        "attention_resolved": False,
+        "auto_send_candidate": False,
+        "auto_send_eligible": False,
+        "auto_send_ready": False,
+    }
+    if result.get("success"):
+        update.update({
+            "acknowledgment_sent": True,
+            "acknowledgment_sent_at": result.get("sent_at"),
+            "acknowledgment_for_message_id": result.get("source_gmail_message_id"),
+            "acknowledgment_body": result.get("body"),
+            "auto_send_error": "",
+        })
+    else:
+        error = result.get("error") or result.get("reason") or "Send failed"
+        update.update({"acknowledgment_sent": False, "auto_send_error": error, "reply_error": error})
+    return summary, update
+
+
+def _po_correction_problems(blockers: List[str]) -> List[str]:
+    problems = []
+    for blocker in blockers or []:
+        text = str(blocker or "")
+        for prefix, plain in PO_BLOCKER_PLAIN_WORDS:
+            if text.startswith(prefix):
+                problems.append(plain)
+                break
+    return list(dict.fromkeys(problems))
+
+
+def _po_correction_reply(email_doc: Dict[str, Any], problems: List[str]) -> Dict[str, str]:
+    body = (
+        f"{greeting_line(_fixed_reply_first_name(email_doc), MURALI)}\n\n"
+        "Thank you for the purchase order. We could not process it because of the following:\n"
+        + "\n".join(f"- {problem}" for problem in problems)
+        + "\n\nPlease share a corrected PO with these details.\n\n"
+        + signature_for(MURALI)
+    )
+    return {"subject": email_doc.get("subject") or "Purchase Order", "body": body, "template_key": "po_correction_request"}
 
 
 def _has_training_domain(extracted: Dict[str, Any]) -> bool:
@@ -11739,12 +11879,28 @@ async def _send_client_auto_reply(
     requirement_id: str = "",
     attachments: Optional[List[Dict[str, Any]]] = None,
     mail_type_override: str = "",
+    fixed_reply_kind: str = "",
 ) -> Dict[str, Any]:
     send_settings = await _auto_send_settings(db)
     if not send_settings["enabled"]:
         return {"success": False, "error": "Auto-send is disabled"}
 
-    risk_reason = _auto_send_risk_reason(email_doc)
+    # The neutral acknowledgment and the PO correction request are built here
+    # from fixed wording, not generated from the inbound text, so the risk
+    # keyword and classifier holds do not apply to them. Nothing else may
+    # bypass those holds.
+    fixed_reply_builders = {
+        "neutral_acknowledgment": lambda: _neutral_acknowledgment_reply(email_doc)["body"],
+        "po_correction_request": lambda: _po_correction_reply(
+            email_doc, _po_correction_problems(email_doc.get("po_correction_blockers") or []),
+        )["body"],
+    }
+    if fixed_reply_kind:
+        builder = fixed_reply_builders.get(fixed_reply_kind)
+        if not builder or attachments or (reply.get("body") or "") != builder():
+            return {"success": False, "blocked": True, "error": "Fixed reply does not match its template", "reason": "fixed_reply_mismatch"}
+
+    risk_reason = "" if fixed_reply_kind else _auto_send_risk_reason(email_doc)
     if risk_reason:
         return {
             "success": False,
@@ -11752,7 +11908,7 @@ async def _send_client_auto_reply(
             "blocked": True,
             "reason": risk_reason,
         }
-    safety_hold = _classifier_safety_hold(email_doc.get("email_classification"))
+    safety_hold = "" if fixed_reply_kind else _classifier_safety_hold(email_doc.get("email_classification"))
     if safety_hold:
         return {
             "success": False,
@@ -11823,6 +11979,10 @@ async def _send_client_auto_reply(
         mail_type = "office_auto_reply"
     if str(mail_type_override or "").strip():
         mail_type = str(mail_type_override).strip().lower()
+    if fixed_reply_kind == "neutral_acknowledgment":
+        # Log as an ordinary inbound reply (see INBOUND_REPLY_MAIL_TYPES) and
+        # keep it out of the trainer Mail 2 branches below.
+        mail_type = "client_auto_reply" if mail_type.startswith("client_") else "office_auto_reply"
 
     # A client clarification email should be a single, complete request for
     # all missing details. Once the client replies to it, process and save
@@ -11832,7 +11992,12 @@ async def _send_client_auto_reply(
     source_outbound_mail_type = str(email_doc.get("source_outbound_mail_type") or "").strip().lower()
     source_outbound_email_id = _clean(email_doc.get("source_outbound_email_id"))
     clarification_mail_types = {"client_auto_reply", "client_lab_cost_estimate", "client_lab_cost_revised"}
-    if mail_type.startswith("client_") and source_outbound_mail_type in clarification_mail_types and source_outbound_email_id:
+    if (
+        not fixed_reply_kind
+        and mail_type.startswith("client_")
+        and source_outbound_mail_type in clarification_mail_types
+        and source_outbound_email_id
+    ):
         clarification_log = await db["email_logs"].find_one(
             {
                 "email_id": source_outbound_email_id,
@@ -12070,14 +12235,18 @@ async def _send_client_auto_reply(
     smtp_config = settings_doc.get("emailCfg") or None
     message_id_header = generate_message_id()
     send_lock_id = ""
-    if source_gmail_message_id:
-        send_lock_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{mail_type}|{to}|{source_gmail_message_id}"))
+    # Fixed replies always carry an idempotency key, keyed on the reply kind
+    # and the inbound email, so each inbound email gets at most one.
+    lock_source_id = source_gmail_message_id or (email_doc.get("email_id") if fixed_reply_kind else "")
+    if lock_source_id:
+        send_lock_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{fixed_reply_kind or mail_type}|{to}|{lock_source_id}"))
         try:
             await db["email_send_locks"].insert_one({
                 "_id": send_lock_id,
                 "mail_type": mail_type,
                 "recipient": to,
                 "source_gmail_message_id": source_gmail_message_id,
+                "source_email_id": email_doc.get("email_id") or "",
                 "status": "sending",
                 "created_at": _now(),
             })
@@ -12133,8 +12302,10 @@ async def _send_client_auto_reply(
             "body_snippet": body[:300],
             "status": "sent",
             "mail_type": mail_type,
-            "reply_template_key": email_doc.get("reply_template_key") or "",
-            "reply_analysis": reply.get("reply_analysis") or email_doc.get("reply_analysis") or {},
+            "reply_template_key": fixed_reply_kind or email_doc.get("reply_template_key") or "",
+            **({"fixed_reply_kind": fixed_reply_kind} if fixed_reply_kind else {}),
+            **({"neutral_acknowledgment": True} if fixed_reply_kind == "neutral_acknowledgment" else {}),
+            "reply_analysis": {} if fixed_reply_kind else reply.get("reply_analysis") or email_doc.get("reply_analysis") or {},
             "source_email_id": email_doc.get("email_id"),
             "source_gmail_message_id": source_gmail_message_id,
             "requirement_id": effective_requirement_id,
@@ -15078,6 +15249,7 @@ async def _process_client_requirement_email(
         # Create an invoice only from a final, non-placeholder PO. Draft and
         # indicative samples stay in the finance queue without creating a
         # misleading invoice record.
+        auto_eligible = False
         if (
             is_client_po
             and extracted_po.get("po_number")
@@ -15240,8 +15412,40 @@ async def _process_client_requirement_email(
                     "updated_at": now,
                 }},
             )
-        await db["client_emails"].update_one({"email_id": email_doc.get("email_id")}, {"$set": {"processed": True, "status": fallback_status, "reply_status": fallback_status, "office_mail_category": "finance_automation", "classification_reason": "po_invoice_automation_blocked" if not auto_eligible else "po_invoice_automation_failed", "finance_approval_id": finance_id, "purchase_order_extraction": po_extraction if is_client_po else {}, "updated_at": now}})
-        return {"processed": True, "email_id": email_doc.get("email_id"), "status": fallback_status, "reason": "po_invoice_automation_blocked" if not auto_eligible else "po_invoice_automation_failed", "finance_id": finance_id, "invoice_generated": bool(is_client_po and extracted_po.get("po_number") and (extracted_po.get("total_amount") or 0) > 0), "purchase_order_extraction": po_extraction if is_client_po else {}}
+        # Blocked and failed finance items cannot be approved in Finance, so
+        # flag them. A PO that failed document validation also gets one
+        # automatic request for a corrected PO listing the problems.
+        attention_update: Dict[str, Any] = {
+            "needs_attention": True,
+            "attention_reason": (
+                "po_automation_failed" if auto_eligible
+                else "po_automation_blocked" if is_client_po
+                else "invoice_request_review"
+            ),
+            "attention_resolved": False,
+        }
+        po_document_blockers = list(extracted_po.get("auto_processing_blockers") or []) if is_client_po else []
+        po_problems = [] if auto_eligible else _po_correction_problems(po_document_blockers)
+        po_correction: Dict[str, Any] = {}
+        if po_problems:
+            correction_doc = {**email_doc, "po_correction_blockers": po_document_blockers}
+            correction_result = await _send_client_auto_reply(
+                db,
+                correction_doc,
+                _po_correction_reply(correction_doc, po_problems),
+                mail_type_override="client_po_correction_request",
+                fixed_reply_kind="po_correction_request",
+            )
+            po_correction = {
+                "sent": bool(correction_result.get("success")),
+                "problems": po_problems,
+                "to": correction_result.get("to"),
+                "sent_at": correction_result.get("sent_at") if correction_result.get("success") else None,
+                "error": correction_result.get("error", ""),
+            }
+            attention_update.update({"attention_reason": "po_validation_blocked", "po_correction_request": po_correction})
+        await db["client_emails"].update_one({"email_id": email_doc.get("email_id")}, {"$set": {"processed": True, "status": fallback_status, "reply_status": fallback_status, "office_mail_category": "finance_automation", "classification_reason": "po_invoice_automation_blocked" if not auto_eligible else "po_invoice_automation_failed", "finance_approval_id": finance_id, "purchase_order_extraction": po_extraction if is_client_po else {}, **attention_update, "updated_at": now}})
+        return {"processed": True, "email_id": email_doc.get("email_id"), "status": fallback_status, "reason": "po_invoice_automation_blocked" if not auto_eligible else "po_invoice_automation_failed", "finance_id": finance_id, "invoice_generated": bool(is_client_po and extracted_po.get("po_number") and (extracted_po.get("total_amount") or 0) > 0), "purchase_order_extraction": po_extraction if is_client_po else {}, "po_correction_request": po_correction}
     # Evaluate the classifier's own result before the overrides below rewrite
     # scenario/requires_human, and carry the reason with the classification.
     classifier_safety_hold = _classifier_safety_hold(classification)
@@ -15651,6 +15855,12 @@ async def _process_client_requirement_email(
         auto_send_block_reason = "not_auto_send_candidate"
     elif reply and confidence < settings["threshold"]:
         auto_send_block_reason = "confidence_below_threshold"
+    # Owner decision: a reply held only by a risk keyword or classifier hold
+    # is answered with a neutral acknowledgment and flagged for attention.
+    attention_reason = _attention_reason(payment_approval_reason, classifier_safety_hold)
+    neutral_ack_allowed = _neutral_acknowledgment_allowed(
+        email_doc, classification, settings, reply, payment_approval_reason, classifier_safety_hold,
+    )
 
     # Enrich client and trainer drafts after deterministic and AI routes converge.
     # The same grounded body is archived, persisted, reviewed, and (when allowed) sent.
@@ -16104,7 +16314,9 @@ async def _process_client_requirement_email(
             "extracted": extracted,
         }
 
-    if payment_approval_reason:
+    # A payment keyword changes only the reply. A training request still
+    # creates its requirement below and gets the neutral acknowledgment there.
+    if payment_approval_reason and not extracted.get("is_training_request"):
         set_update: Dict[str, Any] = {
             **base_update,
             "status": "pending_approval",
@@ -16125,11 +16337,18 @@ async def _process_client_requirement_email(
                 "total": 0,
             },
         }
+        if neutral_ack_allowed:
+            ack_summary, ack_update = await _send_neutral_acknowledgment(db, send_email_doc, attention_reason)
+            set_update["mail_automation"]["client_reply"] = ack_summary
+            set_update.update(ack_update)
+            if ack_summary["sent"]:
+                set_update.update({"status": "auto_acknowledged", "reply_status": "auto_acknowledged"})
+                set_update["mail_automation"]["pending_client_reply"] = False
         await db["client_emails"].update_one({"email_id": email_doc.get("email_id")}, {"$set": set_update})
         return {
             "processed": True,
             "reason": "payment_approval_required",
-            "status": "pending_approval",
+            "status": set_update["status"],
             "mail_automation": set_update.get("mail_automation"),
             "extracted": extracted,
             "classification": classification,
@@ -16199,6 +16418,12 @@ async def _process_client_requirement_email(
                         "processed": True,
                         "processed_at": now,
                     })
+            elif neutral_ack_allowed:
+                ack_summary, ack_update = await _send_neutral_acknowledgment(db, send_email_doc, attention_reason)
+                send_result["client_reply"] = ack_summary
+                set_update.update(ack_update)
+                if ack_summary["sent"]:
+                    set_update.update({"status": "auto_acknowledged", "reply_status": "auto_acknowledged"})
             try:
                 commercial_forward_result = await _forward_trainer_commercials_to_client(db, send_email_doc, classification)
             except Exception as exc:
@@ -16291,6 +16516,13 @@ async def _process_client_requirement_email(
                     "reply_error": error,
                     "auto_send_retry_after": retry_after,
                 })
+        elif neutral_ack_allowed:
+            ack_summary, ack_update = await _send_neutral_acknowledgment(db, send_email_doc, attention_reason)
+            send_result["client_reply"] = ack_summary
+            reply_sent_update.update(ack_update)
+            if ack_summary["sent"]:
+                final_status = reply_status = "auto_acknowledged"
+                send_result["pending_client_reply"] = False
 
         wait_update = {
             "requirement_created": False,
@@ -16457,6 +16689,15 @@ async def _process_client_requirement_email(
                     "reply_error": error,
                     "auto_send_retry_after": retry_after,
                 })
+        elif neutral_ack_allowed:
+            ack_summary, ack_update = await _send_neutral_acknowledgment(
+                db, {**send_email_doc, "requirement_id": requirement_id}, attention_reason, requirement_id,
+            )
+            send_result["client_reply"] = ack_summary
+            reply_sent_update.update(ack_update)
+            if ack_summary["sent"]:
+                final_status = reply_status = "auto_acknowledged"
+                send_result["pending_client_reply"] = False
 
         trainer_already_handled = "trainer_automation_status" in reply_sent_update
         if should_start_trainer_search and not trainer_already_handled:
