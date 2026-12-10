@@ -17,6 +17,13 @@ from app.database import get_db, run_async
 logger = logging.getLogger(__name__)
 settings = get_settings()
 
+# The notice says the interview "started 10 minutes ago"; later than this it
+# would be misleading, so the interview is no longer checked.
+NO_SHOW_NOTICE_MAX_MINUTES_AFTER = 60
+# Failed sends are retried each run up to this many attempts, then recorded
+# as a terminal failure.
+NO_SHOW_NOTICE_MAX_ATTEMPTS = 3
+
 
 def _clean(value) -> str:
     return str(value or "").strip()
@@ -51,7 +58,7 @@ async def _send_due_no_show_notices():
         "interview_scheduled": True,
         "reschedule_requested": {"$ne": True},
         "no_show_check_completed": {"$ne": True},
-        "interview_at": {"$lte": due_before},
+        "interview_at": {"$lte": due_before, "$gte": now - timedelta(minutes=NO_SHOW_NOTICE_MAX_MINUTES_AFTER)},
         "meet_bot_status": {"$in": ["joined", "completed"]},
         "meet_attendance_source": "meet_bot_visible_participants",
         "meet_participant_view_available": True,
@@ -206,15 +213,22 @@ async def _send_due_no_show_notices():
                 log_failed += 1
 
         complete = log_failed == 0
+        attempts = int(claimed.get("no_show_notice_attempts") or 0) + 1
+        gave_up = not complete and attempts >= NO_SHOW_NOTICE_MAX_ATTEMPTS
+        if complete:
+            check_result = "trainer_no_show_notice_sent"
+        elif gave_up:
+            check_result = "notice_send_failed_max_attempts"
+        else:
+            check_result = "notice_send_failed"
         await db["email_logs"].update_one(
             {"email_id": email_id},
             {
                 "$set": {
-                    "no_show_check_completed": complete,
-                    "no_show_check_completed_at": now if complete else None,
-                    "no_show_check_result": (
-                        "trainer_no_show_notice_sent" if complete else "notice_send_failed"
-                    ),
+                    "no_show_check_completed": complete or gave_up,
+                    "no_show_check_completed_at": now if complete or gave_up else None,
+                    "no_show_check_result": check_result,
+                    "no_show_notice_attempts": attempts,
                     "no_show_notice_roles": [item["role"] for item in missing] if complete else [],
                     "no_show_unverifiable_roles": unverifiable_roles,
                     "followup_suppressed": True,

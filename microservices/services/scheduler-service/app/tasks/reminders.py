@@ -20,7 +20,21 @@ FOLLOWUP_MAX_AGE_DAYS = 3
 GMAIL_QUOTA_COOLDOWN_HOURS = 6
 MAIL1_RETRY_INTERVAL_MINUTES = 5
 MAIL1_RETRY_STALE_CLAIM_MINUTES = 15
+# A worker killed mid-send leaves its claim behind. Older claims are reclaimed;
+# the idempotency key sent to email-service prevents a double send.
+FOLLOWUP_STALE_CLAIM_MINUTES = 15
 TOC_CORRECTION_RETRY_HOURS = 1
+# toc_correction_status values that need no further automatic attempts.
+TOC_CORRECTION_TERMINAL_STATUSES = ["sent", "needs_email"]
+
+
+def _claim_available(flag: str, claimed_at: str, stale_before: datetime) -> list:
+    """$or conditions matching an unclaimed or stale-claimed log."""
+    return [
+        {flag: {"$ne": True}},
+        {claimed_at: {"$lte": stale_before}},
+        {claimed_at: {"$exists": False}},
+    ]
 
 
 def _coerce_bool(value, default=True):
@@ -228,6 +242,9 @@ async def _do_send_missing_toc_followups():
         "sent_at": {"$gte": recent_cutoff},
         "requirement_id": {"$exists": True, "$nin": [None, ""]},
         "trainer_id": {"$exists": True, "$nin": [None, ""]},
+        # Without this, finished logs keep matching (the original Mail 1 still
+        # lacks the workbook) and fill the batch every run.
+        "toc_correction_status": {"$nin": TOC_CORRECTION_TERMINAL_STATUSES},
         "$and": [
             missing_toc_attachment,
             {"$or": [
@@ -332,8 +349,10 @@ async def _do_followup_reminders():
 
         # Try to atomically claim this log for processing. If another worker claimed it, skip.
         now = datetime.utcnow()
+        stale_before = now - timedelta(minutes=FOLLOWUP_STALE_CLAIM_MINUTES)
         claimed = await db["email_logs"].find_one_and_update(
-            {**query, "email_id": email_id, "reminder_claimed": {"$ne": True}},
+            {**query, "email_id": email_id,
+             "$or": _claim_available("reminder_claimed", "reminder_claimed_at", stale_before)},
             {"$set": {"reminder_claimed": True, "reminder_claimed_at": now}},
         )
         if not claimed:
@@ -419,7 +438,10 @@ async def _do_followup2_reminders():
         "replied": {"$ne": True},
         "reply_received": {"$ne": True},
         "followup2_sent": {"$ne": True},
-        "followup2_claimed": {"$ne": True},
+        "$or": _claim_available(
+            "followup2_claimed", "followup2_claimed_at",
+            datetime.utcnow() - timedelta(minutes=FOLLOWUP_STALE_CLAIM_MINUTES),
+        ),
         "followup_suppressed": {"$ne": True},
         "sent_at": {"$lte": cutoff, "$gte": datetime.utcnow() - timedelta(days=FOLLOWUP_MAX_AGE_DAYS)},
     }

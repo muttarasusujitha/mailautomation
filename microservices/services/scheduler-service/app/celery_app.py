@@ -30,6 +30,10 @@ celery_app.conf.update(
     task_track_started=True,
     worker_prefetch_multiplier=1,
     task_acks_late=True,
+    # A hung job must not hold one of the shared worker slots forever. The
+    # longest single HTTP timeout is 300s (inbox poll, ToC correction).
+    task_soft_time_limit=600,
+    task_time_limit=660,
 )
 
 # ── Beat schedule ──────────────────────────────────────────────────────────────

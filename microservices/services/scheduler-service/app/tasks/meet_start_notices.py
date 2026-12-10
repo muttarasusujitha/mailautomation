@@ -16,6 +16,10 @@ settings = get_settings()
 MEET_START_NOTICE_MINUTES_BEFORE = 10
 MEET_START_NOTICE_RETRY_WINDOW_MINUTES = 10
 MEET_START_NOTICE_MAX_RETRIES = 3
+# A claim left by a killed worker is reclaimed after this. It must be shorter
+# than the ten-minute notice window yet longer than one send (30s timeout);
+# the idempotency key prevents a double send.
+MEET_START_NOTICE_STALE_CLAIM_MINUTES = 2
 
 
 def _clean(value) -> str:
@@ -200,7 +204,11 @@ async def _send_start_notices(*, dry_run: bool = False):
             {
                 "email_id": email_id,
                 "meet_start_notice_sent": {"$ne": True},
-                "meet_start_notice_claimed": {"$ne": True},
+                "$or": [
+                    {"meet_start_notice_claimed": {"$ne": True}},
+                    {"meet_start_notice_claimed_at": {"$lte": now - timedelta(minutes=MEET_START_NOTICE_STALE_CLAIM_MINUTES)}},
+                    {"meet_start_notice_claimed_at": {"$exists": False}},
+                ],
             },
             {"$set": {"meet_start_notice_claimed": True, "meet_start_notice_claimed_at": now}},
         )

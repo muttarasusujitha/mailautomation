@@ -54,7 +54,8 @@ def test_concurrent_meeting_reminder_workers_send_once(monkeypatch):
             self.claimed = True
             return {'email_id': 'E1'}
         update_one = AsyncMock()
-    monkeypatch.setattr(interview_reminders, 'get_db', lambda: {'email_logs': collection})
+    reminders_collection = SimpleNamespace(find_one=AsyncMock(return_value=None))
+    monkeypatch.setattr(interview_reminders, 'get_db', lambda: {'email_logs': collection, 'interview_reminders': reminders_collection})
     calls = []
     def post(*args, **kwargs):
         calls.append(kwargs)
