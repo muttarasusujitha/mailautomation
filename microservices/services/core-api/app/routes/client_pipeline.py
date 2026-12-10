@@ -27,6 +27,14 @@ CLIENT_MESSAGE_LABELS = {
     "invoice": "Invoice",
 }
 
+TRAINER_OUTREACH_MAIL_TYPES = {
+    "mail1", "mail1_reminder", "mail1_toc_correction", "mail2", "mail2_followup",
+    "commercial_negotiation", "trainer_rate_discussion", "mail3", "mail3_slot_followup",
+    "mail3_too_many_slots", "mail4_reschedule_request", "mail4", "mail5", "mail5_ok",
+    "mail5_selection", "mail6_toc", "toc-request", "mail7", "mail7_confirm",
+    "training_confirmation", "trainer_post_selection_logistics",
+}
+
 
 def _clean(value: Any) -> str:
     return str(value or "").strip()
@@ -120,11 +128,21 @@ def _is_client_conversation_log(log: Dict[str, Any], client_email: str) -> bool:
     mail_type = _clean(log.get("mail_type")).lower()
     if mail_type.startswith("trainer_"):
         return False
+    source_mail_type = _clean(log.get("source_outbound_mail_type")).lower()
+    direction = _clean(log.get("direction")).lower()
+    from_email = _clean(log.get("from_email") or log.get("sender") or log.get("sender_email")).lower()
+    is_trainer_thread_reply = bool(
+        direction in {"inbound", "received"}
+        and _clean(log.get("trainer_id"))
+        and (source_mail_type in TRAINER_OUTREACH_MAIL_TYPES or mail_type in TRAINER_OUTREACH_MAIL_TYPES)
+        and from_email != client_email.lower()
+    )
+    if is_trainer_thread_reply:
+        return False
     if mail_type.startswith("client_"):
         return True
     if mail_type in {"commercial_negotiation", "trainer_commercials_to_client"}:
         return True
-    from_email = _clean(log.get("from_email") or log.get("sender") or log.get("sender_email")).lower()
     to_email = _clean(log.get("to_email") or log.get("recipient") or log.get("recipient_email")).lower()
     if client_email and (from_email == client_email or to_email == client_email):
         return True
