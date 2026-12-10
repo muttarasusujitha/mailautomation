@@ -4426,6 +4426,18 @@ def _trainer_mail2_details_reply(email_doc: Dict[str, Any]) -> Dict[str, str]:
         for item in (email_doc.get("missing_requested_details") or [])
         if _clean(item)
     ]
+    slot_followup = any("slot" in item.lower() for item in missing_requested_details)
+    reply_text = email_doc.get("classification_body") or email_doc.get("clean_body") or email_doc.get("body") or ""
+    cutoff = datetime.now(LOCAL_TZ).replace(tzinfo=None) + timedelta(minutes=15)
+    qualifying_starts = sorted(
+        option["start"]
+        for option in _slot_options_from_text(reply_text)
+        if option["start"] > cutoff
+    )
+    additional_slots_needed = max(0, 3 - len(qualifying_starts))
+    additional_slots_word = {1: "one", 2: "two", 3: "three"}.get(
+        additional_slots_needed, str(additional_slots_needed)
+    )
 
     def add_detail(label: str) -> None:
         line = f"* {label}"
@@ -4434,19 +4446,43 @@ def _trainer_mail2_details_reply(email_doc: Dict[str, Any]) -> Dict[str, str]:
 
     if missing_requested_details:
         for item in missing_requested_details:
-            add_detail(item)
-        if any("slot" in item.lower() for item in missing_requested_details):
-            cutoff = datetime.now(LOCAL_TZ).replace(tzinfo=None) + timedelta(minutes=15)
-            reply_text = email_doc.get("classification_body") or email_doc.get("clean_body") or email_doc.get("body") or ""
-            starts = sorted(option["start"] for option in _slot_options_from_text(reply_text) if option["start"] > cutoff)
-            formatted = ", ".join(start.strftime("%d %b %Y %I:%M %p") for start in starts)
+            if "slot" in item.lower():
+                if additional_slots_needed:
+                    add_detail(
+                        "Exactly three interview/discussion slots total; "
+                        f"{additional_slots_word} additional slot"
+                        f"{'s' if additional_slots_needed != 1 else ''} needed (date, time, and time zone)"
+                    )
+                else:
+                    add_detail("Select exactly three valid interview/discussion slots (date, time, and time zone)")
+            else:
+                add_detail(item)
+        if slot_followup:
+            formatted = ", ".join(
+                start.strftime("%d %b %Y %I:%M %p") for start in qualifying_starts
+            )
+            if additional_slots_needed:
+                request_text = (
+                    f"Please send {additional_slots_word} additional option"
+                    f"{'s' if additional_slots_needed != 1 else ''} in date, time, and time-zone format. "
+                    "Keep the qualifying options you already sent; there is no need to resend them."
+                )
+            else:
+                request_text = (
+                    "You sent more than three qualifying options. Please choose exactly three and send only those."
+                )
+            example_lines = _sample_availability_slots().splitlines()
+            examples = "\n".join(example_lines[:additional_slots_needed]) if additional_slots_needed else ""
             detail_lines.append(
-                f"\nYour reply contains {len(starts)} qualifying interview {'slot' if len(starts) == 1 else 'slots'}."
-                + (f" Recognized start times in IST: {formatted}." if starts else "")
-                + "\nPlease reply with exactly three options together, one per line. Each must start more than "
-                "15 minutes from now. Keep the options that still work for you and replace the others. "
-                "Leave a space between the day and month and check AM/PM on both times.\n"
-                "Example format only (please use your actual availability):\n" + _sample_availability_slots()
+                f"\nYour reply contains {len(qualifying_starts)} qualifying interview "
+                f"slot{'s' if len(qualifying_starts) != 1 else ''}."
+                + (f" Recognized start times in IST: {formatted}." if qualifying_starts else "")
+                + f"\n{request_text} Any new option must start more than 15 minutes from now. "
+                "Check the date, AM/PM, and time zone."
+                + (
+                    "\nExample format only (please use your actual availability):\n" + examples
+                    if examples else ""
+                )
             )
     else:
         for item in requested_details:
@@ -4518,7 +4554,7 @@ def _trainer_mail2_details_reply(email_doc: Dict[str, Any]) -> Dict[str, str]:
         "Regards,\n"
         "Clahan Technologies"
     )
-    return {"subject": f"Training Requirement - {domain} | Additional Details Required", "body": apply_voice(body, ANNAPURNA)}
+    return {"subject": f"Mail 2 Follow-up - Training Requirement - {domain}", "body": apply_voice(body, ANNAPURNA)}
 
 
 def _trainer_mail_for_requirement(extracted: Dict[str, Any], requirement_id: str) -> Dict[str, str]:
