@@ -3903,7 +3903,12 @@ async def get_shortlist(requirement_id: str, db: AsyncIOMotorDatabase = Depends(
     requirement = await db["requirements"].find_one({"requirement_id": requirement_id}, {"_id": 0})
     if not requirement:
         requirement = await _load_requirement_from_core(requirement_id, db)
-    if requirement:
+    # Reading a shortlist happens on page load and during live status polling.
+    # Re-ranking the entire trainer directory here makes every read expensive
+    # and duplicates the explicit refresh-shortlist operation. Only build a
+    # shortlist on read when one does not exist yet; existing shortlists are
+    # refreshed through the dedicated POST refresh route.
+    if requirement and not doc:
         doc = await _sync_shortlist_with_trainers(db, requirement, doc)
     elif not doc:
         now = datetime.utcnow()
