@@ -3,12 +3,20 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import logging
 
 import httpx
+import redis
 
 from app.celery_app import celery_app
 from app.config import get_settings
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
+
+# Each worker call is bounded by the HTTP timeout, so a run normally finishes
+# well inside the 5-minute beat. The lock expires before the next beat even if
+# the Celery worker dies without releasing it.
+AGENT_HTTP_TIMEOUT = httpx.Timeout(90.0, connect=10.0)
+RUN_LOCK_NAME = "lock:agent-orchestrator:run"
+RUN_LOCK_SECONDS = 280
 
 
 def _run_agent(agent_role: str, service_url: str, limit: int, dry_run: bool):
@@ -19,32 +27,53 @@ def _run_agent(agent_role: str, service_url: str, limit: int, dry_run: bool):
         url,
         params={"limit": limit, "dry_run": dry_run},
         headers={"X-Internal-Service-Token": settings.INTERNAL_SERVICE_TOKEN},
-        timeout=90,
+        timeout=AGENT_HTTP_TIMEOUT,
     )
     response.raise_for_status()
     return response.json()
 
 
-@celery_app.task(name="app.tasks.agent_orchestrator.run_agent_orchestrator", bind=True, max_retries=3)
-def run_agent_orchestrator(self, dry_run: bool = False, limit: int = 25):
-    """Run every role in its own worker process and combine the summaries."""
-    results = {}
-    failures = {}
-    with ThreadPoolExecutor(max_workers=len(settings.agent_services)) as pool:
-        jobs = {
-            pool.submit(_run_agent, role, url, limit, dry_run): role
-            for role, url in settings.agent_services.items()
-        }
-        for future in as_completed(jobs):
-            role = jobs[future]
-            try:
-                results[role] = future.result()
-            except Exception as exc:
-                failures[role] = str(exc)[:500]
+def _acquire_run_lock():
+    """Return a held Redis lock, or None when another run still holds it."""
+    lock = redis.Redis.from_url(settings.REDIS_URL).lock(
+        RUN_LOCK_NAME, timeout=RUN_LOCK_SECONDS, blocking=False,
+    )
+    return lock if lock.acquire() else None
+
+
+@celery_app.task(name="app.tasks.agent_orchestrator.run_agent_orchestrator")
+def run_agent_orchestrator(dry_run: bool = False, limit: int = 25):
+    """Run every role in its own worker process and combine the summaries.
+
+    A failed role is not retried here: the next scheduled run retries it, and
+    the roles that succeeded are not run a second time.
+    """
+    lock = _acquire_run_lock()
+    if lock is None:
+        logger.warning("Agent orchestrator run skipped: the previous run is still in progress")
+        return {"success": True, "skipped": True, "reason": "previous_run_in_progress"}
+    try:
+        results = {}
+        failures = {}
+        with ThreadPoolExecutor(max_workers=len(settings.agent_services)) as pool:
+            jobs = {
+                pool.submit(_run_agent, role, url, limit, dry_run): role
+                for role, url in settings.agent_services.items()
+            }
+            for future in as_completed(jobs):
+                role = jobs[future]
+                try:
+                    results[role] = future.result()
+                except Exception as exc:
+                    failures[role] = str(exc)[:500]
+    finally:
+        try:
+            lock.release()
+        except Exception:
+            logger.warning("Agent orchestrator lock expired before release")
 
     if failures:
-        logger.error("Agent worker failures: %s", sorted(failures))
-        raise self.retry(exc=RuntimeError(f"Agent worker failures: {sorted(failures)}"), countdown=60)
+        logger.error("Agent worker failures (retried by the next scheduled run): %s", sorted(failures))
 
     totals = {
         key: sum(int(result.get(key, 0) or 0) for result in results.values())
@@ -64,9 +93,10 @@ def run_agent_orchestrator(self, dry_run: bool = False, limit: int = 25):
         totals["pending_payment_approval"],
     )
     return {
-        "success": True,
+        "success": not failures,
         "dry_run": dry_run,
         "roles_run": len(results),
         **totals,
         "agents": results,
+        "failures": failures,
     }

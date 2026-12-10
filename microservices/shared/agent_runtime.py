@@ -6,7 +6,7 @@ import logging
 import math
 import re
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 
@@ -64,6 +64,28 @@ AGENTIC_LLM_ROLES = set(AGENT_ROLES)
 # worker should generate at most one wording result per run to avoid multiplying
 # LLM calls across the ten independently scheduled processes.
 AGENTIC_WORDING_BATCH_SIZE = 1 if settings.AGENT_ROLE else len(AGENTIC_LLM_ROLES)
+# A decision whose wording the LLM could not produce waits before it is asked
+# again, and is left template-only after the last attempt.
+AGENTIC_WORDING_RETRY_MINUTES = (15, 60, 240)
+AGENTIC_WORDING_MAX_ATTEMPTS = 3
+
+# Failed tool executions retry with exponential backoff and stop after the
+# last attempt. A claim whose worker died is reclaimed once its lease expires.
+EXECUTION_RETRY_MINUTES = (5, 15, 60, 240)
+EXECUTION_MAX_ATTEMPTS = 5
+EXECUTION_LEASE_MINUTES = 15
+# Outcomes that a retry cannot change are terminal on the first attempt.
+NON_RETRYABLE_EXECUTION_STATUSES = {
+    "requirement_not_found",
+    "source_not_found",
+    "task_not_found",
+    "extraction_missing",
+    "required_evidence_missing",
+    "inputs_invalid",
+    "executor_not_available",
+    "action_not_allowlisted",
+    "role_tool_not_allowlisted",
+}
 
 # Every automatically callable capability is explicitly listed here. A role
 # cannot invoke another role's tools, and the executor below accepts only the
@@ -150,6 +172,22 @@ def _requires_human(action: str, confidence: float, explicit: bool = False) -> b
     return normalized_action in PAYMENT_APPROVAL_ACTIONS
 
 
+def _backoff(minutes: tuple, attempt: int) -> timedelta:
+    return timedelta(minutes=minutes[min(max(attempt, 1), len(minutes)) - 1])
+
+
+def _execution_due(decision: Dict[str, Any], now: datetime) -> bool:
+    """A failed decision is due after its backoff; a claim is stale after its lease."""
+    status = _clean(decision.get("status"))
+    if status == "execution_failed":
+        next_retry_at = decision.get("next_retry_at")
+        return not isinstance(next_retry_at, datetime) or next_retry_at <= now
+    if status == "executing":
+        started = decision.get("execution_started_at")
+        return not isinstance(started, datetime) or started <= now - timedelta(minutes=EXECUTION_LEASE_MINUTES)
+    return False
+
+
 def _select_agent_candidates(
     candidates: List[Optional[AgentDecisionCreate]], agent_role: Optional[str],
 ) -> List[Optional[AgentDecisionCreate]]:
@@ -191,9 +229,10 @@ async def _log_decision(db: AsyncIOMotorDatabase, payload: AgentDecisionCreate, 
             raise
         find_one = getattr(db["agent_decisions"], "find_one", None)
         existing = await find_one({"_id": doc["_id"]}, {"_id": 0}) if find_one else None
-        # A failed dispatch remains retryable; a queued/completed decision is
-        # never enqueued twice by repeated orchestrator runs.
-        if existing and existing.get("status") == "execution_failed":
+        # A failed dispatch is retried once its backoff has passed, and an
+        # abandoned claim once its lease has expired; a queued, completed, or
+        # abandoned decision is never enqueued twice by repeated runs.
+        if existing and _execution_due(existing, now):
             return existing
         return None
     doc.pop("_id", None)
@@ -504,7 +543,9 @@ async def _trainer_application_decision(db: AsyncIOMotorDatabase, profile: Dict[
             reason="Automated intake does not reverse an explicit prior exclusion.",
             metadata={"trainer_id": _clean((prior or {}).get("trainer_id"))},
         )
-    trainer_id = _clean((prior or {}).get("trainer_id") or (upload or {}).get("trainer_id")) or f"TR-{uuid.uuid4().hex[:8].upper()}"
+    # The decision fingerprint must be stable across runs, so no new ID is
+    # generated here; the activation tool assigns one when none exists.
+    trainer_id = _clean((prior or {}).get("trainer_id") or (upload or {}).get("trainer_id"))
     skills = []
     for item in profile.get("skills") or []:
         if isinstance(item, dict):
@@ -783,7 +824,7 @@ async def _execute_booking_with_phonepe(db: AsyncIOMotorDatabase, decision: Agen
     """
     try:
         # Import booking executor
-        from travel_booking_executor import execute_bus_booking_with_payment, execute_flight_booking_with_payment
+        from shared.travel_booking_executor import execute_bus_booking_with_payment, execute_flight_booking_with_payment
         
         task = await db["travel_booking_tasks"].find_one({"booking_task_id": decision.entity_id})
         if not task:
@@ -980,14 +1021,27 @@ async def _execute_agent_action(
     if dry_run:
         return {"success": True, "dry_run": True, "status": "would_execute", "tool": tool}
     decision_id = _clean(decision.get("decision_id"))
+    now = _now()
     claimed = await db["agent_decisions"].update_one(
-        {"decision_id": decision_id, "status": {"$in": ["planned", "execution_failed"]}},
-        {"$set": {"status": "executing", "execution_started_at": _now(), "updated_at": _now()}},
+        {"decision_id": decision_id, "$or": [
+            {"status": "planned"},
+            {"status": "execution_failed", "next_retry_at": {"$not": {"$gt": now}}},
+            {"status": "executing",
+             "execution_started_at": {"$not": {"$gt": now - timedelta(minutes=EXECUTION_LEASE_MINUTES)}}},
+        ]},
+        {"$set": {"status": "executing", "execution_started_at": now, "updated_at": now},
+         "$inc": {"execution_attempts": 1}},
     )
     if not getattr(claimed, "modified_count", 0):
         return {"success": True, "status": "already_claimed_or_complete", "tool": tool}
+    # Every claim counts as an attempt, so a worker that died mid-action has
+    # already used one when its expired lease is reclaimed.
+    attempts = _safe_int(decision.get("execution_attempts"), 0) + 1
     try:
-        if candidate.action == "send_reminder":
+        if attempts > EXECUTION_MAX_ATTEMPTS:
+            result = {"success": False, "tool": tool, "status": "execution_lease_expired",
+                      "error": "Execution lease expired after the final attempt"}
+        elif candidate.action == "send_reminder":
             result = await _queue_interview_notice(candidate)
         elif candidate.action == "record_toc_quality":
             result = await _execute_toc_quality_audit(db, candidate)
@@ -1016,10 +1070,16 @@ async def _execute_agent_action(
         logger.exception("Agent tool %s failed for decision %s", tool, decision_id)
         result = {"success": False, "tool": tool, "status": "execution_failed", "error": str(exc)[:500]}
         status = "execution_failed"
-    await db["agent_decisions"].update_one(
-        {"decision_id": decision_id},
-        {"$set": {"status": status, "action_execution": result, "execution_finished_at": _now(), "updated_at": _now()}},
-    )
+    finished = _now()
+    update = {"status": status, "action_execution": result, "execution_finished_at": finished, "updated_at": finished}
+    if status == "execution_failed":
+        update["last_error"] = _clean(result.get("error") or result.get("status"))[:500]
+        if attempts >= EXECUTION_MAX_ATTEMPTS or result.get("status") in NON_RETRYABLE_EXECUTION_STATUSES:
+            update["status"] = "execution_abandoned"
+            update["next_retry_at"] = None
+        else:
+            update["next_retry_at"] = finished + _backoff(EXECUTION_RETRY_MINUTES, attempts)
+    await db["agent_decisions"].update_one({"decision_id": decision_id}, {"$set": update})
     return result
 
 
@@ -1175,7 +1235,7 @@ async def run_agent_orchestrator(
             )
             decisions.append(decision)
 
-    await _attach_agentic_wording(db, decisions, dry_run)
+    await _attach_agentic_wording(db, decisions, dry_run, agent_role)
 
     return {
         "success": True,
@@ -1214,10 +1274,18 @@ async def _generation_mode(db: AsyncIOMotorDatabase) -> str:
     return mode if mode in {"ai", "template"} else "template"
 
 
-async def _pending_llm_decisions(db: AsyncIOMotorDatabase) -> List[Dict[str, Any]]:
+async def _pending_llm_decisions(db: AsyncIOMotorDatabase, agent_role: Optional[str] = None) -> List[Dict[str, Any]]:
+    # Each role worker only backfills its own decisions, so ten workers do not
+    # all pick the newest decision on the same tick.
+    roles = [agent_role] if agent_role else list(AGENTIC_LLM_ROLES)
     try:
         cursor = db["agent_decisions"].find(
-            {"agent_role": {"$in": list(AGENTIC_LLM_ROLES)}, "metadata.llm": {"$exists": False}},
+            {
+                "agent_role": {"$in": roles},
+                "metadata.llm": {"$exists": False},
+                "metadata.llm_next_retry_at": {"$not": {"$gt": _now()}},
+                "metadata.llm_attempts": {"$not": {"$gte": AGENTIC_WORDING_MAX_ATTEMPTS}},
+            },
             {"_id": 0},
         ).sort("created_at", -1).limit(AGENTIC_WORDING_BATCH_SIZE)
         return await cursor.to_list(AGENTIC_WORDING_BATCH_SIZE)
@@ -1289,14 +1357,16 @@ async def _fetch_agentic_wording(decisions: List[Dict[str, Any]]) -> Dict[tuple,
     return mapped
 
 
-async def _attach_agentic_wording(db: AsyncIOMotorDatabase, decisions: List[Dict[str, Any]], dry_run: bool) -> None:
+async def _attach_agentic_wording(
+    db: AsyncIOMotorDatabase, decisions: List[Dict[str, Any]], dry_run: bool, agent_role: Optional[str] = None,
+) -> None:
     """Use the LLM for client, shortlist, and TOC notes only when AI generation is on."""
     if await _generation_mode(db) != "ai":
         return
     targets = [item for item in decisions if item.get("agent_role") in AGENTIC_LLM_ROLES and not (item.get("metadata") or {}).get("llm")]
     if not dry_run:
         seen = {(item.get("agent_role"), item.get("entity_id"), item.get("decision_id")) for item in targets}
-        for item in await _pending_llm_decisions(db):
+        for item in await _pending_llm_decisions(db, agent_role):
             key = (item.get("agent_role"), item.get("entity_id"), item.get("decision_id"))
             if key not in seen and not (item.get("metadata") or {}).get("llm"):
                 targets.append(item)
@@ -1317,8 +1387,22 @@ async def _attach_agentic_wording(db: AsyncIOMotorDatabase, decisions: List[Dict
                     {"$set": {"metadata": metadata, "updated_at": _now()}},
                 )
         else:
-            metadata["llm_status"] = "unavailable"
+            # Persist the failure so the backlog query skips this decision
+            # until its backoff passes instead of retrying it every tick.
+            attempts = _safe_int(metadata.get("llm_attempts"), 0) + 1
+            now = _now()
+            marker = {
+                "llm_status": "unavailable",
+                "llm_attempts": attempts,
+                "llm_next_retry_at": now + _backoff(AGENTIC_WORDING_RETRY_MINUTES, attempts),
+            }
+            metadata.update(marker)
             item["metadata"] = metadata
+            if not dry_run and item.get("decision_id"):
+                await db["agent_decisions"].update_one(
+                    {"decision_id": item["decision_id"]},
+                    {"$set": {**{f"metadata.{key}": value for key, value in marker.items()}, "updated_at": now}},
+                )
 
 
 async def _queue_interview_notice(candidate: AgentDecisionCreate) -> Dict[str, Any]:
