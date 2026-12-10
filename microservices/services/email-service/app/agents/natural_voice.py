@@ -30,9 +30,13 @@ NOTES = {
     ),
 }
 _MURALI_MARKERS = (
-    "invoice", "payment", "finance", "legal", "nda",
+    "invoice", "payment", "finance", "legal",
     "purchase order", "purchase_order", "client_po", "po_received",
 )
+# "nda" must be a whole word. As a substring it matched "calendar",
+# "attendance", and "agenda", which signed interview invites and attendance
+# notes as Murali although they are coordination mail.
+_MURALI_WORDS = re.compile(r"(?<![a-z])nda(?![a-z])")
 _GENERIC_NAMES = {"team", "client", "trainer", "sender", "there", "candidate", "vendor", "student"}
 _SIGNOFF_LINE = re.compile(
     r"^(?:thanks(?:\s+(?:and|&))?\s+)?(?:(?:best|kind|warm)\s+)?regards,?$"
@@ -102,7 +106,7 @@ _PHRASES = (
 def choose_voice(*hints: object) -> str:
     """Finance and billing notes use Murali. Coordination mail uses Annapurna."""
     blob = " ".join(str(hint or "") for hint in hints).lower()
-    if any(marker in blob for marker in _MURALI_MARKERS):
+    if any(marker in blob for marker in _MURALI_MARKERS) or _MURALI_WORDS.search(blob):
         return MURALI
     return ANNAPURNA
 

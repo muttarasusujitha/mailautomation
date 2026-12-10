@@ -24,18 +24,64 @@ def _hostinger_style_body(body: str, hint: str = "") -> str:
     return apply_voice(text, choose_voice(hint))
 
 
+_PLACEHOLDER_NAMES = {"client", "team", "sender", "trainer", "there", "candidate", "vendor", "student", "sir", "madam"}
+_HONORIFICS = {"mr", "mrs", "ms", "miss", "dr", "prof", "shri", "smt"}
+_COMPANY_WORDS = re.compile(
+    r"\b(?:inc|ltd|limited|llp|llc|corp|corporation|company|pvt|private|solutions|services|"
+    r"technologies|technology|systems|group|consulting|software|infotech|labs)\b\.?",
+    re.IGNORECASE,
+)
+# Leading reply/forward markers, including stacked ones like "RE: Fwd: re:".
+_REPLY_PREFIX = re.compile(r"^\s*(?:(?:re|fwd?|fw)\s*(?:\[\d+\])?\s*:\s*)+", re.IGNORECASE)
+
+
+def _first_name(value: Any) -> str:
+    """The spoken first name, or "" when the value is a placeholder or an address."""
+    text = re.sub(r"\s+", " ", str(value or "")).strip(" ,")
+    if not text or "@" in text:
+        return ""
+    words = [word.strip(".,") for word in text.split(" ") if word.strip(".").lower() not in _HONORIFICS]
+    # Skip leading initials, as in "K. Ravi Kumar".
+    first = next((word for word in words if len(word) > 1), words[0] if words else "")
+    if not first or first.lower() in _PLACEHOLDER_NAMES:
+        return ""
+    return first
+
+
+def _greeting(name: str) -> str:
+    """apply_voice turns this "Hi" into "Hello" for finance mail."""
+    return f"Hi {name}," if name else "Hi,"
+
+
+def reply_subject(subject: Any, fallback: str) -> str:
+    """One "Re:" on a reply subject, whatever prefixes the incoming subject carried."""
+    core = _REPLY_PREFIX.sub("", _clean(subject)).strip()
+    if not core:
+        core = _REPLY_PREFIX.sub("", _clean(fallback)).strip() or "Your Email"
+    return f"Re: {core}"
+
+
 def _client_name(extracted: Dict[str, Any]) -> str:
-    name = _clean(extracted.get("client_name"), "Client")
-    if "@" in name.lower() or name.lower() in {"client", "team"}:
-        return "Client"
-    return name
+    """The contact's first name, or "" when no reliable person name is known."""
+    for key in ("contact_name", "client_name"):
+        raw = _clean(extracted.get(key))
+        if raw and _COMPANY_WORDS.search(raw):
+            continue
+        name = _first_name(raw)
+        if name:
+            return name
+    return ""
 
 
-def _sender_name(sender_name: str, default: str = "Trainer") -> str:
-    name = _clean(sender_name, default)
-    if "@" in name.lower() or name.lower() in {"sender", "team", "client"}:
-        return default
-    return name
+def _sender_name(sender_name: str, default: str = "") -> str:
+    return _first_name(sender_name) or default
+
+
+def _opportunity_subject(tech: str) -> str:
+    topic = _clean(tech)
+    if not topic or topic.lower() == "training":
+        return "Re: Training Opportunity"
+    return f"Re: {topic} Training Opportunity"
 
 
 def _technology(extracted: Dict[str, Any]) -> str:
@@ -145,22 +191,57 @@ def _client_short_requirement_ack(
     reply = render_ack(payload)
     return {
         "subject": reply.get("subject") or f"Re: {_clean(tech, 'training')} Trainer Requirement",
-        "body": reply.get("body") or "",
+        "body": _with_ack_next_step(reply.get("body") or "", template_key),
         "auto_send_safe": True,
         "template_key": template_key,
     }
 
 
+# The client is waiting on us after a requirement acknowledgement, so the mail
+# ends with what we do next, never with "We look forward to your thoughts."
+_ACK_NEXT_STEPS = {
+    "client_profiles_requested_ack": "We're preparing matching trainer profiles and will share them with you shortly.",
+    "client_requirement_update_ack": "We've updated the requirement on our side and will share matching trainer profiles shortly.",
+    "client_alternative": "We're checking other suitable trainers and will share their profiles shortly.",
+}
+_ACK_DEFAULT_NEXT_STEP = "We're shortlisting suitable trainers and will share their profiles shortly."
+_ACK_MISSING_NEXT_STEP = "Once we receive these, we'll share matching trainer profiles."
+
+
+def _ack_closing_lines() -> set[str]:
+    from app.routes.inbox import _ACK_VERSIONS
+
+    return {str(version.get("close") or "").strip() for version in _ACK_VERSIONS if version.get("close")}
+
+
+def _with_ack_next_step(body: str, template_key: str) -> str:
+    """Replace the version's sign-off line with the next step we will take."""
+    text = str(body or "")
+    if not text.strip():
+        return text
+    paragraphs = text.split("\n\n")
+    closes = _ack_closing_lines()
+    paragraphs = [part for part in paragraphs if part.strip() not in closes]
+    asks_for_details = any(part.strip().startswith("Please share:") for part in paragraphs)
+    step = _ACK_MISSING_NEXT_STEP if asks_for_details else _ACK_NEXT_STEPS.get(template_key, _ACK_DEFAULT_NEXT_STEP)
+    sign_at = next(
+        (index for index in range(len(paragraphs) - 1, -1, -1)
+         if paragraphs[index].strip().lower().startswith(("thanks,", "thanks and regards,", "regards,"))),
+        len(paragraphs),
+    )
+    paragraphs.insert(sign_at, step)
+    return "\n\n".join(paragraphs)
+
+
 def _safe_ack(sender_name: str, subject: str) -> Dict[str, Any]:
-    name = _clean(sender_name, "Sender")
     body = (
-        f"Dear {name},\n\n"
+        f"{_greeting(_sender_name(sender_name))}\n\n"
         "Thanks for your email.\n\n"
         "We will review it and reply.\n\n"
         f"{TRAINER_SIGNATURE}"
     )
     return {
-        "subject": f"Re: {_clean(subject, 'Your Email')}",
+        "subject": reply_subject(subject, "Your Email"),
         "body": apply_voice(body, ANNAPURNA),
         "auto_send_safe": False,
         "template_key": "human_review_ack",
@@ -196,18 +277,10 @@ def compose_typed_client_reply(
 ) -> Dict[str, Any]:
     """Render one situation in one voice. Finance uses Murali; coordination uses Annapurna."""
     template_key = _SITUATION_KEYS.get(kind, "client_toc_only")
-    name = _clean(client_name, "Team").split()[0]
-    if name.lower() in {"client", "team", "sender"}:
-        name = "Team"
-    clean_subject = _clean(subject)
-    if clean_subject.lower().startswith("re:"):
-        subject_line = clean_subject
-    elif clean_subject:
-        subject_line = f"Re: {clean_subject}"
-    else:
-        subject_line = f"Re: {_clean(technology, 'Your request')}"
+    name = _first_name(client_name)
+    subject_line = reply_subject(subject, _clean(technology, "Your request"))
     spoken = [str(line).strip() for line in lines if str(line or "").strip()]
-    body = f"Dear {name},\n\n" + "\n\n".join(spoken) + f"\n\n{SIGNATURE}"
+    body = f"{_greeting(name)}\n\n" + "\n\n".join(spoken) + f"\n\n{SIGNATURE}"
     return _reply(subject_line, body, template_key)
 
 
@@ -242,16 +315,16 @@ def render_delivery_reply(
         elif toc_missing:
             lines.append(f"To prepare the ToC, please confirm {toc_missing}.")
         else:
-            lines.append("The day-wise ToC will be prepared from the technology and duration you shared.")
+            lines.append("We'll prepare the day-wise ToC from the technology and duration you shared and send it to you.")
     if lab_requested:
         if lab_attached:
             lines.append(_clean(lab_sentence, "Please find the lab-cost estimate attached."))
         elif missing_lab:
             lines.append(f"To prepare the lab-cost total, please confirm {missing_lab}.")
         else:
-            lines.append("The lab-cost calculation will use these inputs and stay with this request.")
+            lines.append("We'll prepare the lab-cost estimate from these details and send it to you.")
     if toc_requested and lab_requested:
-        lines.append("Both are covered in this one mail.")
+        lines.append("We've covered both in this email.")
     if closing_note:
         lines.append(closing_note)
     return compose_typed_client_reply(kind, client_name, subject, lines, technology=tech)
@@ -282,149 +355,161 @@ def _client_details_ack_reply(
     return _client_short_requirement_ack(client, tech, extracted, template_key, intro=intro)
 
 
+def _requirement_subject(tech: str) -> str:
+    topic = _clean(tech)
+    if not topic or topic.lower() == "training":
+        return "Training Requirement"
+    return f"{topic} Trainer Requirement"
+
+
 def _client_simple_reply(client: str, tech: str, subject: str, body_lines: list[str], template_key: str) -> Dict[str, Any]:
     body = (
-        f"Dear {client},\n\n"
+        f"{_greeting(client)}\n\n"
         + "\n\n".join(body_lines)
         + f"\n\n{SIGNATURE}"
     )
-    return _reply(f"Re: {_clean(subject, f'{tech} Trainer Requirement')}", body, template_key)
+    return _reply(reply_subject(subject, _requirement_subject(tech)), body, template_key)
+
+
+def _trainer_reply(trainer_name: str, subject: str, lines: list[str], template_key: str, auto_send_safe: bool = True) -> Dict[str, Any]:
+    body = f"{_greeting(trainer_name)}\n\n" + "\n\n".join(lines) + f"\n\n{TRAINER_SIGNATURE}"
+    return _reply(subject, body, template_key, auto_send_safe=auto_send_safe)
 
 
 CONSULTANCY_REPLY_LINES = {
     "client_asks_technology_catalogue": (
         "client_technology_catalogue_ack",
         [
-            "Thanks for asking about our training catalogue.",
-            "We run instructor-led courses across software, cloud, DevOps, data, AI, and cybersecurity.",
-            "Please share the technologies you need, and we will send the closest options.",
+            "Thanks for your interest in our training programmes.",
+            "We run instructor-led courses across software development, cloud, DevOps, data, AI, and cybersecurity.",
+            "Please let us know the technologies you're looking for, and we'll send you the closest options.",
         ],
     ),
     "client_escalation_delay": (
         "client_escalation_delay_ack",
         [
-            "Thanks for following up. We can see this is urgent.",
-            "We are checking the pending item and will send the next update.",
+            "Thanks for following up, and sorry for the delay.",
+            "We're checking the pending item now and will send you an update shortly.",
         ],
     ),
     "client_cancels_requirement": (
         "client_cancellation_ack",
         [
-            "Thanks for the update. We have put this requirement on hold.",
-            "We will wait to hear from you before doing anything further.",
+            "Thanks for letting us know. We've put this requirement on hold.",
+            "We won't take any further action until we hear from you.",
         ],
     ),
     "client_reopens_requirement": (
         "client_reopen_ack",
         [
             "Thanks for confirming that this requirement is active again.",
-            "We will pick it up and share the next update.",
+            "We'll pick it up from where we left off and share the next update shortly.",
         ],
     ),
     "client_asks_contract": (
         "client_contract_request_ack",
         [
-            "Thanks for the agreement question.",
-            "We will check the document and send the next step.",
+            "Thanks for your question about the agreement.",
+            "We'll check the document and get back to you with the next step.",
         ],
     ),
     "client_vendor_registration": (
         "client_vendor_registration_ack",
         [
             "Thanks for the vendor registration request.",
-            "We will check the company and billing documents you need.",
-            "Please share the portal link or the format if there is one.",
+            "We'll check which company and billing documents you need and get them ready.",
+            "Please share the portal link or the registration format, if there is one.",
         ],
     ),
     "client_asks_trainer_docs": (
         "client_trainer_docs_ack",
         [
-            "Thanks for asking for the trainer documents.",
-            "We will check the profile and supporting details and send them for your review.",
-            "If you need a specific format, please send it in this thread.",
+            "Thanks for asking for the trainer's documents.",
+            "We'll collect the profile and supporting details and send them for your review.",
+            "If you need them in a specific format, please share it in this thread.",
         ],
     ),
     "client_asks_customization": (
         "client_customization_ack",
         [
-            "Thanks for the customization request.",
-            "We will align the agenda with the trainer around the topics you listed.",
-            "Please share any topics that must be included or left out.",
+            "Thanks for sharing the customisation request.",
+            "We'll work with the trainer to align the agenda with the topics you listed.",
+            "Please let us know any topics that must be included or left out.",
         ],
     ),
     "client_asks_recording": (
         "client_recording_ack",
         [
-            "Thanks for checking on session recording.",
-            "We will confirm this with the trainer and the training platform, and update you before the session is fixed.",
+            "Thanks for checking about session recording.",
+            "We'll confirm this with the trainer and the training platform and let you know before the session is fixed.",
         ],
     ),
     "client_asks_materials": (
         "client_materials_ack",
         [
             "Thanks for asking about the training materials.",
-            "We will check slides, handouts, and labs with the trainer and tell you what can be shared.",
+            "We'll check the slides, handouts, and labs with the trainer and let you know what can be shared.",
         ],
     ),
     "client_asks_attendance": (
         "client_attendance_ack",
         [
-            "Thanks for checking on attendance.",
-            "We will arrange the attendance or completion report for this training.",
-            "Please share the format if your team needs a specific one.",
+            "Thanks for checking about attendance.",
+            "We'll arrange an attendance or completion report for this training.",
+            "If your team needs a specific format, please share it with us.",
         ],
     ),
     "client_asks_certificate": (
         "client_certificate_ack",
         [
-            "Thanks for checking on certificates.",
-            "We will confirm what completion document we can provide.",
+            "Thanks for asking about certificates.",
+            "We'll confirm the completion document we can provide.",
             "Please share the participant names in the format you need.",
         ],
     ),
     "client_asks_lab_setup": (
         "client_lab_setup_ack",
         [
-            "Thanks for the lab setup question.",
-            "We will check the tools, access, and setup with the trainer and send the requirements before the session.",
+            "Thanks for your question about the lab setup.",
+            "We'll check the tools, access, and setup with the trainer and send you the requirements before the session.",
         ],
     ),
     "client_asks_preassessment": (
         "client_assessment_ack",
         [
-            "Thanks for asking about assessment.",
-            "We will check whether a pre or post assessment can be included, and send what we can offer.",
+            "Thanks for asking about assessments.",
+            "We'll check whether a pre- or post-training assessment can be included and let you know what we can offer.",
         ],
     ),
     "client_asks_timezone": (
         "client_timezone_ack",
         [
-            "Thanks for the timezone note.",
-            "We will set the schedule in that timezone and check the trainer's availability.",
-            "Please confirm the timezone if it is not IST.",
+            "Thanks for the note on the time zone.",
+            "We'll plan the schedule in that time zone and check the trainer's availability.",
+            "Please confirm the time zone if it is not IST.",
         ],
     ),
     "client_asks_mode_change": (
         "client_mode_change_ack",
         [
-            "Thanks for the mode change.",
-            "We will check whether the trainer can do the revised mode.",
-            "We will write back if the commercials or logistics need to change.",
+            "Thanks for letting us know about the change in mode.",
+            "We'll check whether the trainer can deliver in the revised mode.",
+            "If this changes the commercials or logistics, we'll let you know.",
         ],
     ),
     "client_asks_location": (
         "client_location_ack",
         [
-            "Thanks for the location question.",
-            "We will check whether the trainer can travel to that location.",
-            "Please share the city and venue if they are not confirmed yet.",
+            "Thanks for your question about the location.",
+            "We'll check whether the trainer can travel there.",
+            "Please share the city and venue if they're not confirmed yet.",
         ],
     ),
     "client_asks_batch_split": (
         "client_batch_split_ack",
         [
-            "Thanks for the batch split request.",
-            "We will check trainer availability and commercials for the extra batches.",
+            "Thanks for the request to split the batch.",
+            "We'll check the trainer's availability and commercials for the additional batches.",
             "Please share the batch size and preferred dates for each batch.",
         ],
     ),
@@ -432,23 +517,23 @@ CONSULTANCY_REPLY_LINES = {
         "client_rate_card_ack",
         [
             "Thanks for asking about the rate.",
-            "We will check the trainer commercials for this requirement and send them for your review.",
-            "The final figure can change with the trainer, duration, mode, and dates.",
+            "We'll check the trainer's commercials for this requirement and send them for your review.",
+            "Please note that the final figure depends on the trainer, duration, mode, and dates.",
         ],
     ),
     "client_asks_availability": (
         "client_availability_ack",
         [
-            "Thanks for checking availability.",
-            "We will match the trainer's dates with yours and write back.",
-            "Please share any dates that cannot move.",
+            "Thanks for checking on availability.",
+            "We'll match the trainer's dates with yours and get back to you.",
+            "Please let us know if any of your dates cannot be changed.",
         ],
     ),
     "client_asks_shortlist_eta": (
         "client_shortlist_eta_ack",
         [
             "Thanks for checking on the profiles.",
-            "We are preparing the trainer shortlist and will send profiles with commercials and availability.",
+            "We're preparing the trainer profiles and will share them, with commercials and availability, shortly.",
         ],
     ),
 }
@@ -459,30 +544,30 @@ TRAINER_REPLY_LINES = {
         "trainer_not_interested_ack",
         [
             "Thanks for letting us know.",
-            "We will write if a closer requirement comes up.",
+            "We'll reach out when a requirement that better suits your profile comes up.",
         ],
     ),
     "trainer_partial_availability": (
         "trainer_partial_availability_ack",
         [
             "Thanks for sharing your availability.",
-            "We will check it against the client dates and update you.",
-            "Please mention any dates that cannot move.",
+            "We'll check it against the client's dates and update you.",
+            "Please let us know if any of your dates cannot be changed.",
         ],
     ),
     "trainer_commercial_acceptance": (
         "trainer_commercial_acceptance_ack",
         [
             "Thanks for confirming the revised commercials.",
-            "We will take this to the client and update you once they confirm.",
+            "We'll share this with the client and update you once they confirm.",
         ],
     ),
     "trainer_commercial_rejection": (
         "trainer_commercial_rejection_ack",
         [
-            "Thanks for the commercial feedback.",
-            "We have noted that this rate does not work.",
-            "We will update you if the budget can be revised.",
+            "Thanks for your feedback on the commercials.",
+            "We've noted that this rate doesn't work for you.",
+            "We'll let you know if the client can revise the budget.",
         ],
     ),
     "trainer_slot_confirmed": (
@@ -495,106 +580,106 @@ TRAINER_REPLY_LINES = {
     "trainer_reschedule_request": (
         "trainer_reschedule_request_ack",
         [
-            "Thanks for the schedule update.",
-            "We will check a new time with the client.",
-            "Please share two or three other slots if you have not already.",
+            "Thanks for letting us know about the schedule.",
+            "We'll check a new time with the client.",
+            "If you haven't already, please share two or three other slots that suit you.",
         ],
     ),
     "trainer_interview_done": (
         "trainer_interview_done_ack",
         [
-            "Thanks for the update. We have noted that the client discussion is done.",
-            "We will update you on the next step.",
+            "Thanks for the update. We've noted that the client discussion is complete.",
+            "We'll let you know the next step once we hear from the client.",
         ],
     ),
     "trainer_selected_ack": (
         "trainer_selected_ack",
         [
             "Thanks for confirming.",
-            "We will share the schedule and the remaining documents next.",
-            "Please keep the agreed dates open.",
+            "We'll share the schedule and the remaining documents next.",
+            "Please keep the agreed dates free.",
         ],
     ),
     "trainer_toc_shared": (
         "trainer_toc_shared_ack",
         [
             "Thanks for sharing the ToC.",
-            "We will review it and send it to the client. We will come back if they ask for changes.",
+            "We'll review it, send it to the client, and let you know if they ask for any changes.",
         ],
     ),
     "trainer_content_doubt": (
         "trainer_content_doubt_ack",
         [
-            "Thanks for flagging the scope.",
-            "We will confirm the topics and depth with the client.",
-            "Please mention any topics you cannot cover, or a minimum duration you need.",
+            "Thanks for raising your question on the topics.",
+            "We'll confirm the topics and depth with the client.",
+            "Please let us know any topics you can't cover, or the minimum duration you'd need.",
         ],
     ),
     "trainer_logistics_query": (
         "trainer_logistics_query_ack",
         [
-            "Thanks for checking the setup.",
-            "We will confirm the platform, participants, and lab access before the session.",
-            "Please share anything you need installed before then.",
+            "Thanks for checking on the setup.",
+            "We'll confirm the platform, participant details, and lab access before the session.",
+            "Please let us know if you need anything installed beforehand.",
         ],
     ),
     "trainer_recording_material_policy": (
         "trainer_recording_material_policy_ack",
         [
-            "Thanks for explaining your recording and material preference.",
-            "We will check it with the client before the training is confirmed.",
+            "Thanks for letting us know your preference on recording and materials.",
+            "We'll check this with the client before the training is confirmed.",
         ],
     ),
     "trainer_payment_query": (
         "trainer_payment_query_ack",
         [
-            "Thanks for the payment question.",
-            "We will check the payment terms, invoice process, and GST or TDS handling, and confirm them.",
+            "Thanks for your question about payment.",
+            "We'll check the payment terms, invoice process, and GST/TDS handling, and confirm them to you.",
         ],
     ),
     "trainer_onsite_travel_query": (
         "trainer_onsite_travel_query_ack",
         [
-            "Thanks for the travel question.",
-            "We will confirm the location, what travel is covered, and whether it changes the commercials.",
-            "Please share any travel limits from your side.",
+            "Thanks for your question about travel.",
+            "We'll confirm the location, what travel is covered, and whether it affects the commercials.",
+            "Please let us know of any travel constraints on your side.",
         ],
     ),
     "trainer_meeting_issue": (
         "trainer_meeting_issue_ack",
         [
-            "Thanks for flagging the meeting problem.",
-            "We will send a working link or a revised joining detail.",
-            "Please stay reachable on email or phone while we sort it.",
+            "Thanks for letting us know about the meeting issue.",
+            "We'll send you a working link or updated joining details.",
+            "Please stay reachable on email or phone while we sort it out.",
         ],
     ),
     "trainer_training_update": (
         "trainer_training_update_ack",
         [
             "Thanks for the session update.",
-            "Please tell us if you need anything from the client.",
+            "Please let us know if you need anything from the client.",
         ],
     ),
     "trainer_referral": (
         "trainer_referral_ack",
         [
             "Thanks for the referral.",
-            "Please share the trainer's profile, skills, availability, commercials, and contact details.",
+            "Please share the trainer's profile, skills, availability, commercials, and contact details, and we'll take it forward.",
         ],
     ),
     "trainer_duplicate_reply": (
         "trainer_duplicate_reply_ack",
         [
             "Thanks for the update.",
-            "We will use the latest details in this thread. Please send a fresh copy if anything changed.",
+            "We'll use the latest details in this thread. If anything has changed, please send us the updated version.",
         ],
     ),
     "trainer_attachment_issue": (
         "trainer_attachment_issue_ack",
         [
-            "Thanks for the file update.",
-            "We will open it and write back if we cannot access it.",
-            "If it is a drive link, please leave the permission open.",
+            "Thanks for sending the file.",
+            "We'll open it and let you know if we can't access it.",
+            "If it's a Drive link, please make sure anyone with the link can view it.",
         ],
     ),
 }
@@ -669,223 +754,202 @@ def build_auto_reply(
 
     if scenario == "reschedule":
         body = (
-            f"Dear {client},\n\n"
+            f"{_greeting(client)}\n\n"
             "Thanks for the schedule update.\n\n"
-            "We have noted the revised dates below and will check trainer availability:\n\n"
+            "We've noted the revised details below and will check the trainer's availability:\n\n"
             f"{_details_block(extracted)}\n\n"
-            "We will come back with suitable trainer availability and commercials for your review.\n\n"
+            "We'll come back to you with the trainer's availability and commercials for your review.\n\n"
             f"{TRAINER_SIGNATURE}"
         )
-        return _reply(f"Re: {tech} Trainer Requirement", body, "client_reschedule_ack")
+        return _reply(f"Re: {_requirement_subject(tech)}", body, "client_reschedule_ack")
 
     if scenario == "client_confirms_trainer":
         return _client_simple_reply(client, tech, subject, [
             f"Thanks for confirming the trainer for the {tech} requirement.",
-            "We will set the schedule and close the commercials next.",
+            "We'll finalise the schedule and commercials with the trainer and send you the confirmation.",
         ], "client_trainer_confirmation_ack")
 
     if scenario == "client_rejects_trainer":
         return _client_simple_reply(client, tech, subject, [
-            "Thank you for the update.",
-            f"We have noted that this profile is not the right fit for the {tech} requirement.",
-            "We will send other profiles for your review.",
+            "Thanks for your feedback.",
+            f"We've noted that this profile isn't the right fit for the {tech} requirement.",
+            "We'll share other profiles for your review shortly.",
         ], "client_trainer_rejection_ack")
 
     if scenario == "client_requests_replacement":
         return _client_simple_reply(client, tech, subject, [
-            "Thank you for the update.",
-            f"We will send other trainer profiles for the {tech} requirement.",
-            "Please share the gaps you want the next profiles to cover.",
+            "Thanks for letting us know.",
+            f"We'll share other trainer profiles for the {tech} requirement.",
+            "Please let us know the gaps you'd like the next profiles to cover.",
         ], "client_replacement_request_ack")
 
     if scenario == "client_shared_meeting_link_to_trainer":
         return _client_simple_reply(client, tech, subject, [
-            "Thank you for sharing the technical-call joining link.",
-            "We will forward the link to the trainer and confirm that he has received the invite.",
-            "We will keep you updated if any timing or access issue arises.",
+            "Thanks for sharing the joining link for the technical call.",
+            "We'll forward it to the trainer and confirm once they've received the invite.",
+            "If there's any issue with the timing or access, we'll let you know.",
         ], "client_meeting_link_forward_to_trainer_ack")
 
     if scenario == "client_confirms_interview_slot":
         return _client_simple_reply(client, tech, subject, [
             "Thanks for confirming the discussion slot.",
-            "We will confirm it with the trainer and send the meeting link.",
-            "Please let us know if any participant details need to be added to the invite.",
+            "We'll confirm it with the trainer and send you the meeting link.",
+            "Please let us know if anyone else should be added to the invite.",
         ], "client_interview_slot_confirmation_ack")
 
     if scenario == "client_requests_interview_slots":
         return _client_simple_reply(client, tech, subject, [
-            "Thank you for your message.",
-            f"We will ask the {tech} trainer for discussion slots and send the options.",
-            "Once a slot is confirmed, we will share the meeting link and final schedule details.",
+            "Thanks for your message.",
+            f"We'll get discussion slots from the {tech} trainer and share the options with you.",
+            "Once a slot is confirmed, we'll send the meeting link and the final schedule.",
         ], "client_interview_slots_request_ack")
 
     if scenario == "client_asks_meeting_link":
         return _client_simple_reply(client, tech, subject, [
-            "Thank you for checking.",
-            "We will check the confirmed schedule and send the meeting link.",
-            "If there has been any change in timing or participants, please let us know.",
+            "Thanks for checking.",
+            "We'll check the confirmed schedule and send you the meeting link.",
+            "If the timing or participants have changed, please let us know.",
         ], "client_meeting_link_request_ack")
 
     if scenario == "client_asks_toc":
         return _client_simple_reply(client, tech, subject, [
             f"Thanks for asking for the ToC for the {tech} training.",
-            "We will prepare the course outline and send it for your review.",
-            "If you have any specific topics or participant level to include, please share them.",
+            "We'll prepare the course outline and send it for your review.",
+            "If there are specific topics or a participant level we should cover, please share them.",
         ], "client_toc_request_ack")
 
     if scenario == "client_sends_po":
         return _client_simple_reply(client, tech, subject, [
-            "Thank you for sharing the purchase order.",
-            "We have received the purchase order and will check the billing and training scope.",
-            "We will send the invoice next.",
+            "Thanks for sharing the purchase order.",
+            "We've received it and will check the billing and training details.",
+            "We'll send the invoice next.",
         ], "client_po_received_ack")
 
     if scenario == "client_asks_invoice":
         return _client_simple_reply(client, tech, subject, [
-            "Thank you for your message.",
-            "We will check the invoice and send the copy or the current status.",
-            "If any PO number, GST details, or billing address needs to be used, please share it in the same thread.",
+            "Thanks for your message.",
+            "We'll check the invoice and send you a copy or the current status.",
+            "If we should use a specific PO number, GST details, or billing address, please share it in this thread.",
         ], "client_invoice_request_ack")
 
     if scenario == "client_payment_terms":
         return _client_simple_reply(client, tech, subject, [
-            "Thank you for sharing the payment terms query.",
-            "We have noted the payment terms and will confirm what applies to this engagement.",
+            "Thanks for your question on the payment terms.",
+            "We'll confirm the terms that apply to this engagement.",
         ], "client_payment_terms_ack")
 
     if scenario == "client_budget_negotiation":
         return _client_simple_reply(client, tech, subject, [
-            "Thanks for the commercial feedback.",
-            f"We will check the commercials for the {tech} requirement with the trainer and send an updated option.",
+            "Thanks for your feedback on the commercials.",
+            f"We'll review the commercials for the {tech} requirement with the trainer and send you an updated option.",
         ], "client_budget_negotiation_ack")
 
     if scenario == "client_changes_training_details":
         return _client_simple_reply(client, tech, subject, [
-            "Thank you for sharing the revised training details.",
-            "We have noted the change and will update the trainer search and schedule.",
-            "If any duration, timing, mode, participant count, or date is still tentative, please confirm so we can keep the plan accurate.",
+            "Thanks for sharing the revised training details.",
+            "We've noted the change and will update the trainer search and schedule.",
+            "If the duration, timing, mode, participant count, or dates are still tentative, please confirm them so we can plan accurately.",
         ], "client_training_change_ack")
 
     if scenario == "client_asks_final_logistics":
         return _client_simple_reply(client, tech, subject, [
-            "Thank you for checking on the final logistics.",
-            "We will send the confirmed trainer, schedule, and meeting link.",
-            "Please let us know if there are additional participants or internal instructions to include.",
+            "Thanks for checking on the final logistics.",
+            "We'll send you the confirmed trainer, schedule, and meeting link.",
+            "Please let us know if there are additional participants or any instructions we should include.",
         ], "client_final_logistics_ack")
 
     if scenario == "client_asks_status_update":
         return _client_simple_reply(client, tech, subject, [
-            "Thank you for following up.",
-            f"We are checking the current status for the {tech} requirement and will update you shortly.",
-            "We will share the next update as soon as it is available.",
+            "Thanks for following up.",
+            f"We're checking the latest status of the {tech} requirement and will update you shortly.",
         ], "client_status_update_ack")
 
     if scenario == "client_asks_more_profiles":
         return _client_simple_reply(client, tech, subject, [
-            "Thank you for the update.",
-            f"We will look for additional trainer profiles for the {tech} requirement.",
-            "Please share any skill, experience, budget, or location preference we should prioritise.",
+            "Thanks for the update.",
+            f"We'll look for more trainer profiles for the {tech} requirement.",
+            "Please let us know any skills, experience, budget, or location we should prioritise.",
         ], "client_more_profiles_ack")
 
     if scenario == "client_training_completed":
         return _client_simple_reply(client, tech, subject, [
             "Thanks for confirming that the training is complete.",
-            "We will close the pending feedback, documents, and billing.",
-            "Please share participant feedback if available.",
+            "We'll close out the pending feedback, documents, and billing.",
+            "Please share the participants' feedback if it's available.",
         ], "client_training_completion_ack")
 
     if scenario == "client_feedback_shared":
         return _client_simple_reply(client, tech, subject, [
-            "Thank you for sharing the feedback.",
-            "We have noted it and will review it with the trainer.",
-            "We will arrange a follow-up if one is needed.",
+            "Thanks for sharing the feedback.",
+            "We'll review it with the trainer.",
+            "If a follow-up session is needed, we'll arrange it with you.",
         ], "client_feedback_ack")
 
     if scenario == "client_thanks":
         return _client_simple_reply(client, tech, subject, [
-            "You're welcome.",
+            "You're welcome. Please let us know if you need anything else.",
         ], "client_thanks_ack")
 
     if scenario in CONSULTANCY_REPLY_LINES:
         template_key, lines = CONSULTANCY_REPLY_LINES[scenario]
         return _client_simple_reply(client, tech, subject, list(lines), template_key)
 
+    trainer_name = _sender_name(sender_name)
+    opportunity_subject = _opportunity_subject(tech)
+
     if scenario == "trainer_interested":
-        trainer_name = _sender_name(sender_name)
-        body = (
-            f"Dear {trainer_name},\n\n"
-            "Thank you for your response.\n\n"
-            "We will write if we still need your availability for the proposed dates.\n\n"
-            f"{TRAINER_SIGNATURE}"
-        )
-        # Do not automatically send a generic profile/CV/LinkedIn request.
-        # The shortlist workflow sends a follow-up only after checking the
-        # analysed trainer record for genuinely missing information.
-        return _reply(f"Re: {tech} Training Opportunity", body, "trainer_interested_ack", auto_send_safe=False)
+        # This stays a draft (auto_send_safe=False). The shortlist workflow
+        # checks the analysed trainer record and sends Mail 2 only for items
+        # that are genuinely missing, so nothing here repeats a sent item.
+        return _trainer_reply(trainer_name, opportunity_subject, [
+            f"Thanks for your interest in the {tech} training." if tech.lower() != "training"
+            else "Thanks for your interest in this training.",
+            "To take this forward with the client, please share:\n"
+            "- Your updated CV\n"
+            "- Your commercials per day (or per session)\n"
+            "- Two or three slots for a short discussion, with the date, time, and time zone",
+            "Once we receive these, we'll share your profile with the client.",
+        ], "trainer_interested_ack", auto_send_safe=False)
 
     if scenario in TRAINER_REPLY_LINES:
         template_key, lines = TRAINER_REPLY_LINES[scenario]
-        trainer_name = _sender_name(sender_name)
-        body = (
-            f"Dear {trainer_name},\n\n"
-            + "\n\n".join(lines)
-            + f"\n\n{TRAINER_SIGNATURE}"
-        )
-        return _reply(f"Re: {_clean(subject, f'{tech} Training Opportunity')}", body, template_key)
+        return _trainer_reply(trainer_name, reply_subject(subject, opportunity_subject), list(lines), template_key)
 
     if scenario == "trainer_details_sent":
-        body = (
-            "Dear Trainer,\n\n"
-            "Thank you for sharing your profile, availability, and commercial details.\n\n"
-            "We will share your details with the client and ask for a discussion slot if they want to proceed.\n\n"
-            f"{TRAINER_SIGNATURE}"
-        )
-        return _reply(f"Re: {tech} Training Opportunity", body, "trainer_details_ack")
+        return _trainer_reply(trainer_name, opportunity_subject, [
+            "Thanks for sharing your profile, availability, and commercials.",
+            "We'll share your details with the client and, if they'd like to proceed, arrange a discussion slot.",
+        ], "trainer_details_ack")
 
     if scenario == "trainer_credentials_sent":
-        body = (
-            "Dear Trainer,\n\n"
-            "Thanks for sharing your profile.\n\n"
-            "Please also share your availability and commercials so we can send this to the client.\n\n"
-            f"{TRAINER_SIGNATURE}"
-        )
-        return _reply(f"Re: {tech} Training Opportunity", body, "trainer_credentials_ack")
+        return _trainer_reply(trainer_name, opportunity_subject, [
+            "Thanks for sharing your profile.",
+            "Please also share your availability and commercials so we can send your details to the client.",
+        ], "trainer_credentials_ack")
 
     if scenario == "trainer_commercials_sent":
-        body = (
-            "Dear Trainer,\n\n"
-            "Thank you for sharing your commercial details.\n\n"
-            "Please also confirm your availability for the proposed dates so we can share the full profile with the client.\n\n"
-            f"{TRAINER_SIGNATURE}"
-        )
-        return _reply(f"Re: {tech} Training Opportunity", body, "trainer_commercials_ack")
+        return _trainer_reply(trainer_name, opportunity_subject, [
+            "Thanks for sharing your commercials.",
+            "Please also confirm your availability for the proposed dates so we can share your complete profile with the client.",
+        ], "trainer_commercials_ack")
 
     if scenario == "trainer_slots_sent":
-        body = (
-            "Dear Trainer,\n\n"
-            "Thanks for sharing your slots.\n\n"
-            "We are reviewing them with the client and will confirm the next step shortly.\n\n"
-            f"{TRAINER_SIGNATURE}"
-        )
-        return _reply(f"Re: {tech} Training Opportunity", body, "trainer_slots_ack", auto_send_safe=False)
+        return _trainer_reply(trainer_name, opportunity_subject, [
+            "Thanks for sharing your slots.",
+            "We're checking them with the client and will confirm the next step shortly.",
+        ], "trainer_slots_ack", auto_send_safe=False)
 
     if scenario == "trainer_more_details":
-        body = (
-            "Dear Trainer,\n\n"
-            "Thank you for your response.\n\n"
-            "Please share any remaining details the client asked for, such as your profile, availability, commercials, LinkedIn, ToC, or certifications.\n\n"
-            f"{TRAINER_SIGNATURE}"
-        )
-        return _reply(f"Re: {tech} Training Opportunity", body, "trainer_more_details")
+        return _trainer_reply(trainer_name, opportunity_subject, [
+            "Thanks for your reply.",
+            "Please share any remaining details the client has asked for, such as your profile, availability, commercials, LinkedIn, ToC, or certifications.",
+        ], "trainer_more_details")
 
     if scenario == "trainer_unavailable":
-        body = (
-            "Dear Trainer,\n\n"
-            "Thank you for the update. We have noted your unavailability for this requirement.\n\n"
-            "We will reach out for suitable future opportunities.\n\n"
-            f"{TRAINER_SIGNATURE}"
-        )
-        return _reply(f"Re: {tech} Training Opportunity", body, "trainer_unavailable_ack")
+        return _trainer_reply(trainer_name, opportunity_subject, [
+            "Thanks for letting us know. We've noted that you're not available for this requirement.",
+            "We'll reach out for suitable opportunities in the future.",
+        ], "trainer_unavailable_ack")
 
     if scenario == "job_application":
         body = (
@@ -894,7 +958,7 @@ def build_auto_reply(
             "We will review your details and get back to you if there is a suitable opening or trainer engagement.\n\n"
             f"{SIGNATURE}"
         )
-        return _reply(f"Re: {_clean(subject, 'Profile Received')}", body, "job_application_ack")
+        return _reply(reply_subject(subject, "Profile Received"), body, "job_application_ack")
 
     if scenario == "vendor_hotlist":
         body = (
@@ -903,7 +967,7 @@ def build_auto_reply(
             "We will review the details and reach out if there is a matching requirement.\n\n"
             f"{SIGNATURE}"
         )
-        return _reply(f"Re: {_clean(subject, 'Profiles Received')}", body, "vendor_hotlist_ack")
+        return _reply(reply_subject(subject, "Profiles Received"), body, "vendor_hotlist_ack")
 
     if scenario == "referral":
         body = (
@@ -912,7 +976,7 @@ def build_auto_reply(
             "We will review the shared details and reach out if the profile or requirement matches our current needs.\n\n"
             f"{SIGNATURE}"
         )
-        return _reply(f"Re: {_clean(subject, 'Referral Received')}", body, "referral_ack")
+        return _reply(reply_subject(subject, "Referral Received"), body, "referral_ack")
 
     if scenario == "student_enquiry":
         body = (
@@ -921,7 +985,7 @@ def build_auto_reply(
             "We have received your course enquiry and will review it.\n\n"
             f"{SIGNATURE}"
         )
-        return _reply(f"Re: {_clean(subject, 'Training Enquiry')}", body, "student_enquiry_ack")
+        return _reply(reply_subject(subject, "Training Enquiry"), body, "student_enquiry_ack")
 
     if scenario == "government_enquiry":
         body = (
@@ -930,7 +994,7 @@ def build_auto_reply(
             "We will review the requirement and take the next step.\n\n"
             f"{SIGNATURE}"
         )
-        return _reply(f"Re: {_clean(subject, 'Government Training Enquiry')}", body, "government_enquiry_ack")
+        return _reply(reply_subject(subject, "Government Training Enquiry"), body, "government_enquiry_ack")
 
     if scenario == "media_enquiry":
         body = (
@@ -939,7 +1003,7 @@ def build_auto_reply(
             "We have received your press enquiry and will review it.\n\n"
             f"{SIGNATURE}"
         )
-        return _reply(f"Re: {_clean(subject, 'Media Enquiry')}", body, "media_enquiry_ack")
+        return _reply(reply_subject(subject, "Media Enquiry"), body, "media_enquiry_ack")
 
     if scenario == "partnership":
         body = (
@@ -948,7 +1012,7 @@ def build_auto_reply(
             "We will review the details and get back to you if there is a suitable opportunity to proceed.\n\n"
             f"{SIGNATURE}"
         )
-        return _reply(f"Re: {_clean(subject, 'Partnership Enquiry')}", body, "partnership_ack")
+        return _reply(reply_subject(subject, "Partnership Enquiry"), body, "partnership_ack")
 
     if scenario == "finance_legal":
         body = (
@@ -957,7 +1021,7 @@ def build_auto_reply(
             "We have received your message and will review it.\n\n"
             f"{SIGNATURE}"
         )
-        return _reply(f"Re: {_clean(subject, 'Your Email')}", body, "finance_legal_ack")
+        return _reply(reply_subject(subject, "Your Email"), body, "finance_legal_ack")
 
     if scenario == "general_enquiry":
         body = (
@@ -966,6 +1030,6 @@ def build_auto_reply(
             "We have received your message and will review it.\n\n"
             f"{SIGNATURE}"
         )
-        return _reply(f"Re: {_clean(subject, 'Your Email')}", body, "general_enquiry_ack")
+        return _reply(reply_subject(subject, "Your Email"), body, "general_enquiry_ack")
 
     return _safe_ack(sender_name, subject)

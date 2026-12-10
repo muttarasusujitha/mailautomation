@@ -369,7 +369,9 @@ def test_client_provided_all_details_reply_thanks_naturally():
     assert "DevOps" in reply["body"]
     assert "5" in reply["body"]
     assert "Online" in reply["body"]
-    assert "Looking forward" in reply["body"] or "look forward" in reply["body"]
+    # The acknowledgment ends with our next step, not "we look forward to your thoughts".
+    assert "look forward" not in reply["body"].lower()
+    assert "looking forward" not in reply["body"].lower()
     assert "Greetings of the day" not in reply["body"]
     assert "We will share the CV and ToC for your review." not in reply["body"]
     assert "topics" not in reply["body"].lower()
@@ -454,7 +456,8 @@ def test_auto_reply_profile_request_does_not_ask_for_unrelated_fields():
     assert "Budget or expected commercial range" not in reply["body"]
     assert "lab plan" not in reply["body"]
     assert "day-wise agenda" not in reply["body"]
-    assert "shortly" not in reply["body"]
+    assert "preparing matching trainer profiles and will share them with you shortly" in reply["body"]
+    assert "look forward" not in reply["body"].lower()
     assert len(reply["body"].split()) < 65
 
 
@@ -482,7 +485,7 @@ def test_shared_tech_call_link_uses_forward_to_trainer_template():
     )
 
     assert classification["scenario"] == "client_shared_meeting_link_to_trainer"
-    assert "forward the link to the trainer" in reply["body"]
+    assert "forward it to the trainer" in reply["body"]
     assert "batch" not in reply["body"].lower()
     assert "lab" not in reply["body"].lower()
 

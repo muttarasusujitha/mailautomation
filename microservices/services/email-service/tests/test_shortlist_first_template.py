@@ -90,9 +90,9 @@ def test_mail1_requests_real_slots_for_both_flows_even_for_profile_only_request(
             client_request="Please share an updated CV.", request_interview_slots=False,
         )))
         body = reply["body"]
-        assert "three convenient interview/discussion slots that you are actually available for" in body
+        assert "three slots when you're free for a short discussion" in body
         assert "[Your available date" not in body
-        assert "illustrative, not booked appointments" in body
+        assert "Example format only:" in body
         sample_lines = re.findall(
             r"^- \d{2} [A-Za-z]{3} \d{4}, \d{1,2}:\d{2} [AP]M to \d{1,2}:\d{2} [AP]M IST$",
             body,

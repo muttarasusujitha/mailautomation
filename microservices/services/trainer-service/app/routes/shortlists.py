@@ -41,6 +41,45 @@ def _sample_availability_slots() -> str:
             slots.append(f"- {day.strftime('%d %b %Y')}, {times[len(slots)]}")
     return "\n".join(slots)
 
+
+# Mail 1 wording shared by the composer and the send-time checks below.
+# The placeholders carry no real dates, so a short "For example:" is enough;
+# the slot parser cannot read "[Your available date 1]" as a booked time.
+MAIL1_SLOT_REQUEST = (
+    "Please also share three slots when you're free for a short discussion with the client, "
+    "with the date, time, and time zone."
+)
+MAIL1_SLOT_EXAMPLES = (
+    "For example:\n"
+    "- [Your available date 1], [time], [time zone]\n"
+    "- [Your available date 2], [time], [time zone]\n"
+    "- [Your available date 3], [time], [time zone]"
+)
+MAIL1_OFFER_CONFIRMATION = (
+    "Please confirm the offered trainer commercial. "
+    "If it doesn't suit you, let us know and we'll review it."
+)
+
+
+def _mail1_greeting(trainer_name: Any) -> str:
+    """Hi <first name>, or Hi, when only a placeholder such as "Trainer" is known."""
+    words = [
+        word.strip(".,") for word in re.sub(r"\s+", " ", str(trainer_name or "")).strip().split(" ")
+        if word.strip(".,").lower() not in {"mr", "mrs", "ms", "miss", "dr", "prof"}
+    ]
+    # Skip leading initials, as in "K. Ravi Kumar".
+    first = next((word for word in words if len(word) > 1), words[0] if words else "")
+    if not first or "@" in first or first.lower() in {"trainer", "team", "sir", "madam", "there"}:
+        return "Hi,"
+    return f"Hi {first},"
+
+
+def _join_mail1_items(items: List[str]) -> str:
+    items = [item for item in items if item]
+    if len(items) <= 2:
+        return " and ".join(items)
+    return f"{', '.join(items[:-1])}, and {items[-1]}"
+
 EMAIL_SVC = settings.EMAIL_SERVICE_URL.rstrip("/")
 DOC_SVC = settings.DOCUMENT_SERVICE_URL.rstrip("/")
 NOTIF_SVC = settings.NOTIFICATION_SERVICE_URL.rstrip("/")
@@ -516,11 +555,7 @@ def _append_missing_offer_confirmation(body: str, requirement: Dict[str, Any], t
     text = _ensure_trainer_mail1_commercial_section(body, requirement, trainer)
     if re.search(r"\bplease\s+confirm\s+the\s+offered\b", text, re.I):
         return text
-    confirmation = (
-        "Please confirm the offered trainer commercial and your availability. "
-        "If it does not work for you, let us know for review."
-    )
-    return f"{text.rstrip()}\n\n{confirmation}"
+    return f"{text.rstrip()}\n\n{MAIL1_OFFER_CONFIRMATION}"
 
 
 def _replace_trainer_mail1_commercial(body: str, requirement: Dict[str, Any]) -> str:
@@ -854,7 +889,7 @@ def _clean_confirmed_mail1_body(trainer_name: str, requirement: Dict[str, Any], 
     if any('certification' in item.lower() for item in requested_items) and not trainer.get('certifications'):
         selected.append('relevant certifications, if any')
     selected.extend(requested_documents(requirement))
-    ask = ", ".join(dict.fromkeys(selected))
+    ask = _join_mail1_items(list(dict.fromkeys(selected)))
     known_dates = bool(dates) and not re.search(r"to be confirmed|\btbc\b|\btbd\b", dates, re.I)
     availability = (
         "availability for this schedule" if known_dates
@@ -862,45 +897,47 @@ def _clean_confirmed_mail1_body(trainer_name: str, requirement: Dict[str, Any], 
         else "availability for this schedule"
     )
     request_line = (
-        f"Please confirm you can deliver this scope and your {availability}. Please share your {ask}.\n\n"
+        f"Please confirm that you can deliver this training and share your {availability}, along with your {ask}.\n\n"
         if ask else
-        f"Please confirm you can deliver this scope and your {availability}.\n\n"
+        f"Please confirm that you can deliver this training and share your {availability}.\n\n"
     )
+    # Commercials are deliberately not requested here. Clahan calculates the
+    # trainer commercial: a proposal shows the offer for the trainer to
+    # confirm, and a confirmed batch shows the client commercial for context.
     if is_proposal:
         commercial_offer = _trainer_mail1_commercial_section(requirement, trainer)
         commercial_request = (
-            "Please confirm the offered trainer commercial and your availability. "
-            "If it does not work for you, let us know for review.\n\n"
+            f"{MAIL1_OFFER_CONFIRMATION}\n\n"
             if commercial_offer else
-            "Please confirm your interest and availability. Clahan will share the approved trainer commercial "
-            "based on your skill tier.\n\n"
+            "We'll share the approved trainer commercial based on your skill level.\n\n"
         )
     else:
         # The client commercial is shown for context. It is not a trainer offer
         # and Mail 1 must not ask the trainer to confirm the 70% share.
         commercial_request = ""
-    slot_context = ""
     slot_request = ""
     if not _proposal_slot_request_flow(requirement) or _client_requested_interview_slots(requirement):
         slot_request = (
-            "Please also share three convenient interview/discussion slots, with the date, time, and time zone.\n"
-            "Format only. Replace each placeholder with your own availability. These are not the client's dates:\n"
-            "Example:\n"
-            "- [Your available date 1], [time], [time zone]\n"
-            "- [Your available date 2], [time], [time zone]\n"
-            "- [Your available date 3], [time], [time zone]\n\n"
-            "Once a slot is finalized, we will share the confirmed meeting invitation with you.\n\n"
+            f"{MAIL1_SLOT_REQUEST}\n"
+            f"{MAIL1_SLOT_EXAMPLES}\n\n"
+            "Once a slot is confirmed, we'll send you the meeting invite.\n\n"
         )
-    introduction = ("We are contacting you about a proposed corporate training engagement." if is_proposal else "We are contacting you about a confirmed client training requirement.")
+    next_step = "" if slot_request else "Once we hear from you, we'll share your profile with the client.\n\n"
+    introduction = (
+        "We're reaching out about a proposed corporate training engagement."
+        if is_proposal else
+        "We're reaching out about a confirmed client training requirement."
+    )
     return (
-        f"Hi {trainer_name or 'Trainer'},\n\n"
+        f"{_mail1_greeting(trainer_name)}\n\n"
         "Hope you are doing well.\n\n"
         f"{introduction}\n\n"
-        "Requirement details noted:\n\n"
+        "Training details:\n\n"
         f"{chr(10).join(details)}\n\n"
         f"{request_line}"
         f"{commercial_request}"
         f"{slot_request}"
+        f"{next_step}"
         "Regards,\n"
         "Clahan Technologies"
     )
@@ -2581,13 +2618,8 @@ def _ensure_mail1_slot_examples(body: str) -> str:
         cleaned_lines.append(line.rstrip())
     text = "\n".join(cleaned_lines).strip()
     if not re.search(r"\b(?:three|3)\b.{0,100}\bslots\b", text, flags=re.IGNORECASE):
-        text = f"{text}\n\nPlease also share exactly three convenient interview/discussion slots, with the date, time, and time zone.".strip()
-    slot_examples = (
-        "\n\nFormat only. Replace each placeholder with your own availability. These are not the client's dates:\n"
-        "- [Your available date 1], [time], [time zone]\n"
-        "- [Your available date 2], [time], [time zone]\n"
-        "- [Your available date 3], [time], [time zone]"
-    )
+        text = f"{text}\n\n{MAIL1_SLOT_REQUEST}".strip()
+    slot_examples = f"\n\n{MAIL1_SLOT_EXAMPLES}"
     closing = re.search(r"\n\s*Regards,\s*Clahan Technologies\.?\s*$", text, flags=re.IGNORECASE)
     if closing:
         return f"{text[:closing.start()].rstrip()}{slot_examples}{text[closing.start():]}"
@@ -4545,21 +4577,13 @@ async def send_shortlist_mail(
                     else:
                         body = _ensure_trainer_mail1_commercial_section(body, requirement, t)
                     if not _proposal_slot_request_flow(requirement) or _client_requested_interview_slots(requirement):
-                        if "These are not the client's dates" not in body:
-                            if "[Your available date 1]" in body:
-                                body = _insert_before_signature(
-                                    body,
-                                    "Format only. Replace each placeholder with your own availability. These are not the client's dates.",
-                                )
-                            else:
-                                body = _insert_before_signature(
-                                    body,
-                                    "Please also share exactly three convenient interview/discussion slots, with the date, time, and time zone.\n"
-                                    "Format only. Replace each placeholder with your own availability. These are not the client's dates:\n"
-                                    "- [Your available date 1], [time], [time zone]\n"
-                                    "- [Your available date 2], [time], [time zone]\n"
-                                    "- [Your available date 3], [time], [time zone]",
-                                )
+                        # The bracketed placeholders are the format example.
+                        # Add the slot request only when they are missing.
+                        if "[Your available date 1]" not in body:
+                            body = _insert_before_signature(
+                                body,
+                                f"{MAIL1_SLOT_REQUEST}\n{MAIL1_SLOT_EXAMPLES}",
+                            )
                 send_payload["body"] = body
                 if mail_type in {"mail1", "first"}:
                     # Mail 1 is already written by _ai_trainer_mail1 when AI is

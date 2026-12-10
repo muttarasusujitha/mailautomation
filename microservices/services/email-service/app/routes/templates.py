@@ -1,4 +1,4 @@
-﻿"""Email template composition endpoints."""
+"""Email template composition endpoints."""
 from __future__ import annotations
 
 import re
@@ -18,6 +18,17 @@ router = APIRouter()
 PROPOSAL_COMMERCIAL_RANGE = "INR 12,000-15,000 per day/session"
 settings = get_settings()
 LOCAL_TZ = timezone(timedelta(hours=5, minutes=30))
+
+
+# One short lead line before the concrete sample slots. Keep the words
+# "example format only": inbox._slot_options_from_text skips the dated lines
+# after that phrase, so a trainer reply that quotes this mail is not read as
+# three real slots.
+SLOT_EXAMPLE_LEAD = "Example format only:"
+
+
+def _first_name(value: str, default: str = "") -> str:
+    return rt._first_name(value) or default
 
 
 def _sample_availability_slots() -> str:
@@ -296,16 +307,15 @@ def _simple_trainer_mail1_body(payload: ShortlistEmailRequest, domain: str, requ
         selected = ["availability"] if proposal_flow else ["updated profile", "LinkedIn profile", "availability"]
     ask = ", ".join(dict.fromkeys(item for item in selected if "availability" not in item.lower()))
     request_line = (
-        "Please let us know whether you are available for this requirement"
+        "Please let us know if you're available for this requirement"
         if not ask
-        else f"Please let us know whether you are available for this requirement and share your {ask}"
+        else f"Please let us know if you're available for this requirement and share your {ask}"
     )
     needs_slots = True  # Mail 1 collects interview availability for both shortlist flows.
     slot_request = (
-        "\n\nPlease share three convenient interview/discussion slots that you are actually available for, "
-        "including the date, time, and time zone.\n"
-        "Example format only; the sample dates and times below are illustrative, not booked appointments. "
-        "Please replace them with your actual availability:\n"
+        "\n\nPlease also share three slots when you're free for a short discussion, "
+        "with the date, time, and time zone.\n"
+        f"{SLOT_EXAMPLE_LEAD}\n"
         f"{_sample_availability_slots()}\n"
         if needs_slots else ""
     )
@@ -314,12 +324,12 @@ def _simple_trainer_mail1_body(payload: ShortlistEmailRequest, domain: str, requ
         body = (
             f"Hi {payload.trainer_name or 'Trainer'},\n\n"
             "Hope you are doing well.\n\n"
-            f"We have received a training requirement for {domain}.\n\n"
+            f"We have received a training requirement for {domain} and would like to check your interest.\n\n"
             "Training Details:\n"
             f"{_requirement_snapshot(payload)}\n\n"
             "Please share the details below:\n"
             f"{request_text}{slot_request}\n\n"
-            "Once a slot is finalized, we will share the confirmed meeting invitation with you.\n\n"
+            "Once a slot is confirmed, we'll send you the meeting invite.\n\n"
             "Thanks,\n"
             "Clahan Technologies"
         )
@@ -327,11 +337,11 @@ def _simple_trainer_mail1_body(payload: ShortlistEmailRequest, domain: str, requ
         body = (
             f"Hi {payload.trainer_name or 'Trainer'},\n\n"
             "Hope you are doing well.\n\n"
-            "We are reaching out regarding the following corporate training requirement.\n\n"
-            "Requirement details noted:\n\n"
+            "There is a new corporate training requirement that may interest you.\n\n"
+            "Training details:\n\n"
             f"{detail_text}\n\n"
             f"{request_line}.{slot_request}\n\n"
-            "Once a slot is finalized, we will share the confirmed meeting invitation with you.\n\n"
+            "Once a slot is confirmed, we'll send you the meeting invite.\n\n"
             "Thanks,\n"
             "Clahan Technologies"
         )
@@ -418,6 +428,12 @@ def _calendar_event_from_interview(payload: InterviewEmailRequest, subject: str)
 class TocRequestEmailRequest(BaseModel):
     trainer_name: Optional[str] = ""
     name: Optional[str] = ""
+    # All optional, so callers that send only a name keep working.
+    technology: Optional[str] = ""
+    req_id: Optional[str] = ""
+    duration: Optional[str] = ""
+    dates: Optional[str] = ""
+    mode: Optional[str] = ""
 
 
 class RetryEmailRequest(BaseModel):
@@ -562,9 +578,10 @@ async def compose_interview(payload: InterviewEmailRequest):
     date_line = f"\nScheduled: {payload.interview_date}\n" if payload.interview_date else ""
     link_line = f"- Join Link: {link}\n" if link else "- Join Link: To be shared shortly\n"
     subject = f"Interview Slot Booking - {payload.technology} | Ref: {payload.req_id}"
-    body = _spoken(
-        f"Hello {payload.trainer_name},\n\n"
-        f"The client discussion for the {payload.technology} requirement is scheduled.\n\n"
+    # Interview scheduling is coordination mail, so Annapurna signs it.
+    body = apply_voice(
+        f"Hi {_first_name(payload.trainer_name)},\n\n"
+        f"Your discussion with the client for the {payload.technology} requirement is scheduled.\n\n"
         f"{date_line}"
         "Details:\n"
         f"- Technology: {payload.technology}\n"
@@ -572,9 +589,10 @@ async def compose_interview(payload: InterviewEmailRequest):
         "- Duration: 30 minutes\n"
         "- Mode: Google Meet\n"
         f"{link_line}\n"
-        "Please accept the calendar invite and join on time. Let us know if you need a change.\n\n"
+        "Please accept the calendar invite and join a few minutes early. "
+        "If the time no longer works for you, reply to this email and we'll arrange another slot.\n\n"
         "Thanks,\nAnnapurna U.\nClahan Technologies",
-        "interview",
+        ANNAPURNA,
     )
     calendar_invite = _calendar_event_from_interview(payload, subject)
     return {
@@ -586,26 +604,62 @@ async def compose_interview(payload: InterviewEmailRequest):
 
 @router.post("/toc-request")
 async def compose_toc_request(payload: TocRequestEmailRequest):
-    trainer_name = payload.trainer_name or payload.name or "Trainer"
-    body = _spoken(
-        f"Hello {trainer_name},\n\n"
-        "Please share the ToC for the proposed training.\n\n"
+    trainer_name = _first_name(payload.trainer_name or payload.name or "")
+    technology = str(payload.technology or "").strip()
+    reference = str(payload.req_id or "").strip()
+    subject = f"ToC Request - {technology} Training" if technology else "ToC Request - Training Requirement"
+    if reference:
+        subject += f" | Ref: {reference}"
+    rows = [
+        ("Technology", technology),
+        ("Duration", payload.duration),
+        ("Dates", payload.dates),
+        ("Mode", payload.mode),
+        ("Reference", reference),
+    ]
+    details = "\n".join(f"- {label}: {str(value).strip()}" for label, value in rows if _has_value(str(value or "")))
+    training = f"the {technology} training" if technology else "this training"
+    body = apply_voice(
+        f"Hi {trainer_name},\n\n"
+        f"Please share your table of contents (ToC) for {training}, with a day-wise outline of the topics and hands-on labs.\n\n"
+        + (f"Training details:\n{details}\n\n" if details else "")
+        + "Once we receive it, we'll review it and share it with the client.\n\n"
         "Thanks,\nAnnapurna U.\nClahan Technologies",
-        "toc",
+        ANNAPURNA,
     )
-    return {"subject": "ToC / Course Agenda Request", "body": body}
+    return {"subject": subject, "body": body}
 
 
 @router.post("/retry")
 async def compose_retry(payload: RetryEmailRequest):
-    body = _spoken(
-        f"Hello {payload.trainer_name},\n\n"
-        f"Following up on the {payload.technology} training requirement.\n\n"
-        "Please let us know if you are interested and share a few times you can talk this week. We will send a Google Meet link once a slot is fixed.\n\n"
+    """First trainer follow-up."""
+    body = apply_voice(
+        f"Hi {_first_name(payload.trainer_name)},\n\n"
+        f"I'm following up on the {payload.technology} training requirement we shared earlier.\n\n"
+        "If you're interested, please reply with two or three times this week that suit you for a short call. "
+        "We'll send a Google Meet link once a slot is fixed.\n\n"
         "Thanks,\nAnnapurna U.\nClahan Technologies",
+        ANNAPURNA,
     )
     return {
         "subject": f"Follow-Up: {payload.technology} Training Requirement",
+        "body": body,
+    }
+
+
+@router.post("/followup2")
+async def compose_followup2(payload: RetryEmailRequest):
+    """Second and final trainer follow-up. Shorter than /retry, and it closes the loop."""
+    body = apply_voice(
+        f"Hi {_first_name(payload.trainer_name)},\n\n"
+        f"This is our last follow-up on the {payload.technology} training requirement.\n\n"
+        "If you're interested, just reply to this email and we'll take it forward. "
+        "If we don't hear from you, we'll close this one and reach out when the next suitable requirement comes up.\n\n"
+        "Thanks,\nAnnapurna U.\nClahan Technologies",
+        ANNAPURNA,
+    )
+    return {
+        "subject": f"Final Follow-Up: {payload.technology} Training Requirement",
         "body": body,
     }
 
@@ -659,7 +713,20 @@ async def compose_client_full_details(payload: GenericSimpleRequest, x_internal_
 async def compose_client_clarification(payload: GenericSimpleRequest, x_internal_token: str = Header(None)):
     _require_internal(x_internal_token)
     tech = payload.technology or "training"
-    reply = rt._client_short_requirement_ack(payload.client_name or "Client", tech, template_key="client_clarification")
+    # A clarification asks for the details the caller names. Without a list
+    # it asks for the basics every trainer search needs.
+    requested = [str(item).strip() for item in (payload.requested_details or []) if str(item or "").strip()] or [
+        "Training duration",
+        "Preferred training dates",
+        "Training mode (Online / Offline)",
+        "Participant count and level",
+    ]
+    reply = rt._client_short_requirement_ack(
+        rt._first_name(payload.client_name),
+        tech,
+        template_key="client_clarification",
+        extra_text="\n".join(requested),
+    )
     return {"subject": reply.get("subject"), "body": reply.get("body")}
 
 
@@ -679,11 +746,11 @@ async def compose_client_slots(payload: BaseModel, x_internal_token: str = Heade
     subject = f"Interview Slots - {technology}"
     body = _spoken(
         f"{_client_time_greeting(client_name)}\n\n"
-        f"Here are discussion slots for the shortlisted {technology} trainer.\n\n"
+        f"Here are the available discussion slots for the {technology} trainer we've shortlisted.\n\n"
         f"{trainer_details_section}"
         "Available slots:\n"
         f"{slots_text}\n\n"
-        "Please confirm one slot, and we will send the meeting invite.\n\n"
+        "Please confirm the slot that suits you, and we'll send the meeting invite.\n\n"
         "Thanks,\nAnnapurna U.\nClahan Technologies",
     )
     return {"subject": subject, "body": body}
@@ -705,10 +772,11 @@ async def compose_mail2(payload: GenericSimpleRequest):
     requested_details = payload.requested_details or ["Updated trainer profile/CV"]
     requested_lines = "\n".join(f"- {item}" for item in requested_details)
     polished_body = _spoken(
-        f"Hello {payload.name or 'Trainer'},\n\n"
+        f"Hi {_first_name(payload.name)},\n\n"
         f"Thanks for confirming your interest in the {tech} requirement{ref_text}.\n\n"
-        "Please share:\n\n"
+        "To share your profile with the client, please send:\n\n"
         f"{requested_lines}\n\n"
+        "Once we receive these, we'll take it forward with the client.\n\n"
         "Thanks,\nAnnapurna U.\nClahan Technologies",
     )
     return {"subject": subject, "body": polished_body}
@@ -719,8 +787,9 @@ async def compose_mail2_followup(payload: GenericSimpleRequest):
     tech = payload.technology or "training"
     subject = f"Reminder: Details Request - {tech} Requirement"
     body = _spoken(
-        f"Hello {payload.name or 'Trainer'},\n\n"
-        f"Please share the pending details for the {tech} requirement when you can.\n\n"
+        f"Hi {_first_name(payload.name)},\n\n"
+        f"This is a quick reminder to share the pending details for the {tech} requirement.\n\n"
+        "Once we receive them, we'll take your profile forward to the client.\n\n"
         "Thanks,\nAnnapurna U.\nClahan Technologies",
     )
     return {"subject": subject, "body": body}
@@ -729,8 +798,8 @@ async def compose_mail2_followup(payload: GenericSimpleRequest):
 async def compose_trainer_ack(payload: GenericSimpleRequest):
     subject = "Trainer Acknowledgement"
     body = _spoken(
-        f"Hello {payload.name or 'Trainer'},\n\n"
-        "Thanks for sharing your profile, availability, and commercials. We will update you on the next step.\n\n"
+        f"Hi {_first_name(payload.name)},\n\n"
+        "Thanks for sharing your profile, availability, and commercials. We'll share them with the client and update you on the next step.\n\n"
         "Thanks,\nAnnapurna U.\nClahan Technologies",
     )
     return {"subject": subject, "body": body}
@@ -741,7 +810,7 @@ async def compose_send_commercials(payload: GenericSimpleRequest):
     subject = f"Commercials for {payload.technology or 'training'} Requirement"
     body = _spoken(
         f"{_client_time_greeting(payload.client_name or 'Client')}\n\n"
-        "Please find the trainer commercials below.\n\n"
+        "Please find the trainer's commercials below. Let us know if you'd like to proceed, and we'll confirm the trainer.\n\n"
         "Thanks,\nAnnapurna U.\nClahan Technologies",
     )
     return {"subject": subject, "body": body}
@@ -753,7 +822,7 @@ async def compose_client_budget_reply(payload: GenericSimpleRequest, x_internal_
     subject = "Budget received"
     body = _spoken(
         f"{_client_time_greeting(payload.client_name or 'Client')}\n\n"
-        "Thanks for the commercial feedback. We will check it and send a workable option.\n\n"
+        "Thanks for your feedback on the commercials. We'll review it and send you a workable option.\n\n"
         "Thanks and Regards,\nMurali Mohan M\nClahan Technologies",
         "budget payment",
     )
@@ -766,7 +835,7 @@ async def compose_client_budget_ack(payload: GenericSimpleRequest, x_internal_to
     subject = "Budget Acknowledgement"
     body = _spoken(
         f"{_client_time_greeting(payload.client_name or 'Client')}\n\n"
-        "Thanks for confirming the budget. We will match a trainer to it and take the next step.\n\n"
+        "Thanks for confirming the budget. We'll find a suitable trainer within it and share the profile shortly.\n\n"
         "Thanks,\nAnnapurna U.\nClahan Technologies",
     )
     return {"subject": subject, "body": body}
@@ -777,7 +846,7 @@ async def compose_rate_gap_resolution(payload: GenericSimpleRequest):
     subject = "Rate update"
     body = _spoken(
         f"{_client_time_greeting(payload.client_name or 'Client')}\n\n"
-        "We have looked at the rate for this requirement and will send a workable commercial for your review.\n\n"
+        "We've reviewed the rate for this requirement and will send you a workable commercial for your review.\n\n"
         "Thanks and Regards,\nMurali Mohan M\nClahan Technologies",
         "payment",
     )
@@ -807,7 +876,7 @@ async def compose_client_toc_request(payload: GenericSimpleRequest, x_internal_t
     subject = "ToC request"
     body = _spoken(
         f"{_client_time_greeting(payload.client_name or 'Client')}\n\n"
-        "We have asked the trainer for the ToC and will send it once it arrives.\n\n"
+        "We've asked the trainer for the ToC and will send it to you as soon as we receive it.\n\n"
         "Thanks,\nAnnapurna U.\nClahan Technologies",
         "toc",
     )
@@ -818,8 +887,8 @@ async def compose_client_toc_request(payload: GenericSimpleRequest, x_internal_t
 async def compose_trainer_rate_discussion(payload: GenericSimpleRequest):
     subject = "Commercial Discussion"
     body = _spoken(
-        f"Hello {payload.name or 'Trainer'},\n\n"
-        "Thanks for sharing your commercial. Please confirm the rate you can do for this requirement, and we will take it to the client.\n\n"
+        f"Hi {_first_name(payload.name)},\n\n"
+        "Thanks for sharing your commercials. Please confirm the best rate you can offer for this requirement, and we'll take it to the client.\n\n"
         "Thanks,\nAnnapurna U.\nClahan Technologies",
     )
     return {"subject": subject, "body": body}
@@ -830,12 +899,12 @@ async def compose_mail3_slot_booking(payload: GenericSimpleRequest):
     technology = payload.technology or "Training"
     subject = f"Interview Slot Booking - {technology}"
     polished_body = _spoken(
-        f"Hello {payload.name or 'Trainer'},\n\n"
-        "Please share three convenient interview/discussion slots that you are actually available for, "
-        "including the date, time, and time zone.\n"
-        "Example format only; the sample dates and times below are illustrative, not booked appointments. "
-        "Please replace them with your actual availability:\n"
+        f"Hi {_first_name(payload.name)},\n\n"
+        "Please share three slots when you're free for a short discussion with the client, "
+        "with the date, time, and time zone.\n"
+        f"{SLOT_EXAMPLE_LEAD}\n"
         f"{_sample_availability_slots()}\n\n"
+        "Once a slot is confirmed, we'll send you the meeting invite.\n\n"
         "Thanks,\nAnnapurna U.\nClahan Technologies",
     )
     return {"subject": subject, "body": polished_body}
@@ -868,8 +937,9 @@ async def compose_mail5_selection(payload: GenericSimpleRequest):
     tech = payload.technology or "training"
     subject = f"Selection Update - {tech} Requirement"
     body = _spoken(
-        f"Hello {payload.name or 'Trainer'},\n\n"
-        f"The client has selected you for the {tech} requirement. We will send the next steps.\n\n"
+        f"Hi {_first_name(payload.name)},\n\n"
+        f"Good news: the client has selected you for the {tech} requirement.\n\n"
+        "We'll send you the schedule and the next steps shortly.\n\n"
         "Thanks,\nAnnapurna U.\nClahan Technologies",
     )
     return {"subject": subject, "body": body}
@@ -879,8 +949,9 @@ async def compose_mail5_selection(payload: GenericSimpleRequest):
 async def compose_mail5_rejection(payload: GenericSimpleRequest):
     polished_subject = "Update - Application Status"
     polished_body = _spoken(
-        f"Hello {payload.name or 'Trainer'},\n\n"
-        "Thanks for your time. The client has chosen another profile for this requirement. We will write if a closer one comes up.\n\n"
+        f"Hi {_first_name(payload.name)},\n\n"
+        "Thanks for your time. The client has decided to go ahead with another profile for this requirement.\n\n"
+        "We'll reach out when the next suitable requirement comes up.\n\n"
         "Thanks,\nAnnapurna U.\nClahan Technologies",
     )
     return {"subject": polished_subject, "body": polished_body}
@@ -890,8 +961,9 @@ async def compose_mail5_rejection(payload: GenericSimpleRequest):
 async def compose_mail6_toc_request(payload: GenericSimpleRequest):
     polished_subject = "ToC / Course Agenda Request"
     polished_body = _spoken(
-        f"Hello {payload.name or 'Trainer'},\n\n"
-        "Please share the ToC for this training so we can send it to the client.\n\n"
+        f"Hi {_first_name(payload.name)},\n\n"
+        "Please share the ToC for this training, with a day-wise outline of the topics and labs.\n\n"
+        "Once we receive it, we'll review it and send it to the client.\n\n"
         "Thanks,\nAnnapurna U.\nClahan Technologies",
         "toc",
     )
@@ -902,8 +974,9 @@ async def compose_mail6_toc_request(payload: GenericSimpleRequest):
 async def compose_mail7_confirmation(payload: GenericSimpleRequest):
     polished_subject = "Training Confirmation - Next Steps"
     polished_body = _spoken(
-        f"Hello {payload.name or 'Trainer'},\n\n"
-        f"This confirms your engagement for the {payload.technology or 'training'} requirement. We will send the final schedule and joining details.\n\n"
+        f"Hi {_first_name(payload.name)},\n\n"
+        f"This confirms your engagement for the {payload.technology or 'training'} requirement.\n\n"
+        "We'll send you the final schedule and joining details shortly.\n\n"
         "Thanks,\nAnnapurna U.\nClahan Technologies",
     )
     return {"subject": polished_subject, "body": polished_body}

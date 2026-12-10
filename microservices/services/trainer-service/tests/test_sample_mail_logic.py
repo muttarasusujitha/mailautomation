@@ -43,7 +43,7 @@ def test_devops_mail1_states_the_schedule_and_uses_format_placeholders():
     assert "Total sessions: 6 Half-Day Sessions" in body
     assert "Duration per session: 4 Hours" in body
     assert "Total training hours: 24 Hours" in body
-    assert "confirm you can deliver this scope" in body
+    assert "confirm that you can deliver this training" in body
     assert "availability for this schedule" in body
     assert "updated CV" in body
     assert "[Your available date 1], [time], [time zone]" in body

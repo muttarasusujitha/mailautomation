@@ -25,7 +25,7 @@ def _work_paragraph(body: str) -> str:
     for paragraph in body.split("\n\n"):
         text = paragraph.strip()
         lowered = text.lower()
-        if lowered.startswith("looking forward") or lowered.startswith("we look forward"):
+        if text in _CLOSES:
             continue
         if "lab estimate for" in lowered:
             continue
@@ -37,9 +37,10 @@ def _work_paragraph(body: str) -> str:
 
 
 def _close(body: str) -> str:
+    # The closing line is the next-step sentence from the acknowledgment version.
     for paragraph in body.split("\n\n"):
         text = paragraph.strip()
-        if text.startswith("Looking forward") or text.startswith("We look forward"):
+        if text in _CLOSES:
             return text
     return ""
 
@@ -564,7 +565,7 @@ def test_version_one_and_ten_use_the_reference_tone():
     assert "We have noted the topics, the 7-day training duration, Offline mode, and 3 lab hours per day." in not_lab_body
     assert "We will put together the ToC based on the details you provided and share the trainer's CV for your review." in not_lab_body
     assert "lab cost" not in not_lab_body.lower()
-    assert "Looking forward to sending these over to you." in not_lab_body
+    assert "We’ll send these over to you shortly." in not_lab_body
     assert _OLD_ACK_SENTENCE not in not_lab_body
 
     linkedin = {**payload, "requested_details": ["CV", "LinkedIn profile", "ToC"]}

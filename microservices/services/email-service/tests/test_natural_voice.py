@@ -96,7 +96,7 @@ def test_toc_and_lab_cost_is_one_annapurna_reply():
     assert "Greetings of the day" not in reply["body"]
     assert "day-wise ToC" in reply["body"]
     assert "lab-cost estimate" in reply["body"]
-    assert "Both are covered in this one mail." in reply["body"]
+    assert "We've covered both in this email." in reply["body"]
     assert "shortlist" not in reply["body"].lower()
     assert "pipeline" not in reply["body"].lower()
     assert "trainer requirement" not in reply["body"].lower()

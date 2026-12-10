@@ -23,7 +23,7 @@ def test_mail1_shows_client_commercial_and_does_not_offer_the_trainer_share():
     assert "70%" not in body
     assert "Please confirm the offered trainer commercial" not in body
     assert "Please confirm the offered commercials" not in body
-    assert "three convenient interview/discussion slots" in body
+    assert "three slots when you're free for a short discussion" in body
 
 
 def test_secondary_trainer_automation_hides_margin_formula():

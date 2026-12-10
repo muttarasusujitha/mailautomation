@@ -194,12 +194,12 @@ def test_devops_schedule_is_confirmed_and_mail1_states_only_those_facts():
     assert "7:30 PM – 11:30 PM IST" in body
     assert "24 Hours" in body
     assert "Online" in body
-    assert "confirm you can deliver this scope" in body
+    assert "confirm that you can deliver this training" in body
     assert "availability for this schedule" in body
     assert "updated CV" in body
     assert "[Your available date 1]" in body
     assert "[Your available date 3]" in body
-    assert "not the client's dates" in body
+    assert "For example:\n- [Your available date 1]" in body
     assert "01 November 2026" not in body
     assert "03 November 2026" not in body
     assert "05 November 2026" not in body
@@ -210,7 +210,7 @@ def test_devops_schedule_is_confirmed_and_mail1_states_only_those_facts():
     assert "INR" not in body
     stored = _mail1_body(payload, {"resume_text": "A stored SailPoint and DevOps profile."})
     assert "updated CV" not in stored
-    assert "confirm you can deliver this scope" in stored
+    assert "confirm that you can deliver this training" in stored
 
 
 def test_proposal_followup_uses_the_proposal_batch_and_a_commercial_yes_is_not_complete():

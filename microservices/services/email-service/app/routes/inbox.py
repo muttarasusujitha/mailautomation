@@ -3282,7 +3282,7 @@ _ACK_VERSIONS = (
         "mode": "delivery_mode",
         "hours": "lab_hours",
         "order": ("topics", "duration", "mode", "hours"),
-        "close": "We look forward to your thoughts.",
+        "close": "We’ll be in touch shortly with the next update.",
         "cv": "the relevant CV",
         "lines": {
             "both": "We’ll prepare the ToC and lab cost from the details you shared, then send {noun} for your review.",
@@ -3296,44 +3296,44 @@ _ACK_VERSIONS = (
     },
     {
         "shape": "schedule_first",
-        "close": "Looking forward to your thoughts on the draft.",
+        "close": "We’ll get back to you shortly.",
         "cv": "the CV",
     },
     {
         "shape": "documents_first",
-        "close": "We look forward to reading your comments.",
+        "close": "We’ll share the next update with you shortly.",
         "cv": "the CV",
     },
     {
         # Version 4 is retired. "Our team" is not used.
         "retired": True,
-        "close": "Looking forward to your thoughts on the draft.",
+        "close": "We’ll get back to you shortly.",
         "cv": "the CV",
     },
     {
         # Version 5 is retired. "connecting with you again soon" is not used.
         "retired": True,
-        "close": "We look forward to reading your comments.",
+        "close": "We’ll share the next update with you shortly.",
         "cv": "the CV",
     },
     {
         "shape": "topics_cover",
-        "close": "Looking forward to the follow-up once these are with you.",
+        "close": "We’ll come back to you shortly with the next steps.",
         "cv": "the CV",
     },
     {
         "shape": "length_first",
-        "close": "Looking forward to the discussion once you have them.",
+        "close": "You’ll hear from us shortly with the next update.",
         "cv": "the CV",
     },
     {
         "shape": "mode_first",
-        "close": "Looking forward to working from your comments.",
+        "close": "We’ll keep you posted on the next steps.",
         "cv": "the CV",
     },
     {
         "shape": "topics_decide",
-        "close": "We look forward to your feedback.",
+        "close": "We’ll update you shortly.",
         "cv": "the CV",
     },
     {
@@ -3344,7 +3344,7 @@ _ACK_VERSIONS = (
         "mode": "mode",
         "hours": "lab_hours",
         "order": ("topics", "duration", "mode", "hours"),
-        "close": "Looking forward to sending these over to you.",
+        "close": "We’ll send these over to you shortly.",
         "cv": "the trainer's CV",
         "lines": {
             "both": "We will put together the ToC and lab cost based on the details you provided and share {noun} for your review.",
