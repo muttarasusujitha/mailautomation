@@ -14,6 +14,7 @@ from motor.motor_asyncio import AsyncIOMotorDatabase
 from pydantic import BaseModel
 
 from app.config import get_settings
+from app.routes.invoices import InvoiceSendRequest, LabInvoiceRequest, generate_lab_invoice, send_invoice
 from app.travel_supplier import (
     TravelLiveBookingDisabled,
     TravelSupplierConfigurationError,
@@ -25,6 +26,7 @@ from app.travel_supplier import (
     search_amadeus_flights,
     search_amadeus_flights_sandbox,
 )
+from shared.commercial_policy import commercial_breakdown
 from shared.database.service import get_db
 from shared.generation_mode import application_ai_enabled
 
@@ -627,14 +629,67 @@ async def dispatch_offline_bookings(requirement_id: str, db=Depends(get_db)):
     }
 
 
+async def _send_lab_invoice_for_po(db, finance_id: str, approval: Dict[str, Any], payload: FinanceApproveRequest) -> Dict[str, Any]:
+    """Create and send the separate lab invoice of a combined client PO.
+
+    The training invoice is already sent when this runs, so every failure is
+    recorded on the finance item and never undoes the training invoice.
+    """
+    requirement_id = _clean(approval.get("requirement_id"))
+    commercials = approval.get("commercial_breakdown") or {}
+    if not commercials and requirement_id:
+        requirement = await db["requirements"].find_one({"requirement_id": requirement_id}, {"_id": 0}) or {}
+        commercials = commercial_breakdown(requirement) if requirement else {}
+    lab_amount = float(commercials.get("lab_client_amount") or 0)
+    if lab_amount <= 0:
+        return {"lab_invoice_status": "not_applicable"}
+    training_amount = float(commercials.get("training_client_amount") or 0)
+    lab_invoice_id = ""
+    if not requirement_id:
+        # Lab invoices are keyed by requirement_id (the lab_cost_requests key).
+        result = {"lab_invoice_status": "blocked", "lab_invoice_error": "Finance item has no requirement_id; the lab invoice cannot be linked to its lab-cost request"}
+    elif training_amount and payload.total_amount > training_amount + 0.01:
+        result = {"lab_invoice_status": "review_required", "lab_invoice_error": f"Training invoice amount {payload.total_amount:.2f} exceeds the training share {training_amount:.2f}; lab invoice not created to avoid billing the lab twice"}
+    else:
+        try:
+            created = await generate_lab_invoice(
+                requirement_id, LabInvoiceRequest(lab_amount=lab_amount, gst_rate=payload.gst_rate, due_date=payload.due_date), db,
+            )
+            lab_invoice = created["invoice"]
+            lab_invoice_id = lab_invoice["invoice_id"]
+            if _clean(lab_invoice.get("status")).lower() != "sent":
+                # Bill the lab share against the same PO and billing details as the training invoice.
+                await db["invoices"].update_one({"invoice_id": lab_invoice_id}, {"$set": {
+                    "client_name": payload.client_name, "client_email": payload.client_email,
+                    "client_billing_address": payload.billing_address, "client_address": payload.billing_address,
+                    "client_po_number": payload.po_number, "client_po_date": payload.po_date,
+                    "client_gstin": payload.gstin, "payment_terms": payload.payment_terms,
+                    "source_finance_id": finance_id, "trainer_id": _clean(approval.get("trainer_id")),
+                    "updated_at": datetime.utcnow(),
+                }})
+            await send_invoice(lab_invoice_id, InvoiceSendRequest(to_email=payload.client_email), db)
+            result = {"lab_invoice_status": "sent", "lab_invoice_id": lab_invoice_id, "lab_invoice_error": ""}
+        except Exception as exc:
+            logger.exception("Automatic lab invoice failed for finance item %s", finance_id)
+            detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
+            result = {"lab_invoice_status": "failed", "lab_invoice_id": lab_invoice_id, "lab_invoice_error": str(detail)[:500]}
+    await db["finance_approvals"].update_one({"finance_id": finance_id}, {"$set": {**result, "updated_at": datetime.utcnow()}})
+    if requirement_id:
+        await db["requirements"].update_one({"requirement_id": requirement_id}, {"$set": {
+            "lab_invoice_status": result["lab_invoice_status"], "lab_invoice_id": result.get("lab_invoice_id", ""), "updated_at": datetime.utcnow(),
+        }})
+    return result
+
+
 @router.post("/approvals/{finance_id}/approve-send")
 async def approve_and_send_invoice(finance_id: str, payload: FinanceApproveRequest, db: AsyncIOMotorDatabase = Depends(get_db)):
     if payload.total_amount <= 0:
         raise HTTPException(400, "Approved PO amount must be greater than zero")
     # Atomically claim the approval before creating documents or sending mail.
-    # A duplicate click can therefore never create two invoices.
+    # A duplicate click can therefore never create two invoices. Items whose
+    # automatic processing was blocked or failed are released here as well.
     claimed = await db["finance_approvals"].update_one(
-        {"finance_id": finance_id, "request_type": {"$ne": "trainer_po"}, "status": "pending_human_approval"},
+        {"finance_id": finance_id, "request_type": {"$ne": "trainer_po"}, "status": {"$in": ["pending_human_approval", "automation_blocked", "automation_failed"]}},
         {"$set": {"status": "processing_invoice", "updated_at": datetime.utcnow()}},
     )
     if not claimed.modified_count:
@@ -699,5 +754,10 @@ async def approve_and_send_invoice(finance_id: str, payload: FinanceApproveReque
     email_id = _clean((mail.json() or {}).get("email_id"))
     await db["invoices"].update_one({"invoice_id": invoice_id}, {"$set": {"status": "sent", "sent_to": payload.client_email, "email_id": email_id, "sent_at": datetime.utcnow()}})
     await db["finance_approvals"].update_one({"finance_id": finance_id}, {"$set": {"status": "invoice_sent", "po_id": po_id, "invoice_id": invoice_id, "email_id": email_id, "sent_to": payload.client_email, "reviewed_at": datetime.utcnow(), "updated_at": datetime.utcnow()}})
+    try:
+        lab_result = await _send_lab_invoice_for_po(db, finance_id, approval, payload)
+    except Exception as exc:
+        logger.exception("Lab invoice status could not be recorded for finance item %s", finance_id)
+        lab_result = {"lab_invoice_status": "failed", "lab_invoice_error": str(exc)[:500]}
     await _mark_batch_confirmed_and_pipeline_complete(db, approval)
-    return {"success": True, "finance_id": finance_id, "po_id": po_id, "invoice_id": invoice_id, "email_id": email_id, "sent_to": payload.client_email, "status": "invoice_sent", "batch_confirmed": True, "pipeline_status": "completed"}
+    return {"success": True, "finance_id": finance_id, "po_id": po_id, "invoice_id": invoice_id, "email_id": email_id, "sent_to": payload.client_email, "status": "invoice_sent", "batch_confirmed": True, "pipeline_status": "completed", **lab_result}

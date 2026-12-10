@@ -18,13 +18,16 @@ function clientNameFor(item = {}, fields = item.extracted_po_fields || {}) {
 
 function formFor(item = {}) {
   const fields = item.extracted_po_fields || {}
+  const commercials = item.commercial_breakdown || {}
+  // A combined PO bills the training share here; the lab share is invoiced separately.
+  const trainingShare = Number(commercials.lab_client_amount) > 0 ? commercials.training_client_amount : 0
   return {
     ...emptyForm,
     client_name: clientNameFor(item, fields),
     client_email: item.client_email || '',
     po_number: fields.po_number || '',
     po_date: fields.po_date || '',
-    total_amount: fields.total_amount || '',
+    total_amount: trainingShare || fields.total_amount || '',
     gst_rate: fields.gst_rate || '',
     billing_address: fields.billing_address || '',
     gstin: fields.gstin || '',
@@ -33,6 +36,9 @@ function formFor(item = {}) {
     description: fields.description || (item.requirement_id ? `Training services for ${item.requirement_id}` : emptyForm.description),
   }
 }
+
+const invoiceApprovalStatuses = ['pending_human_approval', 'automation_blocked', 'automation_failed']
+const trainerPoApprovalStatuses = ['pending_human_approval', 'trainer_po_send_failed']
 
 function approvalStatusLabel(status = '') {
   if (status === 'invoice_sent') return 'Email accepted; inbox delivery unconfirmed'
@@ -197,22 +203,23 @@ export default function FinanceApprovals() {
             {fields.missing_fields?.length > 0 && <span className="block mt-1">Needs review: {fields.missing_fields.join(', ').replaceAll('_', ' ')}</span>}
           </div>}
           {selected.attachment_names?.length > 0 && <p className="text-xs text-slate-500">Attachments: {selected.attachment_names.join(', ')}</p>}
+          {selected.lab_invoice_status && selected.lab_invoice_status !== 'not_applicable' && <p className={clsx('text-xs', selected.lab_invoice_status === 'sent' ? 'text-emerald-700' : 'text-red-700')}>Lab invoice: {selected.lab_invoice_status.replaceAll('_', ' ')}{selected.lab_invoice_id ? ` · ${selected.lab_invoice_id}` : ''}{selected.lab_invoice_error ? ` · ${selected.lab_invoice_error}` : ''}</p>}
           {!['trainer_po', 'offline_coordination', 'travel_booking'].includes(selected.request_type) && <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {input('client_name', 'Client name')}{input('client_email', 'Client email', 'email')}{input('po_number', 'PO number')}{input('po_date', 'PO date')}{input('total_amount', 'PO total amount', 'number')}{input('gst_rate', 'GST rate %', 'number')}{input('gstin', 'Client GSTIN')}{input('payment_terms', 'Payment terms')}{input('due_date', 'Invoice due date')}
+            {input('client_name', 'Client name')}{input('client_email', 'Client email', 'email')}{input('po_number', 'PO number')}{input('po_date', 'PO date')}{input('total_amount', Number(selected.commercial_breakdown?.lab_client_amount) > 0 ? 'Training invoice amount' : 'PO total amount', 'number')}{input('gst_rate', 'GST rate %', 'number')}{input('gstin', 'Client GSTIN')}{input('payment_terms', 'Payment terms')}{input('due_date', 'Invoice due date')}
             <label className="space-y-1 sm:col-span-2 lg:col-span-3"><span className="text-xs font-bold uppercase tracking-wide text-slate-500">Billing address</span><textarea rows={2} value={form.billing_address} onChange={event => update('billing_address', event.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-blue-400" /></label>
             <label className="space-y-1 sm:col-span-2 lg:col-span-3"><span className="text-xs font-bold uppercase tracking-wide text-slate-500">Invoice description</span><input value={form.description} onChange={event => update('description', event.target.value)} className="h-10 w-full rounded-lg border border-slate-200 px-3 text-sm outline-none focus:border-blue-400" /></label>
           </div>}
           <div className="flex flex-wrap justify-end gap-2 border-t border-slate-100 pt-4">
             {!['offline_coordination', 'travel_booking'].includes(selected.request_type) && <button type="button" onClick={reject} disabled={!!busy || selected.status !== 'pending_human_approval'} className="btn-secondary text-sm"><XCircle className="h-4 w-4" /> Reject</button>}
             {selected.request_type === 'trainer_po'
-              ? <button type="button" onClick={approveTrainerPO} disabled={!!busy || selected.status !== 'pending_human_approval'} className="btn-primary text-sm">{busy === 'approve' ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />} Approve and send trainer PO</button>
+              ? <button type="button" onClick={approveTrainerPO} disabled={!!busy || !trainerPoApprovalStatuses.includes(selected.status)} className="btn-primary text-sm">{busy === 'approve' ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />} Approve and send trainer PO</button>
               : selected.request_type === 'offline_coordination'
                 ? <button type="button" onClick={completeOfflineCoordination} disabled={!!busy} className="btn-primary text-sm">{busy === 'complete' ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />} Complete coordination and request client PO</button>
                 : selected.request_type === 'travel_booking'
                   ? selected.status === 'pending_human_approval'
                     ? <button type="button" onClick={approveTravelBooking} disabled={!!busy} className="btn-primary text-sm">{busy === 'approve-booking' ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />} Approve finance review</button>
                     : null
-                : <button type="button" onClick={approve} disabled={!!busy || selected.status !== 'pending_human_approval'} className="btn-primary text-sm">{busy === 'approve' ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />} Approve and send invoice</button>}
+                : <button type="button" onClick={approve} disabled={!!busy || !invoiceApprovalStatuses.includes(selected.status)} className="btn-primary text-sm">{busy === 'approve' ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />} Approve and send invoice</button>}
           </div>
         </section>}
       </div>
