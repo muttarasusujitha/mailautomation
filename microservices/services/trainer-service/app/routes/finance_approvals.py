@@ -681,6 +681,28 @@ async def _send_lab_invoice_for_po(db, finance_id: str, approval: Dict[str, Any]
     return result
 
 
+# Finance items whose client invoice may be (re)sent. approved_invoice_send_failed
+# is retryable because the retry reuses the same invoice and idempotency key.
+INVOICE_SENDABLE_STATUSES = ("pending_human_approval", "automation_blocked", "automation_failed", "approved_invoice_send_failed")
+
+
+async def _finance_document_ids(db, finance_id: str, approval: Dict[str, Any]):
+    """PO and invoice IDs already tied to this finance item, or new ones for a first send."""
+    po_id = _clean(approval.get("po_id"))
+    invoice_id = _clean(approval.get("invoice_id"))
+    if not invoice_id:
+        # The training invoice only; the PO's lab invoice has invoice_kind "lab".
+        existing = await db["invoices"].find_one(
+            {"source_finance_id": finance_id, "invoice_kind": {"$ne": "lab"}}, {"_id": 0, "invoice_id": 1, "po_id": 1},
+        ) or {}
+        invoice_id = _clean(existing.get("invoice_id"))
+        po_id = po_id or _clean(existing.get("po_id"))
+    if not po_id:
+        existing_po = await db["purchase_orders"].find_one({"source_finance_id": finance_id}, {"_id": 0, "po_id": 1}) or {}
+        po_id = _clean(existing_po.get("po_id"))
+    return (po_id or f"PO-{uuid.uuid4().hex[:10].upper()}", invoice_id or f"INV-{uuid.uuid4().hex[:10].upper()}")
+
+
 @router.post("/approvals/{finance_id}/approve-send")
 async def approve_and_send_invoice(finance_id: str, payload: FinanceApproveRequest, db: AsyncIOMotorDatabase = Depends(get_db)):
     if payload.total_amount <= 0:
@@ -689,14 +711,17 @@ async def approve_and_send_invoice(finance_id: str, payload: FinanceApproveReque
     # A duplicate click can therefore never create two invoices. Items whose
     # automatic processing was blocked or failed are released here as well.
     claimed = await db["finance_approvals"].update_one(
-        {"finance_id": finance_id, "request_type": {"$ne": "trainer_po"}, "status": {"$in": ["pending_human_approval", "automation_blocked", "automation_failed"]}},
+        {"finance_id": finance_id, "request_type": {"$ne": "trainer_po"}, "status": {"$in": list(INVOICE_SENDABLE_STATUSES)}},
         {"$set": {"status": "processing_invoice", "updated_at": datetime.utcnow()}},
     )
     if not claimed.modified_count:
         raise HTTPException(404, "Pending finance approval not found")
     approval = await db["finance_approvals"].find_one({"finance_id": finance_id}, {"_id": 0}) or {}
     now = datetime.utcnow()
-    po_id, invoice_id = f"PO-{uuid.uuid4().hex[:10].upper()}", f"INV-{uuid.uuid4().hex[:10].upper()}"
+    # A retry reuses this finance item's PO and invoice numbers. The email
+    # idempotency key below is built from the invoice ID, so an invoice that was
+    # delivered before a timeout is reported as already sent, never sent twice.
+    po_id, invoice_id = await _finance_document_ids(db, finance_id, approval)
     item = {"description": payload.description, "quantity": 1, "rate": payload.total_amount, "amount": payload.total_amount}
     gst_amount = round(payload.total_amount * payload.gst_rate / 100, 2)
     grand_total = round(payload.total_amount + gst_amount, 2)
@@ -704,8 +729,14 @@ async def approve_and_send_invoice(finance_id: str, payload: FinanceApproveReque
     linked_trainer_id = _clean(approval.get("trainer_id"))
     po = {"po_id": po_id, "po_number": payload.po_number, "client_po_number": payload.po_number, "client_po_date": payload.po_date, "client_name": payload.client_name, "client_email": payload.client_email, "client_billing_address": payload.billing_address, "client_gstin": payload.gstin, "total_amount": payload.total_amount, "gst_rate": payload.gst_rate, "payment_terms": payload.payment_terms, "items": [item], "status": "approved", "source_finance_id": finance_id, "requirement_id": linked_requirement_id, "trainer_id": linked_trainer_id, "created_at": now, "updated_at": now}
     invoice = {"invoice_id": invoice_id, "invoice_number": invoice_id, "po_id": po_id, "client_name": payload.client_name, "client_email": payload.client_email, "client_billing_address": payload.billing_address, "client_address": payload.billing_address, "client_po_number": payload.po_number, "client_po_date": payload.po_date, "client_gstin": payload.gstin, "total_amount": payload.total_amount, "gst_rate": payload.gst_rate, "payment_terms": payload.payment_terms, "items": [item], "invoice_date": now.strftime("%d-%m-%Y"), "issue_date": now.strftime("%d-%m-%Y"), "due_date": payload.due_date, "commercials": {"subtotal": payload.total_amount, "gst_rate": payload.gst_rate, "gst_amount": gst_amount, "grand_total": grand_total}, "balance_due": grand_total, "status": "draft", "source_finance_id": finance_id, "requirement_id": linked_requirement_id, "trainer_id": linked_trainer_id, "created_at": now, "updated_at": now}
-    await db["purchase_orders"].insert_one(po)
-    await db["invoices"].insert_one(invoice)
+    # One PO and one invoice document per finance item, including the draft
+    # email-service saved for it and any earlier attempt.
+    po_created = po.pop("created_at")
+    invoice_created = invoice.pop("created_at")
+    # Keyed by ID: the lab invoice of the same PO also carries source_finance_id.
+    await db["purchase_orders"].update_one({"po_id": po_id}, {"$set": po, "$setOnInsert": {"created_at": po_created}}, upsert=True)
+    await db["invoices"].update_one({"invoice_id": invoice_id}, {"$set": invoice, "$setOnInsert": {"created_at": invoice_created}}, upsert=True)
+    po["created_at"], invoice["created_at"] = po_created, invoice_created
     doc_url, email_url = settings.DOCUMENT_SERVICE_URL.rstrip("/"), settings.EMAIL_SERVICE_URL.rstrip("/")
     try:
         async with httpx.AsyncClient(timeout=60) as client:

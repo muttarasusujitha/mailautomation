@@ -37,7 +37,9 @@ function formFor(item = {}) {
   }
 }
 
-const invoiceApprovalStatuses = ['pending_human_approval', 'automation_blocked', 'automation_failed']
+// approved_invoice_send_failed can be retried: the server reuses the same invoice, so a
+// delivered invoice is never sent twice.
+const invoiceApprovalStatuses = ['pending_human_approval', 'automation_blocked', 'automation_failed', 'approved_invoice_send_failed']
 const trainerPoApprovalStatuses = ['pending_human_approval', 'trainer_po_send_failed']
 
 function approvalStatusLabel(status = '') {

@@ -15258,8 +15258,11 @@ async def _process_client_requirement_email(
             and not extracted_po.get("placeholder_fields")
             and not commercial_split_error
         ):
+            # The training invoice only; the PO's separate lab invoice also
+            # carries source_finance_id and must not be overwritten here.
+            training_invoice_query = {"source_finance_id": finance_id, "invoice_kind": {"$ne": "lab"}}
             existing_invoice = await db["invoices"].find_one(
-                {"source_finance_id": finance_id}, {"_id": 0, "invoice_id": 1, "po_id": 1},
+                training_invoice_query, {"_id": 0, "invoice_id": 1, "po_id": 1},
             ) or {}
             po_id = existing_invoice.get("po_id") or f"PO-{uuid.uuid4().hex[:10].upper()}"
             invoice_id = existing_invoice.get("invoice_id") or f"INV-{uuid.uuid4().hex[:10].upper()}"
@@ -15295,7 +15298,7 @@ async def _process_client_requirement_email(
                 "requirement_id": email_doc.get("requirement_id") or "", "updated_at": now,
             }
             await db["purchase_orders"].update_one({"source_finance_id": finance_id}, {"$set": draft_po, "$setOnInsert": {"created_at": now}}, upsert=True)
-            await db["invoices"].update_one({"source_finance_id": finance_id}, {"$set": draft_invoice, "$setOnInsert": {"created_at": now}}, upsert=True)
+            await db["invoices"].update_one(training_invoice_query, {"$set": draft_invoice, "$setOnInsert": {"created_at": now}}, upsert=True)
             await db["finance_approvals"].update_one(
                 {"finance_id": finance_id},
                 {"$set": {"po_id": po_id, "invoice_id": invoice_id, "invoice_status": "draft", "status": "pending_human_approval", "updated_at": now}},

@@ -198,3 +198,58 @@ def test_trainer_po_retry_after_send_failure(monkeypatch):
     assert db["finance_approvals"].rows[0]["status"] == "trainer_po_sent"
     assert db["purchase_orders"].rows[0]["total_amount"] == 70000
     assert sent[0]["idempotency_key"] == "trainer-po:FIN-T"
+
+
+def test_retry_after_failed_send_reuses_the_invoice_and_never_sends_twice(monkeypatch):
+    # The first attempt delivered the mail but timed out before recording it.
+    delivered = {}
+
+    def handle(request):
+        if "/documents/" in request.url.path:
+            return httpx.Response(200, content=b"%PDF-test")
+        body = json.loads(request.content)
+        key = body["idempotency_key"]
+        if key in delivered:
+            return httpx.Response(200, json={"success": True, "email_id": delivered[key], "already_sent": True})
+        delivered[key] = f"MAIL-{len(delivered) + 1}"
+        if body["mail_type"] == "finance_invoice" and len(delivered) == 1:
+            raise httpx.ReadTimeout("email-service did not answer in time", request=request)
+        return httpx.Response(200, json={"success": True, "email_id": delivered[key]})
+
+    original = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: original(transport=httpx.MockTransport(handle), **kwargs))
+    db = client_po_db()
+
+    with pytest.raises(HTTPException):
+        asyncio.run(finance.approve_and_send_invoice("FIN-1", po_payload(), db))
+    first = db["finance_approvals"].rows[0]
+    assert first["status"] == "approved_invoice_send_failed"
+
+    result = asyncio.run(finance.approve_and_send_invoice("FIN-1", po_payload(), db))
+
+    assert result["status"] == "invoice_sent"
+    assert result["invoice_id"] == first["invoice_id"]
+    training = invoices_of(db)
+    assert len(training) == 1 and training[0]["status"] == "sent"
+    assert len(db["purchase_orders"].rows) == 1
+    # One training invoice key was used for both attempts, so the client got it once.
+    assert [key for key in delivered if key.startswith("finance-invoice:")] == [
+        f"finance-invoice:{first['invoice_id']}:client@example.com"]
+
+
+def test_first_send_reuses_the_draft_invoice_saved_for_the_po(monkeypatch):
+    mail_transport(monkeypatch)
+    db = client_po_db()
+    db["finance_approvals"].rows[0].update(po_id="PO-DRAFT", invoice_id="INV-DRAFT")
+    db["invoices"].rows.append({"invoice_id": "INV-DRAFT", "po_id": "PO-DRAFT", "source_finance_id": "FIN-1", "status": "draft"})
+    db["purchase_orders"].rows.append({"po_id": "PO-DRAFT", "source_finance_id": "FIN-1", "status": "draft"})
+
+    result = asyncio.run(finance.approve_and_send_invoice("FIN-1", po_payload(), db))
+
+    assert result["invoice_id"] == "INV-DRAFT" and result["po_id"] == "PO-DRAFT"
+    [training] = invoices_of(db)
+    assert training["invoice_id"] == "INV-DRAFT" and training["status"] == "sent"
+    assert len(db["purchase_orders"].rows) == 1
+    # The lab invoice is a separate document and is not overwritten.
+    [lab] = invoices_of(db, "lab")
+    assert lab["invoice_id"] != "INV-DRAFT"
