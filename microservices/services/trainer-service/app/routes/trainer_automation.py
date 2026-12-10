@@ -1,6 +1,7 @@
 """Trainer automation pipeline — tick, send single mail, status."""
 import logging
 import math
+import os
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
@@ -22,12 +23,82 @@ EMAIL_SVC = settings.EMAIL_SERVICE_URL.rstrip("/")
 NOTIF_SVC = settings.NOTIFICATION_SERVICE_URL.rstrip("/")
 
 PIPELINE_STAGES = ["mail1", "mail1_reminder", "mail2", "mail3", "mail4", "mail5_ok", "mail5_no", "mail6_toc", "mail7_confirm"]
+# Mail types this page may send. "first" is the legacy name of Mail 1.
+SENDABLE_MAIL_TYPES = set(PIPELINE_STAGES) | {"first", "mail2_followup"}
+STAGE_ALIASES = {"first": "mail1"}
+# Possible next stages after each stage; the first entry is the suggestion.
+# Mail 5 is a selection decision, and the pipeline ends after a rejection.
+NEXT_STAGES: Dict[str, List[str]] = {
+    "none": ["mail1"],
+    "mail1": ["mail2", "mail1_reminder"],
+    "mail1_reminder": ["mail2"],
+    "mail2": ["mail3", "mail2_followup"],
+    "mail2_followup": ["mail3"],
+    "mail3": ["mail4"],
+    "mail4": ["mail5_ok", "mail5_no"],
+    "mail5_ok": ["mail6_toc"],
+    "mail5_no": [],
+    "mail6_toc": ["mail7_confirm"],
+    "mail7_confirm": [],
+}
 MIN_TRAINER_DAY_RATE_VISIBLE = 10000
 DEFAULT_TRAINER_SHARE = 0.70
 
 
 def _clean_text(value: Any) -> str:
     return str(value or "").strip()
+
+
+def _canonical_mail_type(mail_type: Any) -> str:
+    value = _clean_text(mail_type).lower()
+    return STAGE_ALIASES.get(value, value)
+
+
+def _send_idempotency_key(mail_type: str, requirement_id: str, scope_hint: str, trainer_ref: str) -> str:
+    """One key per trainer + requirement + mail type.
+
+    Mail 1 keeps the Shortlist format (trainer-mail1:<requirement>:<trainer>)
+    so the two pages cannot both send it.  Without a requirement the domain
+    stands in for it, so a request for another technology is still delivered.
+    """
+    scope = _clean_text(requirement_id)
+    if not scope:
+        slug = re.sub(r"[^a-z0-9]+", "-", _clean_text(scope_hint).lower()).strip("-")
+        scope = f"no-requirement:{slug or 'general'}"
+    return f"trainer-{_canonical_mail_type(mail_type)}:{scope}:{_clean_text(trainer_ref)}"
+
+
+def _email_service_result(response: httpx.Response) -> Dict[str, Any]:
+    """Parse an email-service reply without turning a delivered mail into an error."""
+    try:
+        data = response.json() if response.content else {}
+    except ValueError:
+        data = {}
+    return data if isinstance(data, dict) else {}
+
+
+def _raise_unless_delivered(response: httpx.Response) -> Dict[str, Any]:
+    result = _email_service_result(response)
+    if response.status_code >= 400:
+        detail = result.get("detail") if isinstance(result.get("detail"), (str, dict)) else ""
+        raise HTTPException(502, detail or "Email delivery failed")
+    if result.get("already_in_progress") and not result.get("success"):
+        # The same mail is being sent by another request; retrying with the
+        # same key is safe and will report the final result.
+        raise HTTPException(409, "This email is already being sent. Check again shortly.")
+    return result
+
+
+def _sender_signature() -> str:
+    """Signature from the service's FROM_NAME / FROM_EMAIL settings."""
+    def configured(name: str) -> str:
+        return _clean_text(getattr(settings, name, None) or getattr(settings, name.lower(), None) or os.getenv(name))
+
+    lines = ["Regards,", configured("FROM_NAME") or "Clahan Technologies"]
+    from_email = configured("FROM_EMAIL")
+    if from_email:
+        lines.append(from_email)
+    return "\n".join(lines)
 
 
 def _is_proposal_requirement(requirement: Dict[str, Any]) -> bool:
@@ -322,12 +393,18 @@ class SendAutomationMailRequest(BaseModel):
     contact_phone: Optional[str] = ""
     contact_email: Optional[str] = ""
     message: Optional[str] = ""
-    smtp_config: Optional[Dict[str, Any]] = None
+    # No smtp_config: a browser-supplied SMTP account/host is never forwarded.
+    # email-service sends with its own configured account.
 
 
 class PipelineTickRequest(BaseModel):
     requirement_id: Optional[str] = ""
     force_stage: Optional[str] = None
+
+
+class ResumeRequest(BaseModel):
+    domain: Optional[str] = ""
+    requirement_id: Optional[str] = ""
 
 
 @router.get("/{trainer_id}/automation-status")
@@ -369,6 +446,10 @@ async def send_automation_mail(
     db: AsyncIOMotorDatabase = Depends(get_db),
 ):
     """Send a specific pipeline stage email to a trainer."""
+    mail_type = _clean_text(payload.mail_type).lower()
+    if mail_type not in SENDABLE_MAIL_TYPES:
+        raise HTTPException(422, f"Unknown mail_type '{payload.mail_type}'. Allowed: {', '.join(sorted(SENDABLE_MAIL_TYPES))}")
+    payload.mail_type = mail_type
     trainer = await db["trainers"].find_one(_trainer_lookup(trainer_id)) or {}
     public_trainer_id = _public_trainer_id(trainer, trainer_id)
     email = payload.trainer_email or trainer.get("email", "")
@@ -411,43 +492,47 @@ async def send_automation_mail(
             body = _clean_confirmed_mail1_body(name, requirement, technology)
         body = _replace_trainer_mail1_commercial(body, requirement)
 
+    send_payload = {
+        "to": email, "subject": subject, "body": body,
+        "mail_type": payload.mail_type, "trainer_id": public_trainer_id,
+        "trainer_name": name,
+        "requirement_id": payload.requirement_id,
+        "idempotency_key": _send_idempotency_key(
+            payload.mail_type, payload.requirement_id, payload.domain or payload.technology, public_trainer_id,
+        ),
+    }
+    if payload.mail_type in ("mail1", "first"):
+        scope_attachments = _trainer_scope_attachments(requirement)
+        if scope_attachments:
+            send_payload["attachments"] = scope_attachments
     try:
         async with httpx.AsyncClient(timeout=30) as client:
-            send_payload = {
-                "to": email, "subject": subject, "body": body,
-                "mail_type": payload.mail_type, "trainer_id": public_trainer_id,
-                "trainer_name": name,
-                "requirement_id": payload.requirement_id,
-                "smtp_config": payload.smtp_config,
-            }
-            if payload.mail_type in ("mail1", "first"):
-                scope_attachments = _trainer_scope_attachments(requirement)
-                if scope_attachments:
-                    send_payload["attachments"] = scope_attachments
-            if payload.mail_type in ("mail1", "first") and payload.requirement_id:
-                send_payload["idempotency_key"] = f"trainer-mail1:{payload.requirement_id}:{public_trainer_id or email.lower()}"
             r = await client.post(f"{EMAIL_SVC}/api/v1/email/send", json=send_payload)
-        success = r.status_code < 400
-        result = r.json() if r.content else {}
-    except Exception as exc:
-        raise HTTPException(502, str(exc)) from exc
+    except httpx.HTTPError as exc:
+        # The idempotency key makes a retry of this request safe.
+        raise HTTPException(502, f"Email service unreachable: {exc}") from exc
+    result = _raise_unless_delivered(r)
 
-    if not success:
-        raise HTTPException(502, "Email delivery failed")
-
-    # Update shortlist stage
+    # The mail is delivered from here on; a bookkeeping failure must not be
+    # reported as a failed send (that would invite a manual re-send).
     if payload.requirement_id:
-        now = datetime.utcnow()
-        await db["shortlists"].update_one(
-            {"requirement_id": payload.requirement_id, "top_trainers.trainer_id": public_trainer_id},
-            {"$set": {
-                "top_trainers.$.pipeline_status": payload.mail_type,
-                "top_trainers.$.last_mail_type": payload.mail_type,
-                "top_trainers.$.last_mailed_at": now,
-            }},
-        )
+        try:
+            now = datetime.utcnow()
+            await db["shortlists"].update_one(
+                {"requirement_id": payload.requirement_id, "top_trainers.trainer_id": public_trainer_id},
+                {"$set": {
+                    "top_trainers.$.pipeline_status": payload.mail_type,
+                    "top_trainers.$.last_mail_type": payload.mail_type,
+                    "top_trainers.$.last_mailed_at": now,
+                }},
+            )
+        except Exception:
+            logger.exception("Shortlist stage update failed after %s was sent to %s", payload.mail_type, public_trainer_id)
 
-    return {"success": True, "trainer_id": public_trainer_id, "mail_type": payload.mail_type, "sent_to": email}
+    return {
+        "success": True, "trainer_id": public_trainer_id, "mail_type": payload.mail_type, "sent_to": email,
+        "email_id": result.get("email_id"), "already_sent": bool(result.get("already_sent")),
+    }
 
 
 @router.post("/{trainer_id}/automation-pipeline/tick")
@@ -456,66 +541,101 @@ async def automation_pipeline_tick(
     payload: PipelineTickRequest,
     db: AsyncIOMotorDatabase = Depends(get_db),
 ):
-    """Advance a trainer to the next pipeline stage."""
+    """Report the trainer's current stage and the suggested next mail.
+
+    This sends nothing: mails from this page go out only through
+    /send-automation-mail with a reviewed body.
+    """
+    if payload.force_stage and _clean_text(payload.force_stage).lower() not in SENDABLE_MAIL_TYPES:
+        raise HTTPException(422, f"Unknown force_stage '{payload.force_stage}'")
     trainer = await db["trainers"].find_one(_trainer_lookup(trainer_id)) or {}
     if not trainer:
         raise HTTPException(404, "Trainer not found")
     public_trainer_id = _public_trainer_id(trainer, trainer_id)
 
-    # Find current stage from email logs
+    # Only delivered pipeline mails count. Other mail types (resume requests,
+    # client replies) and failed sends must not move or reset the pipeline.
     latest_log = await db["email_logs"].find_one(
-        {"trainer_id": public_trainer_id, "requirement_id": payload.requirement_id or {"$exists": True}},
+        {
+            "trainer_id": public_trainer_id,
+            "requirement_id": payload.requirement_id or {"$exists": True},
+            "mail_type": {"$in": sorted(SENDABLE_MAIL_TYPES)},
+            "status": {"$ne": "failed"},
+        },
         {"_id": 0, "mail_type": 1},
         sort=[("created_at", -1)],
     )
-    current_stage = (latest_log or {}).get("mail_type") or "none"
+    current_stage = _canonical_mail_type((latest_log or {}).get("mail_type")) or "none"
+    if current_stage not in NEXT_STAGES:
+        raise HTTPException(409, f"Unknown pipeline stage '{current_stage}' in the email log; not advancing")
     if payload.force_stage:
-        next_stage = payload.force_stage
+        next_options = [_clean_text(payload.force_stage).lower()]
     else:
-        try:
-            idx = PIPELINE_STAGES.index(current_stage)
-            next_stage = PIPELINE_STAGES[idx + 1] if idx + 1 < len(PIPELINE_STAGES) else current_stage
-        except ValueError:
-            next_stage = PIPELINE_STAGES[0]
+        next_options = list(NEXT_STAGES[current_stage])
+    next_stage = next_options[0] if next_options else None
 
     return {
         "success": True,
         "trainer_id": public_trainer_id,
         "current_stage": current_stage,
         "next_stage": next_stage,
-        "message": f"Ready to send {next_stage}. Call /send-automation-mail with mail_type={next_stage}",
+        "next_options": next_options,
+        "done": next_stage is None,
+        "sent_next": False,
+        "message": (
+            f"Next: {next_stage}. Review the email body and send it with mail_type={next_stage}."
+            if next_stage else f"Pipeline finished at {current_stage}."
+        ),
     }
 
 
 @router.post("/{trainer_id}/request-resume")
 async def request_resume(
     trainer_id: str,
+    payload: Optional[ResumeRequest] = None,
     requirement_id: Optional[str] = None,
     db: AsyncIOMotorDatabase = Depends(get_db),
 ):
-    """Send a resume request email to a trainer."""
+    """Send a resume request email to a trainer for the requested domain."""
+    payload = payload or ResumeRequest()
     trainer = await db["trainers"].find_one(_trainer_lookup(trainer_id)) or {}
     public_trainer_id = _public_trainer_id(trainer, trainer_id)
     email = trainer.get("email", "")
     name = trainer.get("name", "Trainer")
+    requirement_id = _clean_text(payload.requirement_id or requirement_id)
+    domain = _clean_text(
+        payload.domain
+        or trainer.get("primary_category")
+        or trainer.get("technology_category")
+        or trainer.get("domain")
+    )
 
     if not email:
         raise HTTPException(400, "Trainer email not found")
 
+    assignment = f"a {domain} training assignment" if domain else "a training assignment"
     body = (
         f"Dear {name},\n\n"
-        "We came across your profile and would like to consider you for a training assignment.\n\n"
-        "Could you please share your updated trainer profile/resume at your earliest convenience?\n\n"
-        "Regards,\nClahan Technologies\nsujithaofficial585@gmail.com"
+        f"We came across your profile and would like to consider you for {assignment}.\n\n"
+        f"Could you please share your updated trainer profile/resume"
+        f"{f' highlighting your {domain} experience' if domain else ''} at your earliest convenience?\n\n"
+        f"{_sender_signature()}"
     )
+    subject = f"Profile / Resume Request - {domain}" if domain else "Profile / Resume Request"
+    send_payload = {
+        "to": email, "subject": subject,
+        "body": body, "mail_type": "resume_request",
+        "trainer_id": public_trainer_id, "trainer_name": name, "requirement_id": requirement_id,
+        "idempotency_key": _send_idempotency_key("resume_request", requirement_id, domain, public_trainer_id),
+    }
     try:
         async with httpx.AsyncClient(timeout=30) as client:
-            await client.post(f"{EMAIL_SVC}/api/v1/email/send", json={
-                "to": email, "subject": "Profile / Resume Request - Clahan Technologies",
-                "body": body, "mail_type": "resume_request",
-                "trainer_id": public_trainer_id, "requirement_id": requirement_id or "",
-            })
-    except Exception as exc:
-        raise HTTPException(502, str(exc)) from exc
+            r = await client.post(f"{EMAIL_SVC}/api/v1/email/send", json=send_payload)
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, f"Email service unreachable: {exc}") from exc
+    result = _raise_unless_delivered(r)
 
-    return {"success": True, "trainer_id": public_trainer_id, "sent_to": email}
+    return {
+        "success": True, "trainer_id": public_trainer_id, "sent_to": email, "domain": domain,
+        "email_id": result.get("email_id"), "already_sent": bool(result.get("already_sent")),
+    }

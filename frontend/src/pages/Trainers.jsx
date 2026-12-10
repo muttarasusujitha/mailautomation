@@ -1333,8 +1333,6 @@ export default function Trainers() {
   const [resumeRequestDomain, setResumeRequestDomain] = useState('')
   const [requestingResumeId, setRequestingResumeId] = useState('')
   const [automationMailTrainer, setAutomationMailTrainer] = useState(null)
-  const [automationMode, setAutomationMode] = useState('manual')
-  const [automationPollingTrainerId, setAutomationPollingTrainerId] = useState('')
   const [automationForm, setAutomationForm] = useState({
     mail_type: 'mail1',
     domain: '',
@@ -1421,27 +1419,6 @@ export default function Trainers() {
     load(page)
     return () => listRequestGate.current.cancel()
   }, [load, page])
-
-  useEffect(() => {
-    if (!automationPollingTrainerId || !selectedTrainer || trainerRecordId(selectedTrainer) !== automationPollingTrainerId) return undefined
-    const tick = async () => {
-      try {
-        const res = await tickTrainerAutomationPipeline(automationPollingTrainerId, {
-          domain: selectedTrainer.last_automation_mail_domain || selectedTrainer.primary_category || selectedTrainer.domain || 'Training',
-          client_email: selectedTrainer.last_automation_client_email || selectedTrainer.client_email || '',
-          client_name: selectedTrainer.last_automation_client_name || selectedTrainer.client_name || '',
-        })
-        applyUpdatedTrainer(res.data.trainer)
-        if (res.data.sent_next) {
-          toast.success(`${res.data.next_mail_type || 'Next mail'} sent automatically`)
-        }
-      } catch {
-        // Keep the visible pipeline usable even if a background poll fails once.
-      }
-    }
-    const interval = setInterval(tick, 15000)
-    return () => clearInterval(interval)
-  }, [automationPollingTrainerId, selectedTrainer])
 
   const updateFinderFilter = (setter) => (event) => {
     setter(event.target.value)
@@ -1564,7 +1541,9 @@ export default function Trainers() {
         setTrainers(prev => prev.map(item => trainerRecordId(item) === trainerRecordId(updated) ? updated : item))
         setSelectedTrainer(current => trainerRecordId(current) === trainerRecordId(updated) ? updated : current)
       }
-      toast.success(`Resume request sent to ${resumeRequestTrainer.name || 'trainer'}`)
+      toast.success(res.data?.already_sent
+        ? `A ${wantedDomain} resume request was already sent to ${resumeRequestTrainer.name || 'trainer'}`
+        : `Resume request sent to ${resumeRequestTrainer.name || 'trainer'}`)
       setResumeRequestTrainer(null)
       setResumeRequestDomain('')
     } catch (error) {
@@ -1577,7 +1556,6 @@ export default function Trainers() {
   const closeAutomationMail = () => {
     if (sendingAutomationId) return
     setAutomationMailTrainer(null)
-    setAutomationMode('manual')
     setAutomationForm({
       mail_type: 'mail1',
       domain: '',
@@ -1603,53 +1581,33 @@ export default function Trainers() {
     setAutomationForm(prev => ({ ...prev, [field]: value }))
   }
 
-  const applyUpdatedTrainer = (updated) => {
-    const updatedId = trainerRecordId(updated)
-    if (!updatedId) return
-    setTrainers(prev => prev.map(item => trainerRecordId(item) === updatedId ? updated : item))
-    setSelectedTrainer(current => trainerRecordId(current) === updatedId ? updated : current)
-  }
-
-  const startAutomationPipeline = async (trainer, overrides = {}) => {
+  // The tick endpoint only reports the next stage; it never sends. Open the
+  // send dialog on that stage so the mail goes out with a reviewed body.
+  const startAutomationPipeline = async (trainer) => {
     if (!trainer?.email) {
       toast.error('Trainer email is required to start automation')
       return
     }
-    const clientEmail = overrides.client_email || trainer.last_automation_client_email || trainer.client_email || ''
-    if (!clientEmail) {
-      const defaultDomain = trainer.primary_category || trainer.technology_category || trainer.domain || ''
-      setAutomationMode('auto_start')
-      setAutomationMailTrainer(trainer)
-      setAutomationForm(prev => ({
-        ...prev,
-        mail_type: 'mail1',
-        domain: defaultDomain || 'Training',
-        client_name: trainer.last_automation_client_name || trainer.client_name || '',
-        client_email: '',
-      }))
-      toast.error('Add client email once, then automation will start')
-      return
-    }
-
     const trainerId = trainerRecordId(trainer)
     setSendingAutomationId(trainerId)
     try {
-      const res = await tickTrainerAutomationPipeline(trainerId, {
-        ...automationForm,
-        ...overrides,
-        domain: overrides.domain || automationForm.domain || trainer.last_automation_mail_domain || trainer.primary_category || trainer.domain || 'Training',
-        client_email: clientEmail,
-        client_name: overrides.client_name || trainer.last_automation_client_name || trainer.client_name || '',
-      })
-      applyUpdatedTrainer(res.data.trainer)
-      if (res.data.sent_next) {
-        toast.success(`${res.data.next_mail_type || 'Next mail'} sent automatically`)
-      } else {
-        toast.success(`Automation checked: ${res.data.reason || 'waiting for reply'}`)
+      const res = await tickTrainerAutomationPipeline(trainerId, {})
+      const currentStage = res.data?.current_stage || 'none'
+      const nextStage = res.data?.next_stage
+      if (!nextStage) {
+        toast.success(`Pipeline finished at ${currentStage}`)
+        return
       }
-      setAutomationPollingTrainerId(trainerId)
+      const knownStage = PIPELINE_MAIL_TEMPLATES.some(item => item.value === nextStage)
+      setAutomationMailTrainer(trainer)
+      setAutomationForm(prev => ({
+        ...prev,
+        mail_type: knownStage ? nextStage : prev.mail_type,
+        domain: prev.domain || trainer.primary_category || trainer.technology_category || trainer.domain || 'Training',
+      }))
+      toast.success(`Last sent: ${currentStage === 'none' ? 'nothing yet' : currentStage}. Next: ${nextStage}. Write the email and send it.`)
     } catch (error) {
-      toast.error(error.response?.data?.detail || error.message || 'Could not start automation')
+      toast.error(error.message || 'Could not check the automation stage')
     } finally {
       setSendingAutomationId('')
     }
@@ -1657,18 +1615,9 @@ export default function Trainers() {
 
   const handleSendAutomationMail = async () => {
     if (!automationMailTrainer) return
-    if (automationMode === 'auto_start') {
-      if (!automationForm.client_email.trim()) {
-        toast.error('Client email is required to start automation')
-        return
-      }
-      await startAutomationPipeline(automationMailTrainer, {
-        ...automationForm,
-        client_email: automationForm.client_email.trim(),
-        client_name: automationForm.client_name.trim(),
-      })
-      setAutomationMailTrainer(null)
-      setAutomationMode('manual')
+    const body = automationForm.message.trim()
+    if (!body) {
+      toast.error('Write the email body to send')
       return
     }
     const trainerId = trainerRecordId(automationMailTrainer)
@@ -1676,14 +1625,13 @@ export default function Trainers() {
     try {
       const res = await sendTrainerAutomationMail(trainerId, {
         ...automationForm,
+        body,
+        message: '',
         domain: automationForm.domain.trim() || automationMailTrainer.primary_category || automationMailTrainer.domain || 'Training',
       })
-      const updated = res.data.trainer
-      if (updated?.trainer_id) {
-        setTrainers(prev => prev.map(item => item.trainer_id === updated.trainer_id ? updated : item))
-        setSelectedTrainer(current => current?.trainer_id === updated.trainer_id ? updated : current)
-      }
-      toast.success(`Automation mail sent to ${automationMailTrainer.name || 'trainer'}`)
+      toast.success(res.data?.already_sent
+        ? `This ${automationForm.mail_type} was already sent to ${automationMailTrainer.name || 'trainer'}`
+        : `Automation mail sent to ${automationMailTrainer.name || 'trainer'}`)
       setAutomationMailTrainer(null)
       setAutomationForm({
         mail_type: 'mail1',
@@ -1752,11 +1700,9 @@ export default function Trainers() {
           <div className="bg-white rounded-2xl shadow-card-lg p-6 max-w-lg w-full max-h-[90vh] overflow-y-auto animate-slide-up">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <h3 className="font-bold text-slate-900">{automationMode === 'auto_start' ? 'Start Automation' : 'Send Automation Mail'}</h3>
+                <h3 className="font-bold text-slate-900">Send Automation Mail</h3>
                 <p className="text-sm text-slate-500 mt-1">
-                  {automationMode === 'auto_start'
-                    ? <>Add client details once. Mail 1 starts automatically for <strong>{automationMailTrainer.name || 'Trainer'}</strong>.</>
-                    : <>Send one trainer pipeline template only to <strong>{automationMailTrainer.name || 'Trainer'}</strong>.</>}
+                  Send one reviewed pipeline mail to <strong>{automationMailTrainer.name || 'Trainer'}</strong>. The body below is sent as written.
                 </p>
               </div>
               <button onClick={closeAutomationMail} className="p-2 rounded-lg hover:bg-slate-100" aria-label="Close automation mail">
@@ -1770,7 +1716,6 @@ export default function Trainers() {
                   className="input"
                   value={automationForm.mail_type}
                   onChange={e => handleAutomationFormChange('mail_type', e.target.value)}
-                  disabled={automationMode === 'auto_start'}
                 >
                   {PIPELINE_MAIL_TEMPLATES.map(item => (
                     <option key={item.value} value={item.value}>{item.label}</option>
@@ -1928,12 +1873,12 @@ export default function Trainers() {
                 </>
               )}
               <div className="sm:col-span-2">
-                <label className="label">Optional note</label>
+                <label className="label">Email body</label>
                 <textarea
                   className="input min-h-24 resize-y"
                   value={automationForm.message}
                   onChange={e => handleAutomationFormChange('message', e.target.value)}
-                  placeholder="Optional custom note to add before the automated message"
+                  placeholder="Write the full email to the trainer, including greeting and sign-off"
                 />
               </div>
               <div className="sm:col-span-2 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">
@@ -1946,7 +1891,7 @@ export default function Trainers() {
             <div className="mt-5 flex gap-3">
               <button onClick={handleSendAutomationMail} disabled={!!sendingAutomationId} className="btn-primary flex-1 justify-center disabled:opacity-60">
                 {sendingAutomationId ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-                {automationMode === 'auto_start' ? 'Start Automation' : 'Send Automation Mail'}
+                Send Automation Mail
               </button>
               <button onClick={closeAutomationMail} disabled={!!sendingAutomationId} className="btn-secondary">
                 Cancel
