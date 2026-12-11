@@ -393,20 +393,13 @@ function backendAuthoritativeStage(trainer, req) {
 function HiringDoneStamp({ requirement, trainerName }) {
   const domain = requirement?.technology_needed || 'This Domain'
   return (
-    <div className="pointer-events-none fixed inset-0 z-30 flex items-center justify-center px-6">
-      <div className="absolute right-6 top-24 rounded-full border border-emerald-300 bg-emerald-50/95 px-4 py-2 text-sm font-black uppercase tracking-wide text-emerald-800 shadow-lg">
-        Domain Closed
+    <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-emerald-900">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <span className="text-sm font-bold">Trainer selected for {domain}</span>
+        {trainerName && <span className="text-sm font-semibold">· {trainerName}</span>}
+        <span className="ml-auto rounded-full bg-white px-2.5 py-1 text-xs font-bold text-emerald-800 ring-1 ring-emerald-200">Outreach closed</span>
       </div>
-      <div className="select-none translate-x-10 rounded-2xl border-[5px] border-emerald-600/40 bg-white/55 px-8 py-4 text-center text-emerald-800/35 shadow-[0_0_0_8px_rgba(16,185,129,0.10)] backdrop-blur-[1px] md:translate-x-24 md:px-12 md:py-5">
-        <p className="text-4xl font-black uppercase tracking-[0.18em] md:text-6xl">Hiring Done</p>
-        <p className="mt-1.5 text-sm font-black uppercase tracking-[0.2em] text-emerald-900/45 md:text-lg">No More Outreach</p>
-        <p className="mt-1.5 text-base font-extrabold uppercase tracking-[0.14em] md:text-xl">{domain}</p>
-        {trainerName && (
-          <p className="mt-1.5 text-xs font-bold uppercase tracking-[0.12em] md:text-sm">
-            Selected: {trainerName}
-          </p>
-        )}
-      </div>
+      <p className="mt-1 text-xs text-emerald-800">Continue this trainer’s PO, travel, and invoice steps below.</p>
     </div>
   )
 }
@@ -2017,6 +2010,14 @@ function StepBar({ stage, trainer }) {
   const isRejected = stage === 'rejected'
   const isDone     = stage === 'invoice_sent'
 
+  if (stage === 'stopped_selected') {
+    return (
+      <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-600">
+        Outreach steps are closed for this trainer because another trainer was selected.
+      </div>
+    )
+  }
+
   return (
     <div className="flex items-center gap-0 mt-2 flex-wrap">
       {steps.map((s, i) => {
@@ -2254,6 +2255,23 @@ function OfflineTravelAgent({ trainer, req }) {
 }
 
 function PipelineProgressSummary({ stage, req, trainer }) {
+  if (stage === 'stopped_selected') {
+    const selectedName = req?.selected_trainer_name
+    return (
+      <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <p className="text-xs font-bold uppercase tracking-wide text-slate-500">Trainer pipeline closed</p>
+            <p className="mt-1 text-sm font-semibold text-slate-800">
+              {selectedName ? `${selectedName} was selected for this requirement.` : 'Another trainer was selected for this requirement.'}
+            </p>
+          </div>
+          <span className="rounded-full bg-white px-3 py-1 text-xs font-bold text-slate-600 ring-1 ring-slate-200">Closed</span>
+        </div>
+      </div>
+    )
+  }
+
   const postTrainingStages = ['po_requested', 'client_po_received', 'invoice_generated', 'invoice_sent']
   const afterTraining = postTrainingStages.includes(stage)
   const doneStages = {
@@ -2967,7 +2985,7 @@ function TrainerCard({ trainer, rank, state, req, onStatusUpdate, onRequirementP
               </div>
             )}
 
-            <StepBar stage={stage} trainer={trainer} />
+            {stage !== 'stopped_selected' && <StepBar stage={stage} trainer={trainer} />}
             <PipelineProgressSummary stage={stage} req={req} trainer={trainer} />
             <InterviewRescheduleStatus trainer={trainer} />
             <TrainerRequirementReview trainer={trainer} req={req} />
