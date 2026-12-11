@@ -28,14 +28,19 @@ def _public_doc(doc: Optional[dict]) -> Optional[dict]:
     if "_id" in public:
         public["_id"] = str(public["_id"])
         public.setdefault("id", public["_id"])
-    pipeline_page = _clean(public.get("pipeline_page")).lower()
-    if pipeline_page == "shortlist":
+    # The classifier/manual form sets batch_flow explicitly.  Treat that as
+    # authoritative; pipeline_page is a routing cache and may be stale on
+    # records created before the two fields were kept in sync.
+    flow_value = _clean(
+        public.get("batch_flow") or public.get("batch_type") or public.get("requirement_type")
+    ).lower()
+    if "proposal" in flow_value:
         public["batch_flow"] = "proposal"
         public["batch_type"] = "proposal"
         public["requirement_type"] = "proposal_batch"
         public["pipeline_target"] = "shortlist"
         public["pipeline_page"] = "shortlist"
-    elif pipeline_page == "shortlist1":
+    elif "confirmed" in flow_value:
         public["batch_flow"] = "confirmed"
         public["batch_type"] = "confirmed"
         public["requirement_type"] = "confirmed_batch"
@@ -48,33 +53,19 @@ def _public_doc(doc: Optional[dict]) -> Optional[dict]:
         public["pipeline_target"] = "shortlist"
         public["pipeline_page"] = "shortlist"
     else:
-        flow_value = _clean(
-            public.get("batch_flow") or public.get("batch_type") or public.get("requirement_type")
-        ).lower()
-        if "proposal" in flow_value:
+        pipeline_page = _clean(public.get("pipeline_page") or public.get("pipeline_target")).lower()
+        if pipeline_page == "shortlist":
             public["batch_flow"] = "proposal"
             public["batch_type"] = "proposal"
             public["requirement_type"] = "proposal_batch"
             public["pipeline_target"] = "shortlist"
             public["pipeline_page"] = "shortlist"
-        elif "confirmed" in flow_value:
+        elif pipeline_page == "shortlist1":
             public["batch_flow"] = "confirmed"
             public["batch_type"] = "confirmed"
             public["requirement_type"] = "confirmed_batch"
             public["pipeline_target"] = "shortlist1"
             public["pipeline_page"] = "shortlist1"
-        else:
-            pipeline_target = _clean(public.get("pipeline_target")).lower()
-            if pipeline_target == "shortlist":
-                public["batch_flow"] = "proposal"
-                public["batch_type"] = "proposal"
-                public["requirement_type"] = "proposal_batch"
-                public["pipeline_page"] = "shortlist"
-            elif pipeline_target == "shortlist1":
-                public["batch_flow"] = "confirmed"
-                public["batch_type"] = "confirmed"
-                public["requirement_type"] = "confirmed_batch"
-                public["pipeline_page"] = "shortlist1"
     return public
 
 
@@ -102,9 +93,14 @@ def _has_explicit_proposal_intent(data: Dict[str, Any]) -> bool:
         "purchase order", "purchase order no", "po no", "po number",
     )):
         return False
+    # Avoid treating ordinary confirmed-batch requests for a proposed ToC or
+    # trainer CV as proposal enquiries. Only explicit commercial/proposal
+    # language is strong enough to classify a batch without a flow value.
     return any(signal in intent for signal in (
-        "proposal", "trainer options", "suitable trainer", "share profiles",
-        "trainer profile", "trainer profiles", "quotation", "quote",
+        "proposal batch", "proposal requirement", "request for proposal",
+        "prepare a proposal", "share a proposal", "send a proposal",
+        "quotation", "request a quote", "share a quote", "send a quote",
+        "trainer options", "suitable trainer",
     ))
 
 
@@ -816,11 +812,10 @@ def _normalise_requirement_payload(payload: Dict[str, Any], existing: Optional[D
         data["pipeline_target"] = "linkedin_pipeline"
         data["pipeline_page"] = "linkedin-pipeline"
     else:
-        batch_raw = " ".join(
-            _clean(data.get(field)).lower()
-            for field in ("batch_flow", "batch_type", "requirement_type", "training_status")
-            if _clean(data.get(field))
-        )
+        batch_raw = _clean(
+            data.get("batch_flow") or data.get("batch_type")
+            or data.get("requirement_type") or data.get("training_status")
+        ).lower()
         pipeline_raw = " ".join(
             _clean(data.get(field)).lower()
             for field in ("pipeline_target", "pipeline_page")
@@ -837,12 +832,17 @@ def _normalise_requirement_payload(payload: Dict[str, Any], existing: Optional[D
                 "budget_min", "budget_max", "budget_range", "commercial", "commercials",
             )
         )
-        if _has_explicit_proposal_intent(data):
-            batch_flow = "proposal"
+        # An explicit flow is supplied by either the client email classifier or
+        # the manual batch-flow selector. Preserve it over stale routing fields
+        # and incidental words such as "proposed ToC" in a confirmed request.
+        if "linkedin" in batch_raw:
+            batch_flow = "linkedin"
         elif "proposal" in batch_raw:
             batch_flow = "proposal"
         elif "confirmed" in batch_raw:
             batch_flow = "confirmed"
+        elif _has_explicit_proposal_intent(data):
+            batch_flow = "proposal"
         elif "shortlist1" in pipeline_raw:
             batch_flow = "confirmed"
         elif "shortlist" in pipeline_raw:

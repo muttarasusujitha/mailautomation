@@ -19,7 +19,7 @@ const SKILLS_PRESETS = {
 
 
 function batchFlowType(req = {}) {
-  const raw = String(req.pipeline_target || req.pipeline_page || req.batch_flow || req.batch_type || req.requirement_type || req.training_status || req.source || req.metadata?.source || '').toLowerCase()
+  const raw = String(req.batch_flow || req.batch_type || req.requirement_type || req.pipeline_page || req.pipeline_target || req.training_status || req.source || req.metadata?.source || '').toLowerCase()
   if (raw.includes('linkedin')) return 'linkedin'
   if (raw.includes('proposal')) return 'proposal'
   return 'confirmed'
