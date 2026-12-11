@@ -222,7 +222,7 @@ def test_client_logistics_reply_forwards_booking_pdf_and_confirmed_maps_link(mon
     assert whatsapp.await_args.kwargs["phone"] == "+919876543210"
     assert client_map in whatsapp.await_args.kwargs["body"]
     assert "train-ticket.pdf" in whatsapp.await_args.kwargs["body"]
-    saved = database["shortlists"].updated[1]["$set"]
+    saved = database["shortlists"].updated[0][1]["$set"]
     assert saved["top_trainers.$.post_interview_logistics.trainer_whatsapp_status"] == "sent"
 
 
