@@ -730,7 +730,7 @@ export default function Requirements() {
                 onChange={e => setForm(f => ({ ...f, client_email: e.target.value }))} />
             </div>
             <div className="field-module">
-              <label className="label">Client Contact / HR Name</label>
+              <label className="label">Client Contact Name</label>
               <input className="input" placeholder="e.g. Priya Sharma"
                 value={form.client_name}
                 onChange={e => setForm(f => ({ ...f, client_name: e.target.value }))} />
