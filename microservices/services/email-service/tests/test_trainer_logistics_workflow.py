@@ -180,7 +180,9 @@ def test_incomplete_client_reply_is_held_for_confirmation(monkeypatch):
 
 def test_client_logistics_reply_forwards_booking_pdf_and_confirmed_maps_link(monkeypatch):
     database = _Database()
+    database["shortlists"].document["top_trainers"][0]["phone"] = "+919876543210"
     delivered = {}
+    whatsapp = AsyncMock(return_value={"success": True, "status": "sent", "whatsapp_id": "WA-001"})
 
     async def body(*args, **kwargs):
         return kwargs["reference_body"], "template"
@@ -195,6 +197,7 @@ def test_client_logistics_reply_forwards_booking_pdf_and_confirmed_maps_link(mon
     monkeypatch.setattr(inbox, "_client_pipeline_email_body", body)
     monkeypatch.setattr(inbox, "_load_admin_settings", settings)
     monkeypatch.setattr(inbox, "send_email_async", send)
+    monkeypatch.setattr(inbox, "_send_offline_logistics_whatsapp", whatsapp)
     ticket = b"%PDF-ticket"
     client_map = "https://www.google.com/maps/search/?api=1&query=42%20Main%20Road"
     result = asyncio.run(inbox._relay_client_logistics_answer(database, {
@@ -215,6 +218,12 @@ def test_client_logistics_reply_forwards_booking_pdf_and_confirmed_maps_link(mon
     assert result["venue_address"] == "42 Main Road, Bengaluru"
     assert result["venue_maps_url"] == client_map
     assert result["map_pin_confirmed"] is True
+    assert result["whatsapp"] == {"success": True, "status": "sent", "whatsapp_id": "WA-001"}
+    assert whatsapp.await_args.kwargs["phone"] == "+919876543210"
+    assert client_map in whatsapp.await_args.kwargs["body"]
+    assert "train-ticket.pdf" in whatsapp.await_args.kwargs["body"]
+    saved = database["shortlists"].updated[0][1]["$set"]
+    assert saved["top_trainers.$.post_interview_logistics.trainer_whatsapp_status"] == "sent"
 
 
 def test_unrelated_client_email_is_not_relayed_as_logistics_answer(monkeypatch):

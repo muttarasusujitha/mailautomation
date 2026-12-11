@@ -1076,6 +1076,14 @@ def _has_explicit_proposal_intent(requirement: Dict[str, Any]) -> bool:
 
 
 def _is_proposal_requirement(requirement: Dict[str, Any]) -> bool:
+    # A present pipeline_page is the list membership source. When it is
+    # absent, preserve explicit batch flow and client intent before using the
+    # legacy pipeline_target fallback.
+    page = _clean(requirement.get("pipeline_page")).lower().strip("/")
+    if page in {"shortlist", "shortlist1"}:
+        return page == "shortlist"
+    if page in {"linkedin-pipeline", "linkedin_pipeline"}:
+        return False
     if _has_explicit_proposal_intent(requirement):
         return True
     flow_value = _clean(
@@ -1087,7 +1095,7 @@ def _is_proposal_requirement(requirement: Dict[str, Any]) -> bool:
         return True
     if "confirmed" in flow_value:
         return False
-    target = _clean(requirement.get("pipeline_target") or requirement.get("pipeline_page")).lower().strip("/")
+    target = _clean(requirement.get("pipeline_target")).lower().strip("/")
     if target in {"shortlist", "shortlist1"}:
         return target == "shortlist"
     # Explicit workflow classification is authoritative.  Client prose such
@@ -2942,6 +2950,19 @@ async def _build_toc(requirement: Dict[str, Any], trainer: Dict[str, Any], db: A
         if not toc_data:
             return None
         toc_data = dict(toc_data)
+        pipeline_page = _clean(requirement.get("pipeline_page")).lower()
+        pipeline_target = _clean(requirement.get("pipeline_target")).lower()
+        batch_flow = _clean(
+            requirement.get("batch_flow") or requirement.get("batch_type") or requirement.get("requirement_type")
+        ).lower()
+        if pipeline_page == "shortlist1" or (
+            pipeline_page not in {"shortlist", "linkedin-pipeline", "linkedin_pipeline"}
+            and not _is_proposal_requirement(requirement)
+            and ("confirmed" in batch_flow or (not batch_flow and pipeline_target == "shortlist1"))
+        ):
+            # Override older saved ToCs as well as newly generated ones at the
+            # confirmed client handoff boundary.
+            toc_data["excel_layout"] = "confirmed_batch"
         quality = toc_data.get("quality") or {}
         evaluation = quality.get("content_evaluation") or {}
         if (
@@ -3635,7 +3656,12 @@ def _workflow_summary(doc: Dict[str, Any]) -> Dict[str, Any]:
         for t in trainers
     ):
         status, current_stage = "in_progress", "trainer_selected"
-    elif "interview_scheduled" in stages:
+    elif any(
+        _clean(trainer.get("pipeline_status") or trainer.get("status")).lower()
+        in {"interview_scheduled", "interview_completed"}
+        and trainer in delivered
+        for trainer in trainers
+    ):
         status, current_stage = "in_progress", "interview_link_sent"
     elif delivered:
         status, current_stage = "in_progress", "client_handoff_sent"

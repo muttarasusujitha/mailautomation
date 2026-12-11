@@ -28,38 +28,53 @@ def _public_doc(doc: Optional[dict]) -> Optional[dict]:
     if "_id" in public:
         public["_id"] = str(public["_id"])
         public.setdefault("id", public["_id"])
-    if _has_explicit_proposal_intent(public):
+    pipeline_page = _clean(public.get("pipeline_page")).lower()
+    if pipeline_page == "shortlist":
         public["batch_flow"] = "proposal"
         public["batch_type"] = "proposal"
         public["requirement_type"] = "proposal_batch"
         public["pipeline_target"] = "shortlist"
         public["pipeline_page"] = "shortlist"
-        return public
-    flow_value = _clean(
-        public.get("batch_flow") or public.get("batch_type") or public.get("requirement_type")
-    ).lower()
-    if "proposal" in flow_value:
-        public["batch_flow"] = "proposal"
-        public["batch_type"] = "proposal"
-        public["requirement_type"] = "proposal_batch"
-        public["pipeline_target"] = "shortlist"
-        public["pipeline_page"] = "shortlist"
-    elif "confirmed" in flow_value:
+    elif pipeline_page == "shortlist1":
         public["batch_flow"] = "confirmed"
         public["batch_type"] = "confirmed"
         public["requirement_type"] = "confirmed_batch"
         public["pipeline_target"] = "shortlist1"
         public["pipeline_page"] = "shortlist1"
+    elif _has_explicit_proposal_intent(public):
+        public["batch_flow"] = "proposal"
+        public["batch_type"] = "proposal"
+        public["requirement_type"] = "proposal_batch"
+        public["pipeline_target"] = "shortlist"
+        public["pipeline_page"] = "shortlist"
     else:
-        pipeline_page = _clean(public.get("pipeline_page") or public.get("pipeline_target")).lower()
-        if pipeline_page == "shortlist":
+        flow_value = _clean(
+            public.get("batch_flow") or public.get("batch_type") or public.get("requirement_type")
+        ).lower()
+        if "proposal" in flow_value:
             public["batch_flow"] = "proposal"
             public["batch_type"] = "proposal"
             public["requirement_type"] = "proposal_batch"
-        elif pipeline_page == "shortlist1":
+            public["pipeline_target"] = "shortlist"
+            public["pipeline_page"] = "shortlist"
+        elif "confirmed" in flow_value:
             public["batch_flow"] = "confirmed"
             public["batch_type"] = "confirmed"
             public["requirement_type"] = "confirmed_batch"
+            public["pipeline_target"] = "shortlist1"
+            public["pipeline_page"] = "shortlist1"
+        else:
+            pipeline_target = _clean(public.get("pipeline_target")).lower()
+            if pipeline_target == "shortlist":
+                public["batch_flow"] = "proposal"
+                public["batch_type"] = "proposal"
+                public["requirement_type"] = "proposal_batch"
+                public["pipeline_page"] = "shortlist"
+            elif pipeline_target == "shortlist1":
+                public["batch_flow"] = "confirmed"
+                public["batch_type"] = "confirmed"
+                public["requirement_type"] = "confirmed_batch"
+                public["pipeline_page"] = "shortlist1"
     return public
 
 

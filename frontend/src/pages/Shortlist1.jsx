@@ -11,7 +11,7 @@ import {
   Sparkles, Bot, Trash2
 } from 'lucide-react'
 import clsx from 'clsx'
-import { isClientHandoffDelivered, pipelineStepComplete } from '../utils/handoffStatus'
+import { enforceHandoffBeforeInterview, isClientHandoffDelivered, pipelineStepComplete } from '../utils/handoffStatus'
 import { useLiveShortlist } from '../utils/useLiveShortlist'
 import { formatRequirementSchedule } from '../utils/requirementDates'
 import ClientHandoffReview from '../components/ClientHandoffReview'
@@ -28,15 +28,22 @@ function money(v) {
 }
 
 function requirementFlowType(req = {}) {
+  // Match the API query, which groups records using pipeline_page. Older records
+  // can retain a contradictory pipeline_target value.
+  const explicitPage = String(req.pipeline_page || '').trim().toLowerCase()
+  if (explicitPage === 'shortlist') return 'proposal'
+  if (explicitPage === 'shortlist1') return 'confirmed'
+  if (explicitPage === 'linkedin-pipeline' || explicitPage === 'linkedin_pipeline') return 'linkedin'
+
   const raw = String(req.batch_flow || req.batch_type || req.requirement_type || req.training_status || req.source || req.metadata?.source || '').toLowerCase()
   if (raw.includes('linkedin')) return 'linkedin'
   if (raw.includes('proposal')) return 'proposal'
   if (raw.includes('confirmed')) return 'confirmed'
 
-  const explicitTarget = String(req.pipeline_target || req.pipeline_page || '').trim().toLowerCase()
-  if (explicitTarget === 'shortlist') return 'proposal'
-  if (explicitTarget === 'shortlist1') return 'confirmed'
-  if (explicitTarget === 'linkedin-pipeline' || explicitTarget === 'linkedin_pipeline') return 'linkedin'
+  const fallbackTarget = String(req.pipeline_target || '').trim().toLowerCase()
+  if (fallbackTarget === 'shortlist') return 'proposal'
+  if (fallbackTarget === 'shortlist1') return 'confirmed'
+  if (fallbackTarget === 'linkedin-pipeline' || fallbackTarget === 'linkedin_pipeline') return 'linkedin'
 
   const text = [
     req.title,
@@ -459,7 +466,7 @@ function backendAuthoritativeStage(trainer, req) {
     return 'selected'
   }
   if (trainer?.interview_completed === true || trainerStage === 'interview_completed') {
-    return 'interview_completed'
+    return enforceHandoffBeforeInterview('interview_completed', trainer)
   }
   if (commercialStage && ['training_confirmed', 'po_requested', 'client_po_received', 'invoice_generated', 'invoice_draft_sent_for_review', 'invoice_sent'].includes(trainerStage)) {
     return commercialStage
@@ -480,17 +487,14 @@ function backendAuthoritativeStage(trainer, req) {
     hasScheduledInterview &&
     !['rejected', 'declined', 'interview_reschedule_requested', 'reschedule_waiting_trainer', 'interview_completed'].includes(trainerStageName) &&
     !['selected', 'toc_requested', 'toc_received_pending', 'training_confirmed', 'po_requested', 'client_po_received', 'invoice_generated', 'invoice_draft_sent_for_review', 'invoice_sent'].includes(trainerStageName)
-  ) return 'interview_scheduled'
+  ) return enforceHandoffBeforeInterview('interview_scheduled', trainer)
   // Handoff delivery is stronger evidence than a stale/replayed trainer
   // reply status.  The inbox can reprocess a Gmail thread after sending the
   // client-slots email, so keep the visual pipeline at client handoff.
-  if (String(req?.interview_status || '').trim().toLowerCase() === 'completed') {
-    return 'interview_completed'
-  }
   if (trainer?.client_slots_sent || String(trainer?.slot_status || '').toLowerCase() === 'sent_to_client') {
     return 'slot_booked'
   }
-  return trainerStage
+  return enforceHandoffBeforeInterview(trainerStage, trainer)
 }
 
 function HiringDoneStamp({ requirement, trainerName }) {
@@ -2647,7 +2651,8 @@ function OfflineTravelAgent({ trainer, req }) {
       {saved.client_confirmed_maps_url && <a href={saved.client_confirmed_maps_url} target="_blank" rel="noreferrer" className="mt-2 inline-flex rounded-lg border border-emerald-200 bg-white px-3 py-2 text-xs font-semibold text-emerald-800">Open client-confirmed Google Maps pin</a>}
       {saved.forwarded_booking_documents?.length > 0 && <p className="mt-2 rounded-lg bg-emerald-50 p-2 text-xs text-emerald-800">Booking PDFs shared with trainer: {saved.forwarded_booking_documents.join(', ')}</p>}
       <div className={`mt-3 rounded-xl border p-3 ${finalPackageReady ? 'border-emerald-200 bg-emerald-50' : 'border-amber-200 bg-white'}`}>
-        <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-xs font-bold text-slate-900">Final travel package checklist</p><span className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${saved.final_package_ready || finalPackageReady && saved.status !== 'client_details_forward_failed' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'}`}>{saved.final_package_ready ? 'Sent to selected trainer' : saved.status === 'client_details_forward_failed' ? 'Trainer email failed — retry needed' : finalPackageReady ? 'Required details complete' : 'On hold — awaiting client confirmation'}</span></div>
+        <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-xs font-bold text-slate-900">Final travel package checklist</p><span className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${saved.final_package_ready || finalPackageReady && saved.status !== 'client_details_forward_failed' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'}`}>{saved.final_package_ready ? 'Email sent to selected trainer' : saved.status === 'client_details_forward_failed' ? 'Trainer email failed — retry needed' : finalPackageReady ? 'Required details complete' : 'On hold — awaiting client confirmation'}</span></div>
+        {saved.final_package_ready && <p className={`mt-2 text-xs font-semibold ${saved.trainer_whatsapp_status === 'sent' || saved.trainer_whatsapp_status === 'success' ? 'text-emerald-800' : 'text-amber-800'}`}>WhatsApp: {saved.trainer_whatsapp_status === 'sent' || saved.trainer_whatsapp_status === 'success' ? 'provider confirmed sent' : saved.trainer_whatsapp_status === 'missing_phone' ? 'not sent — trainer WhatsApp number is missing' : saved.trainer_whatsapp_status ? `not confirmed (${String(saved.trainer_whatsapp_status).replaceAll('_', ' ')})` : 'not recorded'}{saved.trainer_whatsapp_error ? ` — ${saved.trainer_whatsapp_error}` : ''}</p>}
         <ul className="mt-2 grid gap-1.5 sm:grid-cols-2">{finalPackageChecklist.map(item => <li key={item.label} className="flex items-start gap-2 text-xs text-slate-700"><span className={`font-bold ${item.done ? 'text-emerald-700' : item.optional ? 'text-slate-400' : 'text-amber-700'}`}>{item.done ? '✓' : item.optional ? '○' : '○'}</span><span>{item.label}{item.optional && !item.done ? ' — optional until booked' : ''}</span></li>)}</ul>
         <p className="mt-2 text-[11px] text-slate-600">The app holds the final trainer handoff until the client confirms the address, exact pin, and travel/stay terms. Booking PDFs are included when available.</p>
       </div>
@@ -2675,10 +2680,10 @@ function PipelineProgressSummary({ stage, req, trainer }) {
   const postTrainingStages = ['po_requested', 'client_po_received', 'invoice_generated', 'invoice_draft_sent_for_review', 'invoice_sent']
   const afterTraining = postTrainingStages.includes(stage)
   const doneStages = {
-    mail1: afterTraining || ['mail1_sent', 'waiting_reply1', 'mail1_replied', 'details_requested', 'details_received', 'waiting_reply2', 'slot_booked', 'interview_scheduled', 'selected', 'toc_requested', 'toc_received_pending', 'training_confirmed'].includes(stage),
-    mail2: afterTraining || ['details_requested', 'details_received', 'waiting_reply2', 'slot_booked', 'interview_scheduled', 'selected', 'toc_requested', 'toc_received_pending', 'training_confirmed'].includes(stage),
-    mail3: afterTraining || ['slot_booked', 'interview_scheduled', 'selected', 'toc_requested', 'toc_received_pending', 'training_confirmed'].includes(stage),
-    mail4: afterTraining || ['interview_scheduled', 'selected', 'toc_requested', 'toc_received_pending', 'training_confirmed'].includes(stage),
+    mail1: afterTraining || ['mail1_sent', 'waiting_reply1', 'mail1_replied', 'details_requested', 'details_received', 'waiting_reply2', 'slot_booked', 'interview_scheduled', 'interview_completed', 'selected', 'toc_requested', 'toc_received_pending', 'training_confirmed'].includes(stage),
+    mail2: afterTraining || ['details_requested', 'details_received', 'waiting_reply2', 'slot_booked', 'interview_scheduled', 'interview_completed', 'selected', 'toc_requested', 'toc_received_pending', 'training_confirmed'].includes(stage),
+    mail3: afterTraining || ['slot_booked', 'interview_scheduled', 'interview_completed', 'selected', 'toc_requested', 'toc_received_pending', 'training_confirmed'].includes(stage),
+    mail4: afterTraining || ['interview_scheduled', 'interview_completed', 'selected', 'toc_requested', 'toc_received_pending', 'training_confirmed'].includes(stage),
     mail5: afterTraining || ['selected', 'toc_requested', 'toc_received_pending', 'training_confirmed'].includes(stage),
     mail6: afterTraining || ['toc_requested', 'toc_received_pending', 'training_confirmed'].includes(stage),
     mail7: afterTraining || stage === 'training_confirmed',
@@ -2709,7 +2714,7 @@ function PipelineProgressSummary({ stage, req, trainer }) {
     stage === 'training_confirmed' ? 75 :
     ['selected', 'toc_requested', 'toc_received_pending'].includes(stage) ? 68 :
     stage === 'interview_completed' ? 63 :
-    stage === 'interview_scheduled' ? 65 :
+    stage === 'interview_scheduled' ? 55 :
     clientSlotsSent ? 50 :
     clientHandoffRetryPending || stage === 'slot_booked' ? 40 :
     ['mail1_replied', 'details_requested', 'details_received', 'waiting_reply2'].includes(stage) ? 30 :
@@ -2732,8 +2737,10 @@ function PipelineProgressSummary({ stage, req, trainer }) {
               ? 'Waiting for client PO'
               : ['selected', 'toc_requested', 'toc_received_pending'].includes(stage)
                 ? 'Training confirmation is next'
-              : ['interview_scheduled', 'interview_completed'].includes(stage)
+              : stage === 'interview_completed'
                   ? 'Waiting for the client decision'
+              : stage === 'interview_scheduled'
+                  ? 'Interview scheduled; waiting for completion'
                   : clientSlotsSent
                     ? 'Waiting for the client to select a slot'
                     : clientHandoffRetryPending

@@ -73,6 +73,15 @@ def test_page_target_is_fallback_when_batch_flow_is_missing(page, proposal):
     assert shortlists._is_proposal_requirement({'pipeline_target': page}) is proposal
 
 
+def test_explicit_pipeline_page_controls_membership_when_present():
+    assert shortlists._is_proposal_requirement({
+        'pipeline_page': 'shortlist1', 'batch_flow': 'proposal',
+    }) is False
+    assert shortlists._is_proposal_requirement({
+        'pipeline_page': 'shortlist', 'batch_flow': 'confirmed',
+    }) is True
+
+
 def test_generate_ai_mail_refuses_template_mode():
     from fastapi import HTTPException
     db = {"automation_settings": SimpleNamespace(find_one=AsyncMock(return_value={"value": "template"}))}
