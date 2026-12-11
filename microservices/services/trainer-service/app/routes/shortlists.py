@@ -17,7 +17,11 @@ from motor.motor_asyncio import AsyncIOMotorDatabase
 from pydantic import BaseModel
 
 from shared.database.service import get_db
-from shared.trainer_availability import training_date_keys
+from shared.trainer_availability import (
+    TERMINAL_REQUIREMENT_STATES,
+    trainer_has_date_conflict as shared_trainer_has_date_conflict,
+    training_date_keys,
+)
 from shared.object_storage import download_bytes
 from shared.generation_mode import application_ai_enabled
 from shared.trainer_identity import linkedin_profile_url
@@ -1728,6 +1732,7 @@ def _technology_tokens(value: Any) -> List[str]:
 def _date_tokens(value: Any) -> set[str]:
     text = _clean(value).lower()
     tokens: set[str] = set()
+    tokens.update(re.findall(r"\b\d{4}-\d{2}-\d{2}\b", text))
     for match in re.finditer(r"\b\d{1,2}\s*[/-]\s*\d{1,2}(?:\s*[/-]\s*\d{2,4})?\b", text):
         tokens.add(re.sub(r"\s+", "", match.group(0)))
     for match in re.finditer(
@@ -1746,20 +1751,14 @@ def _requirement_date_tokens(requirement: Dict[str, Any]) -> set[str]:
 
 
 async def _trainer_has_date_conflict(db: AsyncIOMotorDatabase, trainer_id: str, requirement: Dict[str, Any]) -> bool:
-    required_tokens = _requirement_date_tokens(requirement)
-    if not trainer_id or not required_tokens:
+    if not trainer_id:
         return False
-    reservation_dates = training_date_keys(requirement)
-    if reservation_dates and await db["trainer_date_reservations"].find_one(
-        {
-            "trainer_id": trainer_id,
-            "date": {"$in": reservation_dates},
-            "requirement_id": {"$ne": requirement.get("requirement_id")},
-        },
-        {"_id": 1},
-    ):
+    if await shared_trainer_has_date_conflict(db, trainer_id, requirement):
         return True
-    active_stages = {"slot_booked", "interview_scheduled", "selected", "toc_requested", "toc_received_pending", "training_confirmed"}
+    required_tokens = _requirement_date_tokens(requirement)
+    if not required_tokens:
+        return False
+    active_stages = {"selected", "toc_requested", "toc_received_pending", "training_confirmed", "po_requested", "client_po_received", "invoice_generated", "invoice_draft_sent_for_review", "invoice_sent"}
     cursor = db["shortlists"].find(
         {"top_trainers.trainer_id": trainer_id},
         {"_id": 0, "requirement_id": 1, "training_dates": 1, "timeline_start": 1, "timeline_end": 1, "top_trainers": 1},
@@ -1768,6 +1767,9 @@ async def _trainer_has_date_conflict(db: AsyncIOMotorDatabase, trainer_id: str, 
         if shortlist.get("requirement_id") == requirement.get("requirement_id"):
             continue
         linked_req = await db["requirements"].find_one({"requirement_id": shortlist.get("requirement_id")}, {"_id": 0}) or {}
+        linked_selection = linked_req.get("selected_trainer_id")
+        if linked_selection == "" or (linked_selection is not None and str(linked_selection) != str(trainer_id)):
+            continue
         for trainer in shortlist.get("top_trainers") or []:
             if _clean(trainer.get("trainer_id")) != _clean(trainer_id):
                 continue
@@ -1815,9 +1817,11 @@ async def _already_selected_trainer_ids(
             "requirement_id": {"$ne": requirement_id},
             "selected_trainer_id": {"$exists": True, "$nin": [None, ""]},
         },
-        {"_id": 0, "selected_trainer_id": 1},
+        {"_id": 0, "selected_trainer_id": 1, "status": 1},
     )
     async for item in requirements:
+        if _clean(item.get("status")).lower() in TERMINAL_REQUIREMENT_STATES:
+            continue
         selected_id = _clean(item.get("selected_trainer_id"))
         if selected_id:
             selected_ids.add(selected_id)
@@ -1835,6 +1839,15 @@ async def _already_selected_trainer_ids(
         {"_id": 0, "requirement_id": 1, "top_trainers": 1},
     )
     async for shortlist in shortlists:
+        linked_requirement = await db["requirements"].find_one(
+            {"requirement_id": shortlist.get("requirement_id")},
+            {"_id": 0, "selected_trainer_id": 1, "status": 1},
+        ) or {}
+        if _clean(linked_requirement.get("status")).lower() in TERMINAL_REQUIREMENT_STATES:
+            continue
+        linked_selection = linked_requirement.get("selected_trainer_id")
+        if linked_selection == "":
+            continue
         for trainer in shortlist.get("top_trainers") or []:
             stage = _clean(trainer.get("pipeline_status") or trainer.get("status")).lower()
             if (
@@ -1843,7 +1856,7 @@ async def _already_selected_trainer_ids(
                 or stage in selected_stages
             ):
                 trainer_id = _clean(trainer.get("trainer_id"))
-                if trainer_id:
+                if trainer_id and (linked_selection in (None, "") or str(linked_selection) == trainer_id):
                     selected_ids.add(trainer_id)
     return selected_ids
 
@@ -3481,7 +3494,7 @@ async def _sync_shortlist_with_trainers(
         for trainer in available_trainers
         if (scored_trainer := _score_trainer(trainer, requirement)) is not None
     ]
-    if _requirement_date_tokens(requirement):
+    if _requirement_date_tokens(requirement) or training_date_keys(requirement):
         scored = [
             trainer for trainer in scored
             if not await _trainer_has_date_conflict(db, _clean(trainer.get("trainer_id")), requirement)

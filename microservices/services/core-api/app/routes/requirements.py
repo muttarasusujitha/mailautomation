@@ -11,7 +11,12 @@ from datetime import datetime
 
 from shared.database.service import get_db
 from shared.generation_mode import application_ai_enabled
-from shared.trainer_availability import company_identity, sync_trainer_date_reservations, training_date_keys
+from shared.trainer_availability import (
+    company_identity,
+    sync_trainer_date_reservations,
+    trainer_has_date_conflict as shared_trainer_has_date_conflict,
+    training_date_keys,
+)
 from app.config import get_settings
 
 router = APIRouter()
@@ -486,6 +491,7 @@ def _tokens(value: Any) -> set[str]:
 def _date_tokens(value: Any) -> set[str]:
     text = _clean(value).lower()
     tokens: set[str] = set()
+    tokens.update(re.findall(r"\b\d{4}-\d{2}-\d{2}\b", text))
     for match in re.finditer(r"\b\d{1,2}\s*[/-]\s*\d{1,2}(?:\s*[/-]\s*\d{2,4})?\b", text):
         tokens.add(re.sub(r"\s+", "", match.group(0)))
     for match in re.finditer(
@@ -504,20 +510,14 @@ def _requirement_date_tokens(requirement: Dict[str, Any]) -> set[str]:
 
 
 async def _trainer_has_date_conflict(db: AsyncIOMotorDatabase, trainer_id: str, requirement: Dict[str, Any]) -> bool:
-    required_tokens = _requirement_date_tokens(requirement)
-    if not trainer_id or not required_tokens:
+    if not trainer_id:
         return False
-    reservation_dates = training_date_keys(requirement)
-    if reservation_dates and await db["trainer_date_reservations"].find_one(
-        {
-            "trainer_id": trainer_id,
-            "date": {"$in": reservation_dates},
-            "requirement_id": {"$ne": requirement.get("requirement_id")},
-        },
-        {"_id": 1},
-    ):
+    if await shared_trainer_has_date_conflict(db, trainer_id, requirement):
         return True
-    active_stages = {"slot_booked", "interview_scheduled", "selected", "toc_requested", "toc_received_pending", "training_confirmed"}
+    required_tokens = _requirement_date_tokens(requirement)
+    if not required_tokens:
+        return False
+    active_stages = {"selected", "toc_requested", "toc_received_pending", "training_confirmed", "po_requested", "client_po_received", "invoice_generated", "invoice_draft_sent_for_review", "invoice_sent"}
     cursor = db["shortlists"].find(
         {"top_trainers.trainer_id": trainer_id},
         {"_id": 0, "requirement_id": 1, "training_dates": 1, "timeline_start": 1, "timeline_end": 1, "top_trainers": 1},
@@ -526,6 +526,9 @@ async def _trainer_has_date_conflict(db: AsyncIOMotorDatabase, trainer_id: str, 
         if shortlist.get("requirement_id") == requirement.get("requirement_id"):
             continue
         linked_req = await db["requirements"].find_one({"requirement_id": shortlist.get("requirement_id")}, {"_id": 0}) or {}
+        linked_selection = linked_req.get("selected_trainer_id")
+        if linked_selection == "" or (linked_selection is not None and str(linked_selection) != str(trainer_id)):
+            continue
         for trainer in shortlist.get("top_trainers") or []:
             if _clean(trainer.get("trainer_id")) != _clean(trainer_id):
                 continue
@@ -938,7 +941,7 @@ async def _build_shortlist_for_requirement(
         for trainer in available_trainers
         if (scored_trainer := _score_trainer(trainer, requirement)) is not None
     ]
-    if _requirement_date_tokens(requirement):
+    if _requirement_date_tokens(requirement) or training_date_keys(requirement):
         scored = [
             trainer for trainer in scored
             if not await _trainer_has_date_conflict(db, _clean(trainer.get("trainer_id")), requirement)
@@ -1400,9 +1403,15 @@ async def update_requirement(
     data.pop("_id", None)
     data["updated_at"] = datetime.utcnow()
     requirement_id = current.get("requirement_id") or req_id
-    selected_trainer_id = str(data.get("selected_trainer_id") or current.get("selected_trainer_id") or "")
+    selection_changed = "selected_trainer_id" in data
+    selected_trainer_id = str(data.get("selected_trainer_id") or "") if selection_changed else str(current.get("selected_trainer_id") or "")
     schedule_changed = any(key in data for key in ("timeline_start", "timeline_end", "training_dates", "preferred_dates", "dates"))
-    if "selected_trainer_id" in data or (schedule_changed and selected_trainer_id):
+    terminal_status = _clean(data.get("status")).lower() in {"cancelled", "canceled", "closed", "stopped", "role_filled", "filled"}
+    if terminal_status:
+        await sync_trainer_date_reservations(db, requirement_id, "", {**current, **data, "requirement_id": requirement_id})
+        data["availability_reservation_status"] = "trainer_unselected"
+        data["availability_reserved_dates"] = []
+    elif selection_changed or (schedule_changed and selected_trainer_id):
         schedule_requirement = {**current, **data, "requirement_id": requirement_id}
         if selected_trainer_id and training_date_keys(schedule_requirement) and await _trainer_has_date_conflict(
             db, selected_trainer_id, schedule_requirement,
