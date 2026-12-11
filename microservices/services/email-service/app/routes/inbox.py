@@ -12769,6 +12769,13 @@ async def _update_existing_requirement_from_extracted(
             "training_status": 1,
             "pipeline_target": 1,
             "pipeline_page": 1,
+            "selected_trainer_id": 1,
+            "training_dates": 1,
+            "preferred_dates": 1,
+            "timeline_start": 1,
+            "timeline_end": 1,
+            "company_id": 1,
+            "client_email": 1,
         },
     ) or {}
     existing_flow = " ".join(
@@ -12890,6 +12897,29 @@ async def _update_existing_requirement_from_extracted(
     budget = extracted.get("budget_total") or extracted.get("budget_per_day")
     if budget not in (None, "", []):
         update["budget"] = budget
+
+    schedule_fields = ("training_dates", "preferred_dates", "timeline_start", "timeline_end")
+    selected_trainer_id = _clean(existing_requirement.get("selected_trainer_id"))
+    if selected_trainer_id and any(field in update for field in schedule_fields):
+        reservation_store_available = not isinstance(db, dict) or "trainer_date_reservations" in db
+        if reservation_store_available:
+            schedule_requirement = {**existing_requirement, **update, "requirement_id": requirement_id}
+            acquired, reservation_status, reserved_dates = await sync_trainer_date_reservations(
+                db, requirement_id, selected_trainer_id, schedule_requirement,
+            )
+            if acquired:
+                update["availability_reservation_status"] = reservation_status
+                update["availability_reserved_dates"] = reserved_dates
+                update.pop("pending_training_schedule", None)
+                update.pop("availability_conflict_detail", None)
+            else:
+                update["pending_training_schedule"] = {
+                    field: update[field] for field in schedule_fields if field in update
+                }
+                for field in schedule_fields:
+                    update.pop(field, None)
+                update["availability_reservation_status"] = "conflict"
+                update["availability_conflict_detail"] = reservation_status
 
     if len(update) > 1:
         await db["requirements"].update_one(
