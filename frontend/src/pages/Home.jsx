@@ -219,8 +219,9 @@ const CSS = `
     grid-template-rows: minmax(0, 1fr) auto;
     overflow: hidden;
     background:
-      radial-gradient(circle at 76% 32%, rgba(37,99,235,0.10), transparent 32%),
-      ${T.bg};
+      radial-gradient(circle at 78% 38%, rgba(34,211,188,0.16), transparent 30%),
+      radial-gradient(circle at 15% 10%, rgba(59,130,246,0.22), transparent 36%),
+      linear-gradient(120deg, #07111f 0%, #0b1b2c 58%, #10283a 100%);
   }
   .hero-main {
     width: 100%;
@@ -1349,49 +1350,47 @@ export default function Home({ user, onLogout }) {
                 <div className="live-ping">
                   <div style={{ width: 6, height: 6, borderRadius: '50%', background: T.green, position: 'relative', zIndex: 1, display: 'block' }} />
                 </div>
-                <span style={{ fontSize: 12.5, fontWeight: 600, color: T.textSecondary }}>
-                  AI-powered · 7-stage pipeline · Real-time tracking
+                <span style={{ fontSize: 12.5, fontWeight: 700, color: '#0f766e' }}>
+                  Client requests · trainer matching · delivery operations
                 </span>
               </div>
             </div>
 
             {/* Headline */}
-            <h1 className="fade-up" style={{ animationDelay: '0.07s', fontSize: 'clamp(2.2rem, 4.6vw, 3.5rem)', fontWeight: 800, lineHeight: 1.06, letterSpacing: '-0.04em', color: T.textPrimary, marginBottom: 14 }}>
-              Trainer Matching &<br />
-              <span style={{ color: T.brand, fontSize: '0.88em' }}>Operations Platform</span><br />
-              <span style={{ color: T.textSecondary, fontSize: '0.82em', fontWeight: 600 }}>for Clahan Technologies</span>
+            <h1 className="fade-up" style={{ animationDelay: '0.07s', fontSize: 'clamp(2.35rem, 4.8vw, 3.85rem)', fontWeight: 800, lineHeight: 1.02, letterSpacing: '-0.045em', color: '#f8fafc', marginBottom: 18, maxWidth: 670 }}>
+              From client request<br />
+              <span style={{ color: '#67e8d4', fontSize: '0.92em' }}>to training delivered.</span>
             </h1>
 
-            <p className="fade-up" style={{ animationDelay: '0.14s', fontSize: 17, color: T.textSecondary, lineHeight: 1.55, marginBottom: 20, maxWidth: 500 }}>
-              From client email to trainer confirmation — fully automated.
-              AI matches trainers, sends outreach via email & WhatsApp, tracks replies, detects incomplete responses, and manages the full 7-stage pipeline.
+            <p className="fade-up" style={{ animationDelay: '0.14s', fontSize: 16.5, color: '#c3d2e2', lineHeight: 1.65, marginBottom: 22, maxWidth: 560 }}>
+              TrainerSync gives training teams one workspace to organize every client requirement, find suitable trainers, coordinate interviews and decisions, and track confirmed work through purchase orders and invoices.
             </p>
 
             {/* Checklist */}
             <ul className="fade-up" style={{ animationDelay: '0.18s', listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 20 }}>
               {[
-                { text: 'Resume upload → AI parsing → ranked matching', icon: Brain, color: T.brand },
-                { text: 'Email + WhatsApp outreach with auto follow-up', icon: Send, color: T.sky },
-                { text: 'Smart reply detection for missing trainer details', icon: Repeat2, color: T.violet },
-                { text: 'Client inbox + auto-generated requirement cards', icon: Inbox, color: T.orange },
+                { text: 'A separate, visible pipeline for every client request', icon: Layers, color: '#67e8d4' },
+                { text: 'Resume-backed trainer matching and shortlist review', icon: Brain, color: '#93c5fd' },
+                { text: 'ToC, interviews, client decisions and date coordination', icon: Calendar, color: '#c4b5fd' },
+                { text: 'PO, invoice and offline-training logistics tracking', icon: FileText, color: '#fdba74' },
               ].map((item) => (
                 <li key={item.text} style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                   <div style={{ width: 20, height: 20, borderRadius: 6, background: `${item.color}15`, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                     <item.icon size={11} color={item.color} />
                   </div>
-                  <span style={{ fontSize: 12.5, lineHeight: 1.35, color: T.textSecondary, fontWeight: 500 }}>{item.text}</span>
+                  <span style={{ fontSize: 13, lineHeight: 1.4, color: '#d7e2ee', fontWeight: 500 }}>{item.text}</span>
                 </li>
               ))}
             </ul>
 
             {/* CTAs */}
             <div className="fade-up" style={{ animationDelay: '0.24s', display: 'flex', gap: 9, flexWrap: 'wrap', marginBottom: 20 }}>
-              <button onClick={() => navigate(user ? portalPath : '/login')} className="btn-primary" style={{ padding: '9px 18px', fontSize: 13.5 }}>
-                <LayoutDashboard size={14} /> {user ? portalLabel : 'Sign in to TrainerSync'}
+              <button onClick={() => navigate(user ? portalPath : '/client-login')} className="btn-primary" style={{ padding: '10px 18px', fontSize: 13.5 }}>
+                <LayoutDashboard size={14} /> {user ? portalLabel : 'Client workspace'}
               </button>
-              <a href="#workflow" className="btn-secondary" style={{ padding: '9px 17px', fontSize: 13.5, textDecoration: 'none' }}>
-                <Play size={13} /> See Workflow
-              </a>
+              {user
+                ? <a href="#workflow" className="btn-secondary" style={{ padding: '10px 17px', fontSize: 13.5, textDecoration: 'none' }}><Play size={13} /> See how it works</a>
+                : <button onClick={() => navigate('/trainer-login')} className="btn-secondary" style={{ padding: '10px 17px', fontSize: 13.5 }}><UserCheck size={14} /> Trainer portal</button>}
             </div>
 
           </div>
@@ -1414,8 +1413,8 @@ export default function Home({ user, onLogout }) {
             <SectionHeader
               label="End-to-End Workflow"
               labelIcon={Layers}
-              title="From Client Email to Training Confirmation"
-              sub="Every step automated — AI handles matching, outreach, reply detection, interview scheduling, and final confirmation."
+              title="From client request to training delivery"
+              sub="AI assists with matching and drafting; clients and staff make the decisions. Every requirement keeps its own status from intake to delivery."
               center
             />
           </div>
@@ -1425,9 +1424,9 @@ export default function Home({ user, onLogout }) {
               <div className="workflow-panel-head">
                 <div className="workflow-panel-kicker">
                   <SquareKanban size={16} color={T.brand} />
-                  Automated pipeline
+                  Connected workflow
                 </div>
-                <div className="workflow-live"><span /> 7 stages active</div>
+                <div className="workflow-live"><span /> One trackable pipeline per request</div>
               </div>
 
               <div className="workflow-flow-scroll">
@@ -1546,7 +1545,7 @@ export default function Home({ user, onLogout }) {
             <div>
               <BrandMark size="sm" theme="dark" className="mb-3" onClick={() => navigate('/home')} />
               <p style={{ fontSize: 13, color: '#6B7280', lineHeight: 1.7, maxWidth: 240 }}>
-                AI-powered trainer matching and operations platform. Match, outreach, track, and confirm — fully automated.
+                TrainerSync organizes client requests, trainer matching, communication, course planning, and training delivery in one place.
               </p>
             </div>
 
