@@ -29,10 +29,14 @@ def _public_doc(doc: Optional[dict]) -> Optional[dict]:
         public["batch_flow"] = "proposal"
         public["batch_type"] = "proposal"
         public["requirement_type"] = "proposal_batch"
+        public["pipeline_target"] = "shortlist"
+        public["pipeline_page"] = "shortlist"
     elif pipeline_page == "shortlist1":
         public["batch_flow"] = "confirmed"
         public["batch_type"] = "confirmed"
         public["requirement_type"] = "confirmed_batch"
+        public["pipeline_target"] = "shortlist1"
+        public["pipeline_page"] = "shortlist1"
     return public
 
 

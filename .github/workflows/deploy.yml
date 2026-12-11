@@ -244,14 +244,19 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Docker Metadata
-        uses: docker/metadata-action@v5
+      - name: Generate Docker image tags
         id: meta
-        with:
-          images: ${{ env.IMAGE_PREFIX }}/${{ matrix.image }}
-          tags: |
-            type=raw,value=latest
-            type=sha
+        shell: bash
+        env:
+          IMAGE: ${{ env.IMAGE_PREFIX }}/${{ matrix.image }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          delimiter="docker_tags_${COMMIT_SHA}"
+          {
+            printf 'tags<<%s\n' "$delimiter"
+            printf '%s:latest\n%s:sha-%s\n' "$IMAGE" "$IMAGE" "${COMMIT_SHA:0:7}"
+            printf '%s\n' "$delimiter"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Build and Push Docker Image
         uses: docker/build-push-action@v6

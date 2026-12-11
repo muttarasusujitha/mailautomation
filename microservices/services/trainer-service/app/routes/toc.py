@@ -44,7 +44,7 @@ class TocRequest(BaseModel):
     notes: Optional[str] = ""
     requirement_id: Optional[str] = None
     client_email: Optional[str] = None
-    excel_layout: Literal["auto", "course_workbook", "daily_plan", "execution_plan", "technical_plan", "skills_matrix", "detailed_syllabus", "stone_plan", "moss_plan", "sand_plan", "bark_plan", "mist_plan", "olive_plan", "legacy"] = "auto"
+    excel_layout: Literal["auto", "confirmed_batch", "course_workbook", "daily_plan", "execution_plan", "technical_plan", "skills_matrix", "detailed_syllabus", "stone_plan", "moss_plan", "sand_plan", "bark_plan", "mist_plan", "olive_plan", "legacy"] = "auto"
     trainer_id: Optional[str] = None
     trainer_name: Optional[str] = None
     trainer_email: Optional[str] = None
@@ -884,8 +884,23 @@ async def generate_toc(payload: TocRequest, db: AsyncIOMotorDatabase = Depends(g
     # The clean, single-sheet daily plan is the default client-facing workbook.
     # The ten themed reference layouts stay available only when explicitly asked for.
     requested_layout = (payload.excel_layout or "auto").strip().lower()
+    requirement_pipeline = str(
+        requirement.get("pipeline_page") or requirement.get("pipeline_target") or ""
+    ).strip().lower()
+    requirement_batch = str(
+        requirement.get("batch_flow") or requirement.get("batch_type") or requirement.get("requirement_type") or ""
+    ).strip().lower()
+    if requirement_pipeline == "shortlist1":
+        confirmed_batch = True
+    elif requirement_pipeline in {"shortlist", "linkedin-pipeline", "linkedin_pipeline"}:
+        confirmed_batch = False
+    else:
+        confirmed_batch = "confirmed" in requirement_batch and "proposal" not in requirement_batch
     if requested_layout in ("", "auto"):
-        toc["excel_layout"] = "course_workbook"
+        toc["excel_layout"] = "confirmed_batch" if confirmed_batch else "course_workbook"
+    elif requested_layout == "confirmed_batch":
+        # The multi-sheet client-handoff format is reserved for confirmed batches.
+        toc["excel_layout"] = "confirmed_batch" if confirmed_batch else "course_workbook"
     else:
         toc["excel_layout"] = await select_toc_layout(db, requested_layout, client_email, payload.toc_id)
 

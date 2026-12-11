@@ -28,7 +28,9 @@ function money(v) {
 }
 
 function requirementFlowType(req = {}) {
-  const explicitTarget = String(req.pipeline_target || req.pipeline_page || '').trim().toLowerCase()
+  // Match the API query, which groups records using pipeline_page. Older records
+  // can retain a contradictory pipeline_target value.
+  const explicitTarget = String(req.pipeline_page || req.pipeline_target || '').trim().toLowerCase()
   if (explicitTarget === 'shortlist') return 'proposal'
   if (explicitTarget === 'shortlist1') return 'confirmed'
   if (explicitTarget === 'linkedin-pipeline' || explicitTarget === 'linkedin_pipeline') return 'linkedin'

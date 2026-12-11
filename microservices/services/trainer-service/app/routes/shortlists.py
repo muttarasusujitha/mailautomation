@@ -1022,7 +1022,9 @@ def _client_email_from_requirement(requirement: Dict[str, Any], shortlist: Dict[
 
 
 def _is_proposal_requirement(requirement: Dict[str, Any]) -> bool:
-    target = _clean(requirement.get("pipeline_target") or requirement.get("pipeline_page")).lower().strip("/")
+    # The requirement list is queried by pipeline_page; let that stored
+    # assignment override any stale pipeline_target on legacy records.
+    target = _clean(requirement.get("pipeline_page") or requirement.get("pipeline_target")).lower().strip("/")
     flow_value = _clean(
         requirement.get("batch_flow")
         or requirement.get("batch_type")
@@ -2778,6 +2780,17 @@ async def _build_toc(requirement: Dict[str, Any], trainer: Dict[str, Any], db: A
         if not toc_data:
             return None
         toc_data = dict(toc_data)
+        pipeline_page = _clean(requirement.get("pipeline_page") or requirement.get("pipeline_target")).lower()
+        batch_flow = _clean(
+            requirement.get("batch_flow") or requirement.get("batch_type") or requirement.get("requirement_type")
+        ).lower()
+        if pipeline_page == "shortlist1" or (
+            pipeline_page not in {"shortlist", "linkedin-pipeline", "linkedin_pipeline"}
+            and "confirmed" in batch_flow and "proposal" not in batch_flow
+        ):
+            # Override older saved ToCs as well as newly generated ones at the
+            # confirmed client handoff boundary.
+            toc_data["excel_layout"] = "confirmed_batch"
         quality = toc_data.get("quality") or {}
         evaluation = quality.get("content_evaluation") or {}
         if (
