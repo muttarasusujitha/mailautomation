@@ -12,7 +12,7 @@ class Settings(BaseSettings):
     PORT: int = 8004
     DEBUG: bool = False
 
-    MONGODB_URL: str = "mongodb://127.0.0.1:27017"
+    MONGODB_URL: str = ""
     MONGODB_DB_NAME: str = "trainersync"
     REDIS_URL: str = "redis://127.0.0.1:6379"
     DOCUMENT_SERVICE_URL: str = "http://document-service:8006"

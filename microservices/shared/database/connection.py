@@ -6,6 +6,8 @@ process-local — each container has its own connection pool.
 """
 from motor.motor_asyncio import AsyncIOMotorClient, AsyncIOMotorDatabase
 from typing import Optional
+from urllib.parse import urlsplit
+import os
 import logging
 
 logger = logging.getLogger(__name__)
@@ -15,13 +17,29 @@ _db: Optional[AsyncIOMotorDatabase] = None
 _named_databases: dict[str, tuple[AsyncIOMotorClient, AsyncIOMotorDatabase]] = {}
 
 
+def _require_atlas_uri(mongodb_url: str) -> str:
+    parsed = urlsplit((mongodb_url or "").strip())
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme not in {"mongodb+srv", "mongodb"} or not host:
+        raise ValueError("Set MONGODB_URL to a valid MongoDB connection string.")
+    if os.getenv("ENVIRONMENT", "").strip().lower() == "production" and (
+        parsed.scheme != "mongodb+srv" or not host.endswith(".mongodb.net")
+    ):
+        raise ValueError(
+            "MongoDB Atlas is required. Set MONGODB_URL to an Atlas connection string "
+            "whose host ends with .mongodb.net."
+        )
+    return host
+
+
 async def connect_database(mongodb_url: str, db_name: str) -> AsyncIOMotorDatabase:
     global _client, _db
+    host = _require_atlas_uri(mongodb_url)
     _client = AsyncIOMotorClient(mongodb_url)
     _db = _client[db_name]
     # Verify connectivity
     await _client.admin.command("ping")
-    logger.info("Connected to MongoDB  url=%s  db=%s", mongodb_url, db_name)
+    logger.info("Connected to MongoDB host=%s db=%s", host, db_name)
     return _db
 
 
@@ -49,11 +67,12 @@ async def connect_named_database(name: str, mongodb_url: str, db_name: str) -> A
     """Connect an additional database without changing the service's default DB."""
     if name in _named_databases:
         return _named_databases[name][1]
+    host = _require_atlas_uri(mongodb_url)
     client = AsyncIOMotorClient(mongodb_url)
     database = client[db_name]
     await client.admin.command("ping")
     _named_databases[name] = (client, database)
-    logger.info("Connected to MongoDB named database name=%s db=%s", name, db_name)
+    logger.info("Connected to MongoDB named database name=%s host=%s db=%s", name, host, db_name)
     return database
 
 

@@ -316,7 +316,8 @@ jobs:
       IMAGE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.image_tag || github.sha }}
       IMAGE_PREFIX: ghcr.io/${{ github.repository_owner }}/trainersync
       ENVIRONMENT: production
-      AWS_MONGODB_URL: ${{ secrets.AWS_MONGODB_URL }}
+      MONGODB_ATLAS_URL: ${{ secrets.MONGODB_ATLAS_URL }}
+      MONGODB_ATLAS_MIGRATION_VERIFIED: ${{ vars.MONGODB_ATLAS_MIGRATION_VERIFIED }}
     steps:
       - uses: actions/checkout@v4
 
@@ -359,15 +360,6 @@ jobs:
           CLOUDFLARE_MAX_OUTPUT_TOKENS: ${{ vars.CLOUDFLARE_MAX_OUTPUT_TOKENS || '5000' }}
           BEDROCK_MODEL_ID: ${{ vars.BEDROCK_MODEL_ID || 'global.openai.gpt-6-luna' }}
           BEDROCK_REGION: ${{ vars.BEDROCK_REGION || 'eu-north-1' }}
-          AUTH_MONGODB_URL: ${{ secrets.AUTH_MONGODB_URL }}
-          CORE_API_MONGODB_URL: ${{ secrets.CORE_API_MONGODB_URL }}
-          EMAIL_SERVICE_MONGODB_URL: ${{ secrets.EMAIL_SERVICE_MONGODB_URL }}
-          NOTIFICATION_SERVICE_MONGODB_URL: ${{ secrets.NOTIFICATION_SERVICE_MONGODB_URL }}
-          TRAINER_SERVICE_MONGODB_URL: ${{ secrets.TRAINER_SERVICE_MONGODB_URL }}
-          INTELLIGENCE_SERVICE_MONGODB_URL: ${{ secrets.INTELLIGENCE_SERVICE_MONGODB_URL }}
-          DOCUMENT_SERVICE_MONGODB_URL: ${{ secrets.DOCUMENT_SERVICE_MONGODB_URL }}
-          SCHEDULER_SERVICE_MONGODB_URL: ${{ secrets.SCHEDULER_SERVICE_MONGODB_URL }}
-          MEET_BOT_SERVICE_MONGODB_URL: ${{ secrets.MEET_BOT_SERVICE_MONGODB_URL }}
           AUTH_MONGODB_DB_NAME: ${{ vars.AUTH_MONGODB_DB_NAME }}
           CORE_API_MONGODB_DB_NAME: ${{ vars.CORE_API_MONGODB_DB_NAME }}
           EMAIL_SERVICE_MONGODB_DB_NAME: ${{ vars.EMAIL_SERVICE_MONGODB_DB_NAME }}
@@ -385,8 +377,17 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          if [ -z "${AWS_MONGODB_URL:-}" ]; then
-            echo "AWS_MONGODB_URL is unset; services will use the persistent MongoDB service and mongo_data volume."
+          if [ -z "${MONGODB_ATLAS_URL:-}" ]; then
+            echo "Configure GitHub secret MONGODB_ATLAS_URL with the Atlas SRV connection string; local MongoDB fallback is disabled." >&2
+            exit 1
+          fi
+          if ! python3 -c 'import os,sys; from urllib.parse import urlsplit; u=urlsplit(os.environ["MONGODB_ATLAS_URL"]); sys.exit(0 if u.scheme == "mongodb+srv" and u.hostname and u.hostname.endswith(".mongodb.net") else 1)'; then
+            echo "MONGODB_ATLAS_URL must be an Atlas SRV URI on a *.mongodb.net host." >&2
+            exit 1
+          fi
+          if [[ "${MONGODB_ATLAS_MIGRATION_VERIFIED:-}" != "true" ]]; then
+            echo "Set repository variable MONGODB_ATLAS_MIGRATION_VERIFIED=true only after the existing production data is backed up, migrated, and verified in Atlas." >&2
+            exit 1
           fi
           if [[ ! "$SECRET_KEY" =~ ^[A-Fa-f0-9]{64}$ ]]; then
             echo "Configure GitHub secret SECRET_KEY as 64 hexadecimal characters (generate with: openssl rand -hex 32)." >&2
@@ -411,16 +412,7 @@ jobs:
           set_env INTERNAL_SERVICE_TOKEN "$INTERNAL_SERVICE_TOKEN"
           # Compose reads the runtime database URI from the persistent EC2 .env
           # on future restarts as well as from this workflow's environment.
-          set_env AWS_MONGODB_URL "$AWS_MONGODB_URL"
-          set_env AUTH_MONGODB_URL "$AUTH_MONGODB_URL"
-          set_env CORE_API_MONGODB_URL "$CORE_API_MONGODB_URL"
-          set_env EMAIL_SERVICE_MONGODB_URL "$EMAIL_SERVICE_MONGODB_URL"
-          set_env NOTIFICATION_SERVICE_MONGODB_URL "$NOTIFICATION_SERVICE_MONGODB_URL"
-          set_env TRAINER_SERVICE_MONGODB_URL "$TRAINER_SERVICE_MONGODB_URL"
-          set_env INTELLIGENCE_SERVICE_MONGODB_URL "$INTELLIGENCE_SERVICE_MONGODB_URL"
-          set_env DOCUMENT_SERVICE_MONGODB_URL "$DOCUMENT_SERVICE_MONGODB_URL"
-          set_env SCHEDULER_SERVICE_MONGODB_URL "$SCHEDULER_SERVICE_MONGODB_URL"
-          set_env MEET_BOT_SERVICE_MONGODB_URL "$MEET_BOT_SERVICE_MONGODB_URL"
+          set_env MONGODB_ATLAS_URL "$MONGODB_ATLAS_URL"
           set_env AUTH_MONGODB_DB_NAME "$AUTH_MONGODB_DB_NAME"
           set_env CORE_API_MONGODB_DB_NAME "$CORE_API_MONGODB_DB_NAME"
           set_env EMAIL_SERVICE_MONGODB_DB_NAME "$EMAIL_SERVICE_MONGODB_DB_NAME"
@@ -654,14 +646,20 @@ jobs:
           model = os.getenv("OLLAMA_MODEL", "qwen3:4b")
           request = urllib.request.Request(
               endpoint,
-              data=json.dumps({"model": model, "prompt": "Reply only READY.", "stream": False,
+              data=json.dumps({"model": model, "prompt": "Reply READY.", "stream": False,
                                "think": False,
-                               "options": {"num_predict": 64, "temperature": 0}}).encode(),
+                               "options": {"num_predict": 16, "num_ctx": 512, "temperature": 0}}).encode(),
               headers={"Content-Type": "application/json"},
               method="POST",
           )
-          with urllib.request.urlopen(request, timeout=180) as response:
-              result = json.load(response)
+          try:
+              with urllib.request.urlopen(request, timeout=300) as response:
+                  result = json.load(response)
+          except Exception as error:
+              raise SystemExit(
+                  f"Ollama smoke generation failed in {os.getenv('SERVICE_NAME', 'unknown service')} "
+                  f"for model {model}: {type(error).__name__}: {error}"
+              ) from error
           output = str(result.get("response", "")).strip()
           if not output:
               raise SystemExit(f"Ollama model {model} returned an empty response")
