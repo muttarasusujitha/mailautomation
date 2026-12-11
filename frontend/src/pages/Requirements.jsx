@@ -408,6 +408,7 @@ export default function Requirements() {
   const [skillInput, setSkillInput] = useState('')
   const [skillSuggestions, setSkillSuggestions] = useState([])
   const [deletingReqId, setDeletingReqId] = useState('')
+  const [companyFilter, setCompanyFilter] = useState('')
   const [form, setForm] = useState({
     technology_needed: '',
     job_title: '',
@@ -525,6 +526,13 @@ export default function Requirements() {
     }
   }
 
+  const companyOptions = [...new Map(reqs.filter(item => item.company_id).map(item => [
+    item.company_id,
+    { id: item.company_id, name: item.client_company || item.client_name || 'Client company' },
+  ])).values()]
+  const visibleRequirements = companyFilter
+    ? reqs.filter(item => item.company_id === companyFilter)
+    : reqs
 
 
   return (
@@ -722,10 +730,17 @@ export default function Requirements() {
                 onChange={e => setForm(f => ({ ...f, client_email: e.target.value }))} />
             </div>
             <div className="field-module">
-              <label className="label">Client Name / Company</label>
-              <input className="input" placeholder="e.g. Test Client or ABC Corp"
-                value={form.client_name || form.client_company}
-                onChange={e => setForm(f => ({ ...f, client_name: e.target.value, client_company: e.target.value }))} />
+              <label className="label">Client Contact / HR Name</label>
+              <input className="input" placeholder="e.g. Priya Sharma"
+                value={form.client_name}
+                onChange={e => setForm(f => ({ ...f, client_name: e.target.value }))} />
+            </div>
+            <div className="field-module">
+              <label className="label">Client Company</label>
+              <input className="input" placeholder="Use the same company name on all its requests"
+                value={form.client_company}
+                onChange={e => setForm(f => ({ ...f, client_company: e.target.value }))} />
+              <p className="mt-1 text-xs text-slate-500">Each contact keeps a separate request and pipeline; matching company names group them together.</p>
             </div>
             <div className="field-module">
               <label className="label">Training Duration Days</label>
@@ -947,9 +962,18 @@ export default function Requirements() {
       {/* Past Requirements */}
       {reqs.length > 0 && !result && (
         <div>
-          <h2 className="section-title mb-4 text-white">Past Searches</h2>
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <h2 className="section-title text-white">Client Requirements</h2>
+            <label className="flex items-center gap-2 rounded-xl bg-white/95 px-3 py-2 text-xs font-semibold text-slate-600">
+              Company
+              <select value={companyFilter} onChange={event => setCompanyFilter(event.target.value)} className="max-w-64 bg-transparent text-sm text-slate-900 outline-none">
+                <option value="">All companies</option>
+                {companyOptions.map(company => <option key={company.id} value={company.id}>{company.name}</option>)}
+              </select>
+            </label>
+          </div>
           <div className="space-y-3">
-            {reqs.map(r => (
+            {visibleRequirements.map(r => (
               <div key={r.requirement_id} className="card-hover p-4 flex items-center gap-4 group">
                 <div className="w-10 h-10 rounded-xl bg-blue-50 flex items-center justify-center flex-shrink-0">
                   <Search className="w-5 h-5 text-blue-600" />
@@ -960,6 +984,7 @@ export default function Requirements() {
                     <Mail className="h-3 w-3" />
                     {r.client_email ? `Client: ${r.client_email}` : 'Client email missing'}
                   </p>
+                  {r.client_company && <p className="mt-1 text-xs text-slate-500">Company: {r.client_company}{r.client_contact_name ? ` · Contact: ${r.client_contact_name}` : ''}</p>}
                   <p className="text-xs text-slate-400">{r.requirement_id} • {r.min_experience_years}+ yrs exp • Top {r.top_n}</p>
                   {r.client_portal_source && <p className="mt-1 text-xs font-semibold text-blue-700">Client portal · Premium {r.premium_priority_paid ? 'paid' : r.premium_choice === 'skipped' ? 'skipped' : 'not selected'}</p>}
                   {r.client_selected_trainer_name && <p className="mt-1 text-xs font-semibold text-emerald-700">Client first choice: {r.client_selected_trainer_name} · awaiting staff confirmation</p>}

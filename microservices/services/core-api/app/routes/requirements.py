@@ -11,6 +11,7 @@ from datetime import datetime
 
 from shared.database.service import get_db
 from shared.generation_mode import application_ai_enabled
+from shared.trainer_availability import company_identity, sync_trainer_date_reservations, training_date_keys
 from app.config import get_settings
 
 router = APIRouter()
@@ -506,6 +507,16 @@ async def _trainer_has_date_conflict(db: AsyncIOMotorDatabase, trainer_id: str, 
     required_tokens = _requirement_date_tokens(requirement)
     if not trainer_id or not required_tokens:
         return False
+    reservation_dates = training_date_keys(requirement)
+    if reservation_dates and await db["trainer_date_reservations"].find_one(
+        {
+            "trainer_id": trainer_id,
+            "date": {"$in": reservation_dates},
+            "requirement_id": {"$ne": requirement.get("requirement_id")},
+        },
+        {"_id": 1},
+    ):
+        return True
     active_stages = {"slot_booked", "interview_scheduled", "selected", "toc_requested", "toc_received_pending", "training_confirmed"}
     cursor = db["shortlists"].find(
         {"top_trainers.trainer_id": trainer_id},
@@ -766,9 +777,14 @@ def _normalise_requirement_payload(payload: Dict[str, Any], existing: Optional[D
     data["required_certifications"] = _as_list(data.get("required_certifications"))
     data["preferred_certifications"] = _as_list(data.get("preferred_certifications"))
     data["certification_required"] = bool(data.get("certification_required", False))
+    client_contact_name = _clean(data.get("client_contact_name") or data.get("client_name"))
     data["client_name"] = _clean(data.get("client_name") or data.get("client_company"))
     data["client_company"] = _clean(data.get("client_company") or data.get("client_name"))
     data["client_email"] = _clean(data.get("client_email"))
+    supplied_company_id = _clean(payload.get("company_id")) if "company_id" in payload else ""
+    data["company_id"] = company_identity(data["client_company"], data["client_email"], supplied_company_id)
+    data["client_contact_name"] = client_contact_name
+    data["client_contact_email"] = _clean(data.get("client_contact_email") or data["client_email"]).lower()
     data["client_phone"] = _clean(data.get("client_phone"))
     data["client_whatsapp"] = _clean(data.get("client_whatsapp"))
     data["timeline_start"] = _clean(data.get("timeline_start"))
@@ -962,6 +978,10 @@ async def _build_shortlist_for_requirement(
     shortlist_doc = {
         "shortlist_id": existing.get("shortlist_id") or f"SL-{uuid.uuid4().hex[:8].upper()}",
         "requirement_id": req_id,
+        "company_id": requirement.get("company_id", ""),
+        "client_company": requirement.get("client_company", ""),
+        "client_contact_name": requirement.get("client_contact_name") or requirement.get("client_name", ""),
+        "client_contact_email": requirement.get("client_contact_email") or requirement.get("client_email", ""),
         "technology_needed": requirement.get("technology_needed", ""),
         "batch_flow": requirement.get("batch_flow", ""),
         "batch_type": requirement.get("batch_type", ""),
@@ -1047,6 +1067,7 @@ async def list_requirements(
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     customer_id: Optional[str] = None,
+    company_id: Optional[str] = None,
     status: Optional[str] = None,
     pipeline: Optional[str] = None,
     batch_type: Optional[str] = None,
@@ -1055,6 +1076,8 @@ async def list_requirements(
     query: dict = {}
     if customer_id:
         query["customer_id"] = customer_id
+    if company_id:
+        query["company_id"] = company_id
     if status:
         query["status"] = status
     pipeline_filter = _clean(pipeline or batch_type).lower()
@@ -1372,8 +1395,26 @@ async def update_requirement(
         data["top_n"] = 5
     if any(key in data for key in ("technology_needed", "domain", "title", "job_title")):
         data = _normalise_requirement_payload(data, current)
+    elif any(key in data for key in ("client_company", "client_email", "company_id", "client_name")):
+        data = _normalise_requirement_payload(data, current)
     data.pop("_id", None)
     data["updated_at"] = datetime.utcnow()
+    requirement_id = current.get("requirement_id") or req_id
+    selected_trainer_id = str(data.get("selected_trainer_id") or current.get("selected_trainer_id") or "")
+    schedule_changed = any(key in data for key in ("timeline_start", "timeline_end", "training_dates", "preferred_dates", "dates"))
+    if "selected_trainer_id" in data or (schedule_changed and selected_trainer_id):
+        schedule_requirement = {**current, **data, "requirement_id": requirement_id}
+        if selected_trainer_id and training_date_keys(schedule_requirement) and await _trainer_has_date_conflict(
+            db, selected_trainer_id, schedule_requirement,
+        ):
+            raise HTTPException(409, "Trainer already has an active requirement on one or more of these dates")
+        acquired, reservation_status, reserved_dates = await sync_trainer_date_reservations(
+            db, requirement_id, selected_trainer_id, schedule_requirement,
+        )
+        if not acquired:
+            raise HTTPException(409, reservation_status)
+        data["availability_reservation_status"] = reservation_status
+        data["availability_reserved_dates"] = reserved_dates
     result = await db.requirements.update_one(_requirement_query(req_id), {"$set": data})
     if result.matched_count == 0:
         raise HTTPException(404, "Requirement not found")
@@ -1519,6 +1560,7 @@ async def delete_requirement(
     requirement_id = (doc or {}).get("requirement_id") or req_id
     now = datetime.utcnow()
     await db["shortlists"].delete_many({"requirement_id": requirement_id})
+    await db["trainer_date_reservations"].delete_many({"requirement_id": requirement_id})
     await db["deleted_requirements"].update_one(
         {"requirement_id": requirement_id},
         {

@@ -37,6 +37,7 @@ from app.calendar_client import (
 from shared.database.service import get_db
 from shared.trainer_identity import linkedin_profile_url
 from shared.trainer_certifications import extract_certification_requirements
+from shared.trainer_availability import sync_trainer_date_reservations
 from app.gmail_client import check_gmail_api_replies, check_imap_replies, generate_message_id, send_email_async
 from app.routes.templates import (
     GenericSimpleRequest,
@@ -10933,6 +10934,20 @@ async def _handle_client_selection_reply(
     if not requirement_id or not trainer_id:
         return {"attempted": True, "success": False, "reason": "missing_requirement_or_trainer_link"}
 
+    requirement = await db["requirements"].find_one(
+        {"requirement_id": requirement_id}, {"_id": 0},
+    ) or {}
+    acquired, reservation_status, reserved_dates = await sync_trainer_date_reservations(
+        db, requirement_id, trainer_id, requirement,
+    )
+    if not acquired:
+        return {
+            "attempted": True,
+            "success": False,
+            "reason": "trainer_date_conflict",
+            "error": reservation_status,
+        }
+
     now = _now()
     update = {
         "top_trainers.$.pipeline_status": "selected",
@@ -10962,6 +10977,8 @@ async def _handle_client_selection_reply(
             "selected_trainer_name": trainer_doc.get("name") or trainer_doc.get("trainer_name") or email_doc.get("trainer_name") or "Trainer",
             "selection_status": "selected",
             "status": "active",
+            "availability_reservation_status": reservation_status,
+            "availability_reserved_dates": reserved_dates,
             "updated_at": now,
         }},
     )
@@ -10975,7 +10992,7 @@ async def _handle_client_selection_reply(
     )
     requirements_collection = db["requirements"]
     requirement_reader = getattr(requirements_collection, "find_one", None)
-    requirement = await requirement_reader({"requirement_id": requirement_id}, {"_id": 0}) if requirement_reader else {}
+    requirement = await requirement_reader({"requirement_id": requirement_id}, {"_id": 0}) if requirement_reader else requirement
     requirement = requirement or {}
     offline = _is_offline_requirement(requirement)
     if offline:
