@@ -352,8 +352,8 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           TRAINER_SERVICE_AI_PROVIDER: ${{ vars.TRAINER_SERVICE_AI_PROVIDER }}
           EMAIL_SERVICE_AI_PROVIDER: ${{ vars.EMAIL_SERVICE_AI_PROVIDER }}
-          OLLAMA_URL: ${{ vars.OLLAMA_URL || 'http://host.docker.internal:11434/api/generate' }}
-          OLLAMA_MODEL: ${{ vars.OLLAMA_MODEL || 'qwen3:8b' }}
+          OLLAMA_URL: ${{ vars.OLLAMA_URL || 'http://ollama:11434/api/generate' }}
+          OLLAMA_MODEL: ${{ vars.OLLAMA_MODEL || 'qwen3:4b' }}
           CLOUDFLARE_MODEL: ${{ vars.CLOUDFLARE_MODEL || '@cf/meta/llama-3.1-8b-instruct-fp8-fast' }}
           CLOUDFLARE_DAILY_REQUEST_LIMIT: ${{ vars.CLOUDFLARE_DAILY_REQUEST_LIMIT || '20' }}
           CLOUDFLARE_MAX_OUTPUT_TOKENS: ${{ vars.CLOUDFLARE_MAX_OUTPUT_TOKENS || '5000' }}
@@ -633,7 +633,7 @@ jobs:
         working-directory: ${{ github.workspace }}
         run: |
           compose_files=(-f microservices/docker-compose.yml -f microservices/docker-compose.registry.yml)
-          if ! docker compose "${compose_files[@]}" up -d --no-build --pull never --wait --wait-timeout 180; then
+          if ! docker compose "${compose_files[@]}" up -d --no-build --pull never --wait --wait-timeout 900; then
             echo "Celery beat health state:"
             docker inspect --format '{{json .State.Health}}' ts-celery-beat || true
             echo "Celery beat processes (arguments only):"
@@ -644,14 +644,14 @@ jobs:
       - name: Verify Ollama generation from trainer and email runtimes
         run: |
           set -euo pipefail
-          for service in ts-trainer-service ts-email-service; do
+          for service in ts-trainer-service ts-email-service ts-intelligence-service; do
             docker exec -i "$service" python - <<'PY'
           import json
           import os
           import urllib.request
 
-          endpoint = os.getenv("OLLAMA_URL", "http://host.docker.internal:11434/api/generate")
-          model = os.getenv("OLLAMA_MODEL", "qwen3:8b")
+          endpoint = os.getenv("OLLAMA_URL", "http://ollama:11434/api/generate")
+          model = os.getenv("OLLAMA_MODEL", "qwen3:4b")
           request = urllib.request.Request(
               endpoint,
               data=json.dumps({"model": model, "prompt": "Reply only READY.", "stream": False,
