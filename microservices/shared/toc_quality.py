@@ -27,6 +27,8 @@ def toc_delivery_error(toc):
     # Quality findings are advisory and must not add a trainer-review step
     # before delivery. Keep only the structural requirement needed to produce
     # a usable curriculum document.
+    if toc.get("topic_only") and (toc.get("proposal_modules") or toc.get("topics")):
+        return ""
     if not toc.get("days"):
         return "TOC has no day-wise curriculum"
     return ""
