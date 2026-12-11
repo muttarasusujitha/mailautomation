@@ -559,6 +559,23 @@ def _append_missing_offer_confirmation(body: str, requirement: Dict[str, Any], t
     return f"{text.rstrip()}\n\n{MAIL1_OFFER_CONFIRMATION}"
 
 
+def _append_missing_offer_confirmation(body: str, requirement: Dict[str, Any], trainer=None) -> str:
+    """Ensure a proposal Mail 1 asks the trainer to confirm an actual offer once."""
+    if not _is_proposal_requirement(requirement):
+        return body
+    section = _trainer_mail1_commercial_section(requirement, trainer)
+    if not section:
+        return body
+    text = _ensure_trainer_mail1_commercial_section(body, requirement, trainer)
+    if re.search(r"\bplease\s+confirm\s+the\s+offered\b", text, re.I):
+        return text
+    confirmation = (
+        "Please confirm the offered trainer commercial and your availability. "
+        "If it does not work for you, let us know for review."
+    )
+    return f"{text.rstrip()}\n\n{confirmation}"
+
+
 def _replace_trainer_mail1_commercial(body: str, requirement: Dict[str, Any]) -> str:
     commercial_text = _trainer_mail1_commercial_text(requirement)
     if not commercial_text:
