@@ -17,6 +17,7 @@ from motor.motor_asyncio import AsyncIOMotorDatabase
 from pydantic import BaseModel
 
 from shared.database.service import get_db
+from shared.trainer_availability import training_date_keys
 from shared.object_storage import download_bytes
 from shared.generation_mode import application_ai_enabled
 from shared.trainer_identity import linkedin_profile_url
@@ -1748,6 +1749,16 @@ async def _trainer_has_date_conflict(db: AsyncIOMotorDatabase, trainer_id: str, 
     required_tokens = _requirement_date_tokens(requirement)
     if not trainer_id or not required_tokens:
         return False
+    reservation_dates = training_date_keys(requirement)
+    if reservation_dates and await db["trainer_date_reservations"].find_one(
+        {
+            "trainer_id": trainer_id,
+            "date": {"$in": reservation_dates},
+            "requirement_id": {"$ne": requirement.get("requirement_id")},
+        },
+        {"_id": 1},
+    ):
+        return True
     active_stages = {"slot_booked", "interview_scheduled", "selected", "toc_requested", "toc_received_pending", "training_confirmed"}
     cursor = db["shortlists"].find(
         {"top_trainers.trainer_id": trainer_id},
@@ -1781,6 +1792,10 @@ async def _already_selected_trainer_ids(
     requirement: Dict[str, Any],
 ) -> set[str]:
     """Find trainers already selected for another requirement."""
+    # With explicit dates, the date-conflict filter below decides availability.
+    # Keep the older global hold only while this requirement has no usable dates.
+    if training_date_keys(requirement):
+        return set()
     requirement_id = _clean(requirement.get("requirement_id"))
     selected_stages = {
         "selected",
@@ -3550,6 +3565,10 @@ async def _sync_shortlist_with_trainers(
     doc = {
         "shortlist_id": existing.get("shortlist_id") or f"SL-{uuid.uuid4().hex[:8].upper()}",
         "requirement_id": req_id,
+        "company_id": requirement.get("company_id", ""),
+        "client_company": requirement.get("client_company", ""),
+        "client_contact_name": requirement.get("client_contact_name") or requirement.get("client_name", ""),
+        "client_contact_email": requirement.get("client_contact_email") or requirement.get("client_email", ""),
         "technology_needed": requirement.get("technology_needed", ""),
         "top_trainers": top_trainers,
         "total_matched": len(scored),
