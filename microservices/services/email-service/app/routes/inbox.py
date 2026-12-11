@@ -8711,11 +8711,43 @@ async def _relay_client_logistics_answer(db: AsyncIOMotorDatabase, email_doc: Di
         smtp_config=settings_doc.get("emailCfg") or None,
         message_id_header=generate_message_id(), attachments=forwarded_attachments or None,
     )
+    whatsapp_result = {"success": False, "status": "not_attempted", "error": ""}
+    if ok:
+        shortlist = await db["shortlists"].find_one({"requirement_id": query.get("requirement_id")}, {"_id": 0}) or {}
+        trainer = next((
+            item for item in shortlist.get("top_trainers") or []
+            if _clean(item.get("trainer_id")) == _clean(query.get("trainer_id"))
+        ), {})
+        trainer_phone = _clean(
+            trainer.get("phone") or trainer.get("mobile") or trainer.get("contact_number")
+            or trainer.get("trainer_phone")
+        )
+        whatsapp_body = (
+            f"Offline training travel details for {_clean(req.get('technology_needed') or req.get('technology') or 'training')} "
+            f"[{query.get('requirement_id')}]\n"
+            f"Confirmed venue: {confirmed_venue or 'Not provided'}\n"
+            f"Google Maps pin: {client_map_url or 'Not provided'}\n"
+            f"Training dates: {_clean(req.get('training_dates') or req.get('timeline_start')) or 'To be confirmed'}\n"
+            f"Client-confirmed travel/stay terms: {client_travel_terms or 'Not provided'}\n"
+            f"Accommodation: {accommodation_value or 'Not provided'}\n"
+            f"Food/meals: {food_value or 'Not provided'}\n"
+            f"Booking documents shared by email: {', '.join(forwarded_names) or 'None'}"
+        )
+        whatsapp_result = await _send_offline_logistics_whatsapp(
+            phone=trainer_phone,
+            body=whatsapp_body,
+            requirement_id=_clean(query.get("requirement_id")),
+            trainer_id=_clean(query.get("trainer_id")),
+            email_id=_clean(email_doc.get("email_id") or email_doc.get("gmail_message_id")),
+        )
     now = _now()
     await db["trainer_logistics_queries"].update_one({"query_id": query["query_id"]}, {"$set": {
         "status": "trainer_answer_sent" if ok else "trainer_answer_failed",
         "client_answer": text,
         "forwarded_attachment_names": forwarded_names,
+        "trainer_whatsapp_status": whatsapp_result.get("status") or ("sent" if whatsapp_result.get("success") else "failed"),
+        "trainer_whatsapp_id": whatsapp_result.get("whatsapp_id") or "",
+        "trainer_whatsapp_error": whatsapp_result.get("error") or "",
         "generation_source": source,
         "updated_at": now,
     }})
@@ -8740,6 +8772,9 @@ async def _relay_client_logistics_answer(db: AsyncIOMotorDatabase, email_doc: Di
         "top_trainers.$.post_interview_logistics.map_pin_confirmed": bool(client_map_url),
         "top_trainers.$.post_interview_logistics.travel_budget_confirmed": bool(client_travel_terms),
         "top_trainers.$.post_interview_logistics.final_package_ready": bool(ok),
+        "top_trainers.$.post_interview_logistics.trainer_whatsapp_status": whatsapp_result.get("status") or ("sent" if whatsapp_result.get("success") else "failed"),
+        "top_trainers.$.post_interview_logistics.trainer_whatsapp_id": whatsapp_result.get("whatsapp_id") or "",
+        "top_trainers.$.post_interview_logistics.trainer_whatsapp_error": whatsapp_result.get("error") or "",
         "top_trainers.$.post_interview_logistics.missing_client_confirmations": [],
         "top_trainers.$.updated_at": now,
     }
@@ -8754,7 +8789,43 @@ async def _relay_client_logistics_answer(db: AsyncIOMotorDatabase, email_doc: Di
             {"query_id": query["query_id"]},
             {"$set": {"pending_booking_documents": []}},
         )
-    return {"attempted": True, "success": bool(ok), "error": error or "", "forwarded_attachment_names": forwarded_names, "venue_address": confirmed_venue, "venue_maps_url": trainer_map_url, "map_pin_confirmed": bool(client_map_url)}
+    return {
+        "attempted": True, "success": bool(ok), "error": error or "",
+        "whatsapp": whatsapp_result, "forwarded_attachment_names": forwarded_names,
+        "venue_address": confirmed_venue, "venue_maps_url": trainer_map_url,
+        "map_pin_confirmed": bool(client_map_url),
+    }
+
+
+async def _send_offline_logistics_whatsapp(
+    *, phone: str, body: str, requirement_id: str, trainer_id: str, email_id: str = "",
+) -> Dict[str, Any]:
+    """Send confirmed offline logistics and preserve provider delivery status."""
+    number = _clean(phone)
+    if not number:
+        return {"success": False, "status": "missing_phone", "error": "Selected trainer has no saved WhatsApp phone number."}
+    settings = get_settings()
+    notification_url = str(getattr(settings, "NOTIFICATION_SERVICE_URL", "http://notification-service:8003")).rstrip("/")
+    try:
+        async with httpx.AsyncClient(timeout=15) as client:
+            response = await client.post(
+                f"{notification_url}/api/v1/notifications/whatsapp/send",
+                json={
+                    "to_number": number,
+                    "recipient_type": "trainer",
+                    "event_type": "offline_logistics_client_details",
+                    "body": body,
+                    "context": {"requirement_id": requirement_id, "trainer_id": trainer_id, "email_id": email_id},
+                },
+            )
+        response.raise_for_status()
+        result = response.json() or {"success": False, "status": "unknown"}
+        if result.get("success") is not True:
+            result.setdefault("error", "WhatsApp provider did not confirm delivery.")
+        return result
+    except Exception as exc:
+        logger.warning("Offline logistics WhatsApp relay failed for %s/%s: %s", requirement_id, trainer_id, exc)
+        return {"success": False, "status": "failed", "error": str(exc)[:500]}
 
 
 def _client_confirmed_google_maps_url(text: Any) -> str:
