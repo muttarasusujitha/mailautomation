@@ -14,6 +14,7 @@ x-default-logging: &default-logging
 
 x-common-env: &common-env
   ENVIRONMENT: ${ENVIRONMENT:-development}
+  MONGODB_URL: ${MONGODB_ATLAS_URL:?Set MONGODB_ATLAS_URL to the MongoDB Atlas SRV URI}
   REDIS_URL: redis://redis:6379
   AWS_REGION: ${AWS_REGION:-eu-north-1}
   S3_REGION: ${S3_REGION:-eu-north-1}
@@ -35,8 +36,6 @@ x-service-defaults: &service-defaults
   networks:
     - trainersync
   depends_on:
-    mongo:
-      condition: service_healthy
     redis:
       condition: service_healthy
 
@@ -51,8 +50,6 @@ x-agent-worker: &agent-worker
   networks:
     - trainersync
   depends_on:
-    mongo:
-      condition: service_healthy
     redis:
       condition: service_healthy
     core-api:
@@ -73,7 +70,6 @@ x-agent-worker: &agent-worker
 x-agent-worker-environment: &agent-worker-environment
   <<: *common-env
   PORT: "8010"
-  MONGODB_URL: ${AGENT_WORKER_MONGODB_URL:-${AWS_MONGODB_URL:-${MONGODB_URL:-mongodb://mongo:27017}}}
   MONGODB_DB_NAME: ${AGENT_WORKER_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}
   INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
   INTELLIGENCE_SERVICE_URL: http://intelligence-service:8005
@@ -118,29 +114,6 @@ services:
     entrypoint: ["/bin/sh", "-c"]
     command: ["ollama pull \"$$OLLAMA_MODEL\""]
 
-  mongo:
-    image: mongo:7.0
-    container_name: ts-mongo
-    restart: unless-stopped
-    init: true
-    # Keep WiredTiger from consuming most of the EC2 host's RAM. The named
-    # volume stays intact; this only bounds MongoDB's cache and container use.
-    command: ["mongod", "--wiredTigerCacheSizeGB", "1"]
-    mem_limit: 2g
-    logging: *default-logging
-    networks:
-      - trainersync
-    volumes:
-      - mongo_data:/data/db
-    environment:
-      MONGO_INITDB_DATABASE: trainersync
-    healthcheck:
-      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
-      interval: 15s
-      timeout: 5s
-      retries: 5
-      start_period: 20s
-
   redis:
     image: redis:7.2-alpine
     container_name: ts-redis
@@ -167,9 +140,8 @@ services:
       <<: *common-env
       SERVICE_NAME: auth-service
       PORT: "8008"
-      MONGODB_URL: ${AWS_MONGODB_URL:-${MONGODB_URL:-mongodb://mongo:27017}}
       MONGODB_DB_NAME: ${MONGODB_DB_NAME:-trainersync}
-      AUTH_MONGODB_URL: ${AUTH_MONGODB_URL:-${AWS_MONGODB_URL:-${MONGODB_URL:-mongodb://mongo:27017}}}
+      AUTH_MONGODB_URL: ${MONGODB_ATLAS_URL:?Set MONGODB_ATLAS_URL to the MongoDB Atlas SRV URI}
       AUTH_MONGODB_DB_NAME: ${AUTH_MONGODB_DB_NAME:-trainersync_auth}
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
       SECRET_KEY: ${SECRET_KEY:-}
@@ -201,7 +173,6 @@ services:
       <<: *common-env
       SERVICE_NAME: core-api
       PORT: "8001"
-      MONGODB_URL: ${CORE_API_MONGODB_URL:-${AWS_MONGODB_URL:-${MONGODB_URL:-mongodb://mongo:27017}}}
       MONGODB_DB_NAME: ${CORE_API_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
       AUTH_SERVICE_URL: http://auth-service:8008
@@ -230,7 +201,6 @@ services:
       <<: *common-env
       SERVICE_NAME: email-service
       PORT: "8002"
-      MONGODB_URL: ${EMAIL_SERVICE_MONGODB_URL:-${AWS_MONGODB_URL:-${MONGODB_URL:-mongodb://mongo:27017}}}
       MONGODB_DB_NAME: ${EMAIL_SERVICE_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}
       GMAIL_USER: ${GMAIL_USER:-}
       GMAIL_APP_PASSWORD: ${GMAIL_APP_PASSWORD:-}
@@ -296,8 +266,6 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     depends_on:
-      mongo:
-        condition: service_healthy
       redis:
         condition: service_healthy
       ollama-model-init:
@@ -321,7 +289,6 @@ services:
       <<: *common-env
       SERVICE_NAME: notification-service
       PORT: "8003"
-      MONGODB_URL: ${NOTIFICATION_SERVICE_MONGODB_URL:-${AWS_MONGODB_URL:-${MONGODB_URL:-mongodb://mongo:27017}}}
       MONGODB_DB_NAME: ${NOTIFICATION_SERVICE_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}
       TWILIO_ACCOUNT_SID: ${TWILIO_ACCOUNT_SID:-}
       TWILIO_AUTH_TOKEN: ${TWILIO_AUTH_TOKEN:-}
@@ -366,7 +333,6 @@ services:
       <<: *common-env
       SERVICE_NAME: trainer-service
       PORT: "8004"
-      MONGODB_URL: ${TRAINER_SERVICE_MONGODB_URL:-${AWS_MONGODB_URL:-${MONGODB_URL:-mongodb://mongo:27017}}}
       MONGODB_DB_NAME: ${TRAINER_SERVICE_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}
       DOCUMENT_SERVICE_URL: ${DOCUMENT_SERVICE_URL:-http://document-service:8006}
       EMAIL_SERVICE_URL: ${EMAIL_SERVICE_URL:-http://email-service:8002}
@@ -401,8 +367,6 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     depends_on:
-      mongo:
-        condition: service_healthy
       redis:
         condition: service_healthy
       ollama-model-init:
@@ -427,7 +391,6 @@ services:
       <<: *common-env
       SERVICE_NAME: intelligence-service
       PORT: "8005"
-      MONGODB_URL: ${INTELLIGENCE_SERVICE_MONGODB_URL:-${AWS_MONGODB_URL:-${MONGODB_URL:-mongodb://mongo:27017}}}
       MONGODB_DB_NAME: ${INTELLIGENCE_SERVICE_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}
       # Key for the PC search agent token (app/lead_agent_token.py); empty disables the agent endpoints.
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
@@ -463,8 +426,6 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     depends_on:
-      mongo:
-        condition: service_healthy
       redis:
         condition: service_healthy
       ollama-model-init:
@@ -489,7 +450,6 @@ services:
       <<: *common-env
       SERVICE_NAME: document-service
       PORT: "8006"
-      MONGODB_URL: ${DOCUMENT_SERVICE_MONGODB_URL:-${AWS_MONGODB_URL:-${MONGODB_URL:-mongodb://mongo:27017}}}
       MONGODB_DB_NAME: ${DOCUMENT_SERVICE_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_MODEL: ${GEMINI_MODEL:-}
@@ -519,7 +479,6 @@ services:
       <<: *common-env
       SERVICE_NAME: scheduler-service
       PORT: "8007"
-      MONGODB_URL: ${SCHEDULER_SERVICE_MONGODB_URL:-${AWS_MONGODB_URL:-${MONGODB_URL:-mongodb://mongo:27017}}}
       MONGODB_DB_NAME: ${SCHEDULER_SERVICE_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}
       CELERY_BROKER_URL: redis://redis:6379/0
       CELERY_RESULT_BACKEND: redis://redis:6379/1
@@ -627,7 +586,6 @@ services:
     <<: *service-defaults
     environment:
       <<: *common-env
-      MONGODB_URL: ${SCHEDULER_SERVICE_MONGODB_URL:-${AWS_MONGODB_URL:-${MONGODB_URL:-mongodb://mongo:27017}}}
       MONGODB_DB_NAME: ${SCHEDULER_SERVICE_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}
       CELERY_BROKER_URL: redis://redis:6379/0
       CELERY_RESULT_BACKEND: redis://redis:6379/1
@@ -657,8 +615,6 @@ services:
       start_period: 20s
     depends_on:
       redis:
-        condition: service_healthy
-      mongo:
         condition: service_healthy
       email-service:
         condition: service_healthy
@@ -694,7 +650,6 @@ services:
     <<: *service-defaults
     environment:
       <<: *common-env
-      MONGODB_URL: ${SCHEDULER_SERVICE_MONGODB_URL:-${AWS_MONGODB_URL:-${MONGODB_URL:-mongodb://mongo:27017}}}
       MONGODB_DB_NAME: ${SCHEDULER_SERVICE_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}
       CELERY_BROKER_URL: redis://redis:6379/0
       CELERY_RESULT_BACKEND: redis://redis:6379/1
@@ -735,7 +690,6 @@ services:
       - trainersync
     environment:
       <<: *common-env
-      MONGODB_URL: ${MEET_BOT_SERVICE_MONGODB_URL:-${AWS_MONGODB_URL:-${MONGODB_URL:-mongodb://mongo:27017}}}
       MONGODB_DB_NAME: ${MEET_BOT_SERVICE_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}
       MEET_BOT_PROFILE_PATH: /data/chrome-profile
       MEET_BOT_ENABLED: ${MEET_BOT_ENABLED:-false}
@@ -757,9 +711,6 @@ services:
     volumes:
       - meet_bot_profile:/data/chrome-profile
     shm_size: "1gb"
-    depends_on:
-      mongo:
-        condition: service_healthy
 
   gateway:
     container_name: ts-gateway
@@ -802,7 +753,6 @@ services:
       start_period: 5s
 
 volumes:
-  mongo_data:
   ollama_data:
   redis_data:
   celery_beat_data:

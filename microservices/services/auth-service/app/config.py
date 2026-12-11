@@ -13,7 +13,7 @@ class Settings(BaseSettings):
 
     model_config = SettingsConfigDict(env_file=".env", extra="allow")
 
-    MONGODB_URL: str = "mongodb://127.0.0.1:27017"
+    MONGODB_URL: str = ""
     MONGODB_DB_NAME: str = "trainersync"
     AUTH_MONGODB_URL: str = ""
     AUTH_MONGODB_DB_NAME: str = "trainersync_auth"

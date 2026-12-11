@@ -10,7 +10,7 @@ class Settings(BaseSettings):
     PORT: int = 8006
     DEBUG: bool = False
 
-    MONGODB_URL: str = "mongodb://127.0.0.1:27017"
+    MONGODB_URL: str = ""
     MONGODB_DB_NAME: str = "trainersync"
     RESUME_S3_BUCKET: str = "trainersync-toc-datasets-856114195130-eu-north-1"
     RESUME_S3_PREFIX: str = "resumes"
