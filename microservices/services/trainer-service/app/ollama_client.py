@@ -20,7 +20,7 @@ class OllamaResponses:
 
     async def create(self, *, model: str, input: str, instructions: str = "",
                      text: dict | None = None, max_output_tokens: int = 4000,
-                     native_schema: bool = False, think: bool | None = None,
+                     native_schema: bool = False, think: bool = False,
                      **_options: Any):
         output_format = (text or {}).get("format") or {}
         system_prompt = instructions or "Follow the user's request and return the requested result."
@@ -41,8 +41,7 @@ class OllamaResponses:
         }
         if native_schema and output_format.get("type") == "json_schema":
             body["format"] = output_format["schema"]
-        if think is not None:
-            body["think"] = think
+        body["think"] = think
 
         async with httpx.AsyncClient(timeout=self.timeout) as client:
             response = await client.post(self.url, json=body)
