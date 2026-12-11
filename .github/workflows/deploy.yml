@@ -655,7 +655,8 @@ jobs:
           request = urllib.request.Request(
               endpoint,
               data=json.dumps({"model": model, "prompt": "Reply only READY.", "stream": False,
-                               "options": {"num_predict": 16, "temperature": 0}}).encode(),
+                               "think": False,
+                               "options": {"num_predict": 64, "temperature": 0}}).encode(),
               headers={"Content-Type": "application/json"},
               method="POST",
           )
