@@ -40,6 +40,47 @@ def _clean(value: Any) -> str:
     return str(value or "").strip()
 
 
+def _batch_filter(flow: str) -> Dict[str, Any]:
+    """Build a backward-compatible filter with explicit batch flow first."""
+    target = "shortlist" if flow == "proposal" else "shortlist1"
+    missing = {"$in": [None, ""]}
+    return {"$or": [
+        {"batch_flow": {"$regex": flow, "$options": "i"}},
+        {"batch_flow": missing, "batch_type": {"$regex": flow, "$options": "i"}},
+        {"batch_flow": missing, "batch_type": missing, "requirement_type": {"$regex": flow, "$options": "i"}},
+        {
+            "batch_flow": missing,
+            "batch_type": missing,
+            "requirement_type": missing,
+            "$or": [{"pipeline_page": target}, {"pipeline_target": target}],
+        },
+    ]}
+
+
+def _normalise_pipeline_flow(req: Dict[str, Any]) -> Dict[str, Any]:
+    """Keep client pipeline labels and routing fields aligned to explicit flow."""
+    item = dict(req)
+    flow = _clean(item.get("batch_flow") or item.get("batch_type") or item.get("requirement_type")).lower()
+    if "proposal" in flow:
+        value, label, target = "proposal", "proposal_batch", "shortlist"
+    elif "confirmed" in flow:
+        value, label, target = "confirmed", "confirmed_batch", "shortlist1"
+    else:
+        target = _clean(item.get("pipeline_page") or item.get("pipeline_target")).lower()
+        if target not in {"shortlist", "shortlist1"}:
+            return item
+        value = "proposal" if target == "shortlist" else "confirmed"
+        label = "proposal_batch" if value == "proposal" else "confirmed_batch"
+    item.update({
+        "batch_flow": value,
+        "batch_type": value,
+        "requirement_type": label,
+        "pipeline_target": target,
+        "pipeline_page": target,
+    })
+    return item
+
+
 def _message_time(doc: Dict[str, Any]) -> Any:
     return (
         doc.get("sent_at")
@@ -263,9 +304,9 @@ async def get_client_pipeline(
 
     pipeline_filter = _clean(pipeline or batch_type).lower()
     if pipeline_filter in {"proposal", "shortlist"}:
-        query["pipeline_page"] = "shortlist"
+        query.update(_batch_filter("proposal"))
     elif pipeline_filter in {"confirmed", "shortlist1"}:
-        query["pipeline_page"] = "shortlist1"
+        query.update(_batch_filter("confirmed"))
 
     effective_page_size = min(limit or page_size, 200)
     total = await db["requirements"].count_documents(query)
@@ -281,7 +322,8 @@ async def get_client_pipeline(
 
     # Enrich each requirement with its shortlist entry
     result: List[Dict[str, Any]] = []
-    for req in requirements:
+    for stored_req in requirements:
+        req = _normalise_pipeline_flow(stored_req)
         req_id = req.get("requirement_id") or str(req.get("_id", ""))
         shortlist = await db["shortlists"].find_one(
             {"requirement_id": req_id}, {"_id": 0}

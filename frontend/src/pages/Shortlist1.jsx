@@ -28,17 +28,21 @@ function money(v) {
 }
 
 function requirementFlowType(req = {}) {
-  // Match the API query, which groups records using pipeline_page. Older records
-  // can retain a contradictory pipeline_target value.
-  const explicitPage = String(req.pipeline_page || '').trim().toLowerCase()
+  const raw = String(req.batch_flow || req.batch_type || req.requirement_type || '').toLowerCase()
+  if (raw.includes('linkedin')) return 'linkedin'
+  if (raw.includes('proposal')) return 'proposal'
+  if (raw.includes('confirmed')) return 'confirmed'
+
+  // Fall back to routing metadata only when no explicit batch classification exists.
+  const explicitPage = String(req.pipeline_page || req.pipeline_target || '').trim().toLowerCase()
   if (explicitPage === 'shortlist') return 'proposal'
   if (explicitPage === 'shortlist1') return 'confirmed'
   if (explicitPage === 'linkedin-pipeline' || explicitPage === 'linkedin_pipeline') return 'linkedin'
 
-  const raw = String(req.batch_flow || req.batch_type || req.requirement_type || req.training_status || req.source || req.metadata?.source || '').toLowerCase()
-  if (raw.includes('linkedin')) return 'linkedin'
-  if (raw.includes('proposal')) return 'proposal'
-  if (raw.includes('confirmed')) return 'confirmed'
+  const source = String(req.training_status || req.source || req.metadata?.source || '').toLowerCase()
+  if (source.includes('linkedin')) return 'linkedin'
+  if (source.includes('proposal')) return 'proposal'
+  if (source.includes('confirmed')) return 'confirmed'
 
   const fallbackTarget = String(req.pipeline_target || '').trim().toLowerCase()
   if (fallbackTarget === 'shortlist') return 'proposal'
