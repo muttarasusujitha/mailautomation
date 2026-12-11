@@ -81,6 +81,43 @@ x-agent-worker-environment: &agent-worker-environment
   CORE_API_URL: http://core-api:8001
 
 services:
+  ollama:
+    image: ollama/ollama:latest
+    container_name: ts-ollama
+    restart: unless-stopped
+    init: true
+    logging: *default-logging
+    environment:
+      OLLAMA_HOST: 0.0.0.0:11434
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      OLLAMA_CONTEXT_LENGTH: ${OLLAMA_CONTEXT_LENGTH:-8192}
+      OLLAMA_KEEP_ALIVE: ${OLLAMA_KEEP_ALIVE:-5m}
+    networks:
+      - trainersync
+    volumes:
+      - ollama_data:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+
+  ollama-model-init:
+    image: ollama/ollama:latest
+    restart: "no"
+    networks:
+      - trainersync
+    depends_on:
+      ollama:
+        condition: service_healthy
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:4b}
+    entrypoint: ["/bin/sh", "-c"]
+    command: ["ollama pull \"$$OLLAMA_MODEL\""]
+
   mongo:
     image: mongo:7.0
     container_name: ts-mongo
@@ -246,8 +283,8 @@ services:
       CLOUDFLARE_MAX_OUTPUT_TOKENS: ${CLOUDFLARE_MAX_OUTPUT_TOKENS:-1000}
       BEDROCK_MODEL_ID: ${BEDROCK_MODEL_ID:-global.openai.gpt-6-luna}
       AI_PROVIDER: ${EMAIL_SERVICE_AI_PROVIDER:-ollama}
-      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434/api/generate}
-      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:8b}
+      OLLAMA_URL: ${OLLAMA_URL:-http://ollama:11434/api/generate}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:4b}
       OLLAMA_EMAIL_TIMEOUT_SECONDS: ${OLLAMA_EMAIL_TIMEOUT_SECONDS:-300}
       USE_OPENAI_FOR_EMAILS: ${USE_OPENAI_FOR_EMAILS:-false}
       USE_LLM_FOR_EMAILS: ${USE_LLM_FOR_EMAILS:-false}
@@ -258,6 +295,13 @@ services:
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-https://meetclahan.shop}
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    depends_on:
+      mongo:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      ollama-model-init:
+        condition: service_completed_successfully
     expose:
       - "8002"
     volumes:
@@ -351,11 +395,18 @@ services:
       AIMLAPI_MODEL: ${AIMLAPI_MODEL:-}
       TOC_EMBEDDING_MODEL: ${TOC_EMBEDDING_MODEL:-text-embedding-3-small}
       AI_PROVIDER: ${TRAINER_SERVICE_AI_PROVIDER:-ollama}
-      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434/api/generate}
-      OLLAMA_MODEL: ${TRAINER_SERVICE_OLLAMA_MODEL:-${OLLAMA_MODEL:-qwen3:8b}}
+      OLLAMA_URL: ${OLLAMA_URL:-http://ollama:11434/api/generate}
+      OLLAMA_MODEL: ${TRAINER_SERVICE_OLLAMA_MODEL:-${OLLAMA_MODEL:-qwen3:4b}}
       OLLAMA_TOC_TIMEOUT_SECONDS: ${OLLAMA_TOC_TIMEOUT_SECONDS:-300}
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    depends_on:
+      mongo:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      ollama-model-init:
+        condition: service_completed_successfully
     expose:
       - "8004"
     healthcheck:
@@ -391,8 +442,8 @@ services:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENAI_MODEL: ${OPENAI_MODEL:-}
       OPENAI_API_BASE: ${OPENAI_API_BASE:-}
-      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434/api/generate}
-      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:8b}
+      OLLAMA_URL: ${OLLAMA_URL:-http://ollama:11434/api/generate}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:4b}
       OLLAMA_BINARY: ${OLLAMA_BINARY:-ollama}
       OLLAMA_SONNET_MODEL: ${OLLAMA_SONNET_MODEL:-}
       PROXYCURL_API_KEY: ${PROXYCURL_API_KEY:-}
@@ -411,6 +462,13 @@ services:
       LINKEDIN_BOT_PROFILE_PATH: /data/linkedin-bot-profile
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    depends_on:
+      mongo:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      ollama-model-init:
+        condition: service_completed_successfully
     volumes:
       - linkedin_bot_profile:/data/linkedin-bot-profile
     shm_size: "1gb"
@@ -745,6 +803,7 @@ services:
 
 volumes:
   mongo_data:
+  ollama_data:
   redis_data:
   celery_beat_data:
   meet_bot_profile:
