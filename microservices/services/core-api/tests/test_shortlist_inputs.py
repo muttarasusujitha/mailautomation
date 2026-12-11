@@ -84,10 +84,14 @@ def test_client_proposal_intent_overrides_conflicting_confirmed_routing_fields()
     normalized = _normalise_requirement_payload(fields)
     public = _public_doc({'requirement_id': 'REQ-proposal', **fields})
 
-    for result in (normalized, public):
-        assert result['batch_flow'] == 'proposal'
-        assert result['requirement_type'] == 'proposal_batch'
-        assert result['pipeline_target'] == 'shortlist'
+    assert normalized['batch_flow'] == 'proposal'
+    assert normalized['requirement_type'] == 'proposal_batch'
+    assert normalized['pipeline_target'] == 'shortlist'
+    # Public list results must agree with the pipeline_page filter that placed
+    # the record in this list, even if the saved source text is contradictory.
+    assert public['batch_flow'] == 'confirmed'
+    assert public['requirement_type'] == 'confirmed_batch'
+    assert public['pipeline_target'] == 'shortlist1'
 
 
 def test_purchase_order_confirmation_does_not_get_downgraded_by_proposal_wording():
@@ -100,18 +104,18 @@ def test_purchase_order_confirmation_does_not_get_downgraded_by_proposal_wording
     assert result['batch_flow'] == 'confirmed'
 
 
-def test_public_requirement_preserves_proposal_flow_over_stale_confirmed_page():
+def test_public_requirement_normalizes_batch_to_the_pipeline_page():
     result = _public_doc({
         'requirement_id': 'REQ-test',
         'batch_flow': 'proposal',
         'pipeline_target': 'shortlist1',
         'pipeline_page': 'shortlist1',
     })
-    assert result['batch_flow'] == 'proposal'
-    assert result['batch_type'] == 'proposal'
-    assert result['requirement_type'] == 'proposal_batch'
-    assert result['pipeline_target'] == 'shortlist'
-    assert result['pipeline_page'] == 'shortlist'
+    assert result['batch_flow'] == 'confirmed'
+    assert result['batch_type'] == 'confirmed'
+    assert result['requirement_type'] == 'confirmed_batch'
+    assert result['pipeline_target'] == 'shortlist1'
+    assert result['pipeline_page'] == 'shortlist1'
 
 
 def test_placeholder_schedule_and_commercial_do_not_turn_request_into_confirmed_batch():

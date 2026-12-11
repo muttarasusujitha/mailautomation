@@ -11,7 +11,7 @@ import {
   Sparkles, Bot, Trash2
 } from 'lucide-react'
 import clsx from 'clsx'
-import { isClientHandoffDelivered, pipelineStepComplete } from '../utils/handoffStatus'
+import { enforceHandoffBeforeInterview, isClientHandoffDelivered, pipelineStepComplete } from '../utils/handoffStatus'
 import { useLiveShortlist } from '../utils/useLiveShortlist'
 import { formatRequirementSchedule } from '../utils/requirementDates'
 import ClientHandoffReview from '../components/ClientHandoffReview'
@@ -28,15 +28,22 @@ function money(v) {
 }
 
 function requirementFlowType(req = {}) {
+  // Match the API query, which groups records using pipeline_page. Older records
+  // can retain a contradictory pipeline_target value.
+  const explicitPage = String(req.pipeline_page || '').trim().toLowerCase()
+  if (explicitPage === 'shortlist') return 'proposal'
+  if (explicitPage === 'shortlist1') return 'confirmed'
+  if (explicitPage === 'linkedin-pipeline' || explicitPage === 'linkedin_pipeline') return 'linkedin'
+
   const raw = String(req.batch_flow || req.batch_type || req.requirement_type || req.training_status || req.source || req.metadata?.source || '').toLowerCase()
   if (raw.includes('linkedin')) return 'linkedin'
   if (raw.includes('proposal')) return 'proposal'
   if (raw.includes('confirmed')) return 'confirmed'
 
-  const explicitTarget = String(req.pipeline_target || req.pipeline_page || '').trim().toLowerCase()
-  if (explicitTarget === 'shortlist') return 'proposal'
-  if (explicitTarget === 'shortlist1') return 'confirmed'
-  if (explicitTarget === 'linkedin-pipeline' || explicitTarget === 'linkedin_pipeline') return 'linkedin'
+  const fallbackTarget = String(req.pipeline_target || '').trim().toLowerCase()
+  if (fallbackTarget === 'shortlist') return 'proposal'
+  if (fallbackTarget === 'shortlist1') return 'confirmed'
+  if (fallbackTarget === 'linkedin-pipeline' || fallbackTarget === 'linkedin_pipeline') return 'linkedin'
 
   const text = [
     req.title,
@@ -459,7 +466,7 @@ function backendAuthoritativeStage(trainer, req) {
     return 'selected'
   }
   if (trainer?.interview_completed === true || trainerStage === 'interview_completed') {
-    return 'interview_completed'
+    return enforceHandoffBeforeInterview('interview_completed', trainer)
   }
   if (commercialStage && ['training_confirmed', 'po_requested', 'client_po_received', 'invoice_generated', 'invoice_draft_sent_for_review', 'invoice_sent'].includes(trainerStage)) {
     return commercialStage
@@ -480,17 +487,14 @@ function backendAuthoritativeStage(trainer, req) {
     hasScheduledInterview &&
     !['rejected', 'declined', 'interview_reschedule_requested', 'reschedule_waiting_trainer', 'interview_completed'].includes(trainerStageName) &&
     !['selected', 'toc_requested', 'toc_received_pending', 'training_confirmed', 'po_requested', 'client_po_received', 'invoice_generated', 'invoice_draft_sent_for_review', 'invoice_sent'].includes(trainerStageName)
-  ) return 'interview_scheduled'
+  ) return enforceHandoffBeforeInterview('interview_scheduled', trainer)
   // Handoff delivery is stronger evidence than a stale/replayed trainer
   // reply status.  The inbox can reprocess a Gmail thread after sending the
   // client-slots email, so keep the visual pipeline at client handoff.
-  if (String(req?.interview_status || '').trim().toLowerCase() === 'completed') {
-    return 'interview_completed'
-  }
   if (trainer?.client_slots_sent || String(trainer?.slot_status || '').toLowerCase() === 'sent_to_client') {
     return 'slot_booked'
   }
-  return trainerStage
+  return enforceHandoffBeforeInterview(trainerStage, trainer)
 }
 
 function HiringDoneStamp({ requirement, trainerName }) {
@@ -2675,10 +2679,10 @@ function PipelineProgressSummary({ stage, req, trainer }) {
   const postTrainingStages = ['po_requested', 'client_po_received', 'invoice_generated', 'invoice_draft_sent_for_review', 'invoice_sent']
   const afterTraining = postTrainingStages.includes(stage)
   const doneStages = {
-    mail1: afterTraining || ['mail1_sent', 'waiting_reply1', 'mail1_replied', 'details_requested', 'details_received', 'waiting_reply2', 'slot_booked', 'interview_scheduled', 'selected', 'toc_requested', 'toc_received_pending', 'training_confirmed'].includes(stage),
-    mail2: afterTraining || ['details_requested', 'details_received', 'waiting_reply2', 'slot_booked', 'interview_scheduled', 'selected', 'toc_requested', 'toc_received_pending', 'training_confirmed'].includes(stage),
-    mail3: afterTraining || ['slot_booked', 'interview_scheduled', 'selected', 'toc_requested', 'toc_received_pending', 'training_confirmed'].includes(stage),
-    mail4: afterTraining || ['interview_scheduled', 'selected', 'toc_requested', 'toc_received_pending', 'training_confirmed'].includes(stage),
+    mail1: afterTraining || ['mail1_sent', 'waiting_reply1', 'mail1_replied', 'details_requested', 'details_received', 'waiting_reply2', 'slot_booked', 'interview_scheduled', 'interview_completed', 'selected', 'toc_requested', 'toc_received_pending', 'training_confirmed'].includes(stage),
+    mail2: afterTraining || ['details_requested', 'details_received', 'waiting_reply2', 'slot_booked', 'interview_scheduled', 'interview_completed', 'selected', 'toc_requested', 'toc_received_pending', 'training_confirmed'].includes(stage),
+    mail3: afterTraining || ['slot_booked', 'interview_scheduled', 'interview_completed', 'selected', 'toc_requested', 'toc_received_pending', 'training_confirmed'].includes(stage),
+    mail4: afterTraining || ['interview_scheduled', 'interview_completed', 'selected', 'toc_requested', 'toc_received_pending', 'training_confirmed'].includes(stage),
     mail5: afterTraining || ['selected', 'toc_requested', 'toc_received_pending', 'training_confirmed'].includes(stage),
     mail6: afterTraining || ['toc_requested', 'toc_received_pending', 'training_confirmed'].includes(stage),
     mail7: afterTraining || stage === 'training_confirmed',
@@ -2709,7 +2713,7 @@ function PipelineProgressSummary({ stage, req, trainer }) {
     stage === 'training_confirmed' ? 75 :
     ['selected', 'toc_requested', 'toc_received_pending'].includes(stage) ? 68 :
     stage === 'interview_completed' ? 63 :
-    stage === 'interview_scheduled' ? 65 :
+    stage === 'interview_scheduled' ? 55 :
     clientSlotsSent ? 50 :
     clientHandoffRetryPending || stage === 'slot_booked' ? 40 :
     ['mail1_replied', 'details_requested', 'details_received', 'waiting_reply2'].includes(stage) ? 30 :
@@ -2732,8 +2736,10 @@ function PipelineProgressSummary({ stage, req, trainer }) {
               ? 'Waiting for client PO'
               : ['selected', 'toc_requested', 'toc_received_pending'].includes(stage)
                 ? 'Training confirmation is next'
-              : ['interview_scheduled', 'interview_completed'].includes(stage)
+              : stage === 'interview_completed'
                   ? 'Waiting for the client decision'
+              : stage === 'interview_scheduled'
+                  ? 'Interview scheduled; waiting for completion'
                   : clientSlotsSent
                     ? 'Waiting for the client to select a slot'
                     : clientHandoffRetryPending

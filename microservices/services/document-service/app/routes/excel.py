@@ -924,6 +924,9 @@ def _toc_to_excel(toc: Dict[str, Any]) -> bytes:
     """Export AI and manual ToCs in their respective user-approved templates."""
     if toc.get("topic_only"):
         return _topic_outline_to_excel(toc)
+    if toc.get("excel_layout") == "confirmed_batch":
+        from app.confirmed_batch_excel import render_confirmed_batch_toc
+        return render_confirmed_batch_toc(toc)
     if toc.get("excel_layout") in ("course_workbook", "daily_plan"):
         return _toc_to_course_workbook(toc)
     from shared.toc_layouts import REFERENCE_LAYOUTS
