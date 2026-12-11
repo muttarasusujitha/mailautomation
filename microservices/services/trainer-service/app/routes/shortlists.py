@@ -2819,6 +2819,45 @@ async def _build_toc(requirement: Dict[str, Any], trainer: Dict[str, Any], db: A
         from shared.requirement_duration import training_duration
         duration_inputs = training_duration(requirement)
         duration = _confirmed_training_duration_days(requirement)
+        pipeline_page = _clean(requirement.get("pipeline_page") or requirement.get("pipeline_target")).lower()
+        batch_flow = _clean(
+            requirement.get("batch_flow") or requirement.get("batch_type") or requirement.get("requirement_type")
+        ).lower()
+        is_proposal = pipeline_page in {"shortlist", "linkedin-pipeline", "linkedin_pipeline"} or (
+            pipeline_page != "shortlist1" and "proposal" in batch_flow
+        )
+        if duration is None:
+            if not is_proposal:
+                logger.info(
+                    "Deferring confirmed-batch ToC generation for %s because training duration is not confirmed",
+                    _clean(requirement.get("requirement_id")),
+                )
+                return None
+            extracted = requirement.get("extracted") if isinstance(requirement.get("extracted"), dict) else {}
+            proposal_topics = []
+            for source in (requirement, extracted):
+                for key in ("skills", "required_skills", "requested_topics", "topics", "custom_topics"):
+                    proposal_topics.extend(_client_topic_phrases(source.get(key)))
+            proposal_topics = list(dict.fromkeys(value for value in proposal_topics if value))
+            proposal_request = TocRequest(
+                domain=domain,
+                topic_only=True,
+                level=_clean(requirement.get("level") or requirement.get("audience_level") or requirement.get("participant_level") or "intermediate"),
+                audience_level=_clean(requirement.get("audience_level") or requirement.get("participant_level")),
+                requirement_id=_clean(requirement.get("requirement_id")),
+                client_email=_clean(requirement.get("client_email") or requirement.get("from_email")),
+                trainer_id=_clean(trainer.get("trainer_id")),
+                trainer_name=_clean(trainer.get("name") or trainer.get("trainer_name")),
+                mode=_clean(requirement.get("mode") or requirement.get("delivery_mode") or "To be confirmed"),
+                custom_topics="; ".join(proposal_topics),
+                client_notes=_clean(requirement.get("client_notes") or requirement.get("notes") or requirement.get("description")),
+                generation_mode=generation_mode,
+                excel_layout="proposal_batch",
+            )
+            generated = await generate_toc(proposal_request, db)
+            proposal_toc = dict(generated.get("toc_data") or generated.get("toc") or {})
+            return proposal_toc or None
+        training_dates = _confirmed_training_dates(requirement)
         extracted = requirement.get("extracted") if isinstance(requirement.get("extracted"), dict) else {}
         topic_sources = [requirement, extracted]
         explicit_topics: List[str] = []
@@ -2925,7 +2964,7 @@ async def _build_toc(requirement: Dict[str, Any], trainer: Dict[str, Any], db: A
             timing=_clean(requirement.get("timing") or requirement.get("session_timing")),
             # Default to three training hours when no daily training hours were supplied.
             # Lab hours describe the lab environment and should not override training hours.
-            hours_per_day=duration_inputs.get("hours_per_day") or 7,
+            hours_per_day=duration_inputs.get("hours_per_day") or (None if is_proposal else 7),
             participant_count=_safe_int(requirement.get("participant_count") or requirement.get("participants"), 0) or None,
             cloud_provider=_clean(requirement.get("cloud_provider")),
             cloud_region=_clean(requirement.get("cloud_region") or requirement.get("region")),
@@ -2963,6 +3002,11 @@ async def _build_toc(requirement: Dict[str, Any], trainer: Dict[str, Any], db: A
             # Override older saved ToCs as well as newly generated ones at the
             # confirmed client handoff boundary.
             toc_data["excel_layout"] = "confirmed_batch"
+        elif is_proposal:
+            toc_data["excel_layout"] = "proposal_batch"
+            toc_data["hours_per_day_confirmed"] = bool(duration_inputs.get("hours_per_day"))
+            if not duration_inputs.get("hours_per_day"):
+                toc_data["hours_per_day"] = "To be confirmed"
         quality = toc_data.get("quality") or {}
         evaluation = quality.get("content_evaluation") or {}
         if (
@@ -4522,10 +4566,10 @@ async def send_shortlist_mail(
                         requirement.get("toc_action")
                         or (requirement.get("extracted") or {}).get("toc_action")
                     ).lower()
-                    # A generated ToC needs a client-confirmed duration. A
-                    # client-supplied agenda can still be sent as provided.
+                    # Confirmed batches need a stated duration; proposal
+                    # batches can send a database-backed topic outline while
+                    # dates and schedule remain unconfirmed.
                     requires_toc = True
-                    duration_confirmed = _confirmed_training_duration_days(requirement) is not None
                     if _has_client_supplied_toc(requirement):
                         if "approved toc/course agenda is attached" not in body.lower():
                             body = _insert_before_signature(
