@@ -49,8 +49,8 @@ const T = {
   greenLight: '#DBEAFE',
   red: '#DC2626',
   redLight: '#FEE2E2',
-  orange: '#2563EB',
-  orangeLight: '#DBEAFE',
+  orange: '#EA580C',
+  orangeLight: '#FFEDD5',
   // Shadows
   shadow: '0 1px 3px rgba(0,0,0,0.06), 0 1px 2px rgba(0,0,0,0.04)',
   shadowMd: '0 4px 12px rgba(0,0,0,0.07), 0 1px 3px rgba(0,0,0,0.04)',
@@ -478,7 +478,7 @@ const CSS = `
     top: 0;
     height: 3px;
     border-radius: 999px;
-    background: ${T.brand};
+    background: var(--workflow-color);
     opacity: 0.65;
     z-index: 2;
   }
@@ -487,8 +487,8 @@ const CSS = `
     left: 9px;
     top: 9px;
     transform: scale(1);
-    background: #EFF6FF;
-    color: ${T.brandDark};
+    background: var(--workflow-soft);
+    color: var(--workflow-color);
     font-size: 11px;
     font-weight: 800;
     width: 22px;
@@ -497,15 +497,15 @@ const CSS = `
     display: flex;
     align-items: center;
     justify-content: center;
-    border: 1px solid #DBEAFE;
+    border: 1px solid var(--workflow-ring);
     z-index: 2;
   }
   .workflow-icon {
     width: 34px;
     height: 34px;
     border-radius: 9px;
-    background: #EFF6FF;
-    border: 1px solid #DBEAFE;
+    background: var(--workflow-soft);
+    border: 1px solid var(--workflow-ring);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -544,7 +544,7 @@ const CSS = `
     min-height: 22px;
     padding: 4px 6px;
     border-radius: 999px;
-    background: #EFF6FF;
+    background: var(--workflow-soft);
     display: inline-flex;
     align-items: center;
     justify-content: center;
