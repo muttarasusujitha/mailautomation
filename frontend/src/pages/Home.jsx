@@ -21,7 +21,7 @@ import {
 // ─── Design Tokens ───────────────────────────────────────────
 const T = {
   // Neutrals
-  bg: '#F7F8FA',
+  bg: '#FFFFFF',
   surface: '#FFFFFF',
   border: '#E5E8EE',
   borderLight: '#F0F2F5',
@@ -35,22 +35,22 @@ const T = {
   brandLight: '#eff6ff',
   brandMid: '#3b82f6',
   // Accents
-  sky: '#0EA5E9',
-  skyLight: '#E0F2FE',
-  teal: '#0D9488',
-  tealLight: '#CCFBF1',
-  violet: '#7C3AED',
-  violetLight: '#EDE9FE',
-  pink: '#DB2777',
-  pinkLight: '#FCE7F3',
-  amber: '#D97706',
-  amberLight: '#FEF3C7',
-  green: '#059669',
-  greenLight: '#D1FAE5',
+  sky: '#2563EB',
+  skyLight: '#DBEAFE',
+  teal: '#1D4ED8',
+  tealLight: '#DBEAFE',
+  violet: '#3B82F6',
+  violetLight: '#DBEAFE',
+  pink: '#60A5FA',
+  pinkLight: '#EFF6FF',
+  amber: '#1E40AF',
+  amberLight: '#DBEAFE',
+  green: '#2563EB',
+  greenLight: '#DBEAFE',
   red: '#DC2626',
   redLight: '#FEE2E2',
-  orange: '#EA580C',
-  orangeLight: '#FFEDD5',
+  orange: '#2563EB',
+  orangeLight: '#DBEAFE',
   // Shadows
   shadow: '0 1px 3px rgba(0,0,0,0.06), 0 1px 2px rgba(0,0,0,0.04)',
   shadowMd: '0 4px 12px rgba(0,0,0,0.07), 0 1px 3px rgba(0,0,0,0.04)',
@@ -62,12 +62,12 @@ const T = {
 const CSS = `
   @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@600;700;800&family=JetBrains+Mono:wght@400;500&display=swap');
 
-  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  .home-page, .home-page *, .home-page *::before, .home-page *::after { box-sizing: border-box; }
   html { scroll-behavior: smooth; }
-  body { font-family: 'Inter', system-ui, sans-serif; background: ${T.bg}; color: ${T.textPrimary}; overflow-x: hidden; }
-  h1, h2, h3, h4, h5, h6 { font-family: 'Plus Jakarta Sans', system-ui, sans-serif; }
+  .home-page { font-family: 'Inter', system-ui, sans-serif; background: ${T.bg}; color: ${T.textPrimary}; overflow-x: hidden; }
+  .home-page h1, .home-page h2, .home-page h3, .home-page h4, .home-page h5, .home-page h6 { font-family: 'Plus Jakarta Sans', system-ui, sans-serif; }
 
-  ::selection { background: ${T.brandLight}; color: ${T.brand}; }
+  .home-page ::selection { background: ${T.brandLight}; color: ${T.brand}; }
 
   /* scrollbar */
   html { scrollbar-width: thin; scrollbar-color: #94A3B8 #EDF2F7; }
@@ -205,7 +205,7 @@ const CSS = `
   .live-ping { position:relative; display:inline-flex; }
   .live-ping::before {
     content:''; position:absolute; inset:-2px; border-radius:50%;
-    background:#22C55E; animation: ping 1.5s ease-out infinite; opacity:0.4;
+    background:${T.brand}; animation: ping 1.5s ease-out infinite; opacity:0.24;
   }
 
   /* Ticker CSS removed for reduced bundle size */
@@ -219,9 +219,9 @@ const CSS = `
     grid-template-rows: minmax(0, 1fr) auto;
     overflow: hidden;
     background:
-      radial-gradient(circle at 78% 38%, rgba(34,211,188,0.16), transparent 30%),
-      radial-gradient(circle at 15% 10%, rgba(59,130,246,0.22), transparent 36%),
-      linear-gradient(120deg, #07111f 0%, #0b1b2c 58%, #10283a 100%);
+      radial-gradient(ellipse at 78% 42%, rgba(37,99,235,0.10), transparent 35%),
+      radial-gradient(ellipse at 18% 14%, rgba(147,197,253,0.22), transparent 38%),
+      linear-gradient(120deg, #FFFFFF 0%, #F8FBFF 58%, #EFF6FF 100%);
   }
   .hero-main {
     width: 100%;
@@ -239,7 +239,82 @@ const CSS = `
     gap: clamp(28px, 4vw, 56px);
     align-items: center;
   }
-  .hero-image-panel { min-height: clamp(480px, 70vh, 600px); }
+  .hero-image-panel {
+    min-height: clamp(480px, 64vh, 590px);
+    position: relative;
+    overflow: hidden;
+    border: 1px solid #DBEAFE;
+    border-radius: 22px;
+    background: #FFFFFF;
+    box-shadow: 0 24px 60px rgba(30,64,175,0.12), 0 4px 12px rgba(15,23,42,0.04);
+  }
+  .preview-topbar {
+    height: 68px;
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    padding: 0 22px;
+    border-bottom: 1px solid #EAF0F8;
+    background: rgba(255,255,255,0.96);
+  }
+  .preview-brand-icon {
+    width: 34px;
+    height: 34px;
+    display: grid;
+    place-items: center;
+    border-radius: 10px;
+    color: ${T.brand};
+    background: #EFF6FF;
+    border: 1px solid #DBEAFE;
+  }
+  .preview-heading { display: grid; gap: 2px; }
+  .preview-heading strong { color: #0F172A; font-size: 12.5px; font-weight: 800; }
+  .preview-heading span { color: #64748B; font-size: 10.5px; }
+  .preview-demo-label {
+    margin-left: auto;
+    padding: 6px 9px;
+    border: 1px solid #DBEAFE;
+    border-radius: 999px;
+    color: #1D4ED8;
+    background: #F8FBFF;
+    font-size: 9px;
+    font-weight: 800;
+    letter-spacing: 0.08em;
+  }
+  .preview-body { display: grid; gap: 14px; padding: 18px; }
+  .preview-request-card, .preview-pipeline-card, .preview-match-card {
+    border: 1px solid #E2EAF5;
+    border-radius: 14px;
+    background: #FFFFFF;
+    box-shadow: 0 2px 7px rgba(15,23,42,0.025);
+  }
+  .preview-request-card { padding: 17px; }
+  .preview-request-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+  .preview-overline { display: block; margin-bottom: 5px; color: #64748B; font-size: 9px; font-weight: 800; letter-spacing: 0.09em; }
+  .preview-request-heading h3 { color: #0F172A; font-size: 17px; font-weight: 800; letter-spacing: -0.02em; }
+  .preview-status { display: inline-flex; align-items: center; gap: 6px; padding: 5px 8px; border: 1px solid #BFDBFE; border-radius: 999px; color: #1D4ED8; background: #EFF6FF; font-size: 10px; font-weight: 700; white-space: nowrap; }
+  .preview-status i { width: 6px; height: 6px; border-radius: 50%; background: ${T.brand}; }
+  .preview-request-meta { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 17px; padding-top: 13px; border-top: 1px solid #EEF2F8; }
+  .preview-request-meta div { display: grid; gap: 4px; }
+  .preview-request-meta span { color: #94A3B8; font-size: 8px; font-weight: 800; letter-spacing: 0.07em; }
+  .preview-request-meta strong { color: #334155; font-size: 10px; font-weight: 700; }
+  .preview-lower-grid { display: grid; grid-template-columns: 1.05fr 0.95fr; gap: 14px; min-height: 292px; }
+  .preview-pipeline-card, .preview-match-card { padding: 15px; }
+  .preview-card-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 11px; }
+  .preview-card-head strong { color: #0F172A; font-size: 11.5px; font-weight: 800; }
+  .preview-card-head > span { display: inline-flex; align-items: center; gap: 4px; color: #2563EB; font-size: 9px; font-weight: 700; white-space: nowrap; }
+  .preview-pipeline-row { display: grid; grid-template-columns: 24px 1fr auto; align-items: center; gap: 8px; min-height: 49px; border-top: 1px solid #F1F5F9; color: #64748B; font-size: 9.5px; }
+  .preview-pipeline-row.active { color: #1E3A8A; font-weight: 700; }
+  .preview-pipeline-row small { color: #94A3B8; font-size: 8.5px; }
+  .preview-pipeline-row.active small { color: #2563EB; }
+  .preview-step-icon { width: 22px; height: 22px; display: grid; place-items: center; border-radius: 7px; color: #64748B; background: #F1F5F9; }
+  .preview-step-icon.done, .preview-pipeline-row.active .preview-step-icon { color: #2563EB; background: #EFF6FF; }
+  .preview-trainer-row { display: flex; align-items: center; gap: 8px; min-height: 57px; border-top: 1px solid #F1F5F9; }
+  .preview-avatar { width: 28px; height: 28px; display: grid; place-items: center; flex: 0 0 auto; border-radius: 9px; color: #1D4ED8; background: #DBEAFE; font-size: 8px; font-weight: 800; }
+  .preview-trainer-details { display: grid; gap: 3px; min-width: 0; }
+  .preview-trainer-details strong { color: #334155; font-size: 9.5px; }
+  .preview-trainer-details small { color: #94A3B8; font-size: 8px; white-space: nowrap; }
+  .preview-score { margin-left: auto; color: #1D4ED8; font-size: 10px; font-weight: 800; }
 
   /* Feature scroller */
   .feature-scroll-shell {
@@ -324,7 +399,7 @@ const CSS = `
     min-height: 24px;
     padding: 3px 9px;
     border-radius: 999px;
-    border: 1px solid rgba(5,150,105,0.18);
+    border: 1px solid rgba(37,99,235,0.16);
     background: ${T.greenLight};
     color: ${T.green};
     font-size: 11px;
@@ -336,7 +411,7 @@ const CSS = `
     height: 7px;
     border-radius: 999px;
     background: ${T.green};
-    box-shadow: 0 0 0 5px rgba(5,150,105,0.12);
+    box-shadow: 0 0 0 5px rgba(37,99,235,0.10);
     animation: dotBlink 1.4s ease-in-out infinite;
   }
   .workflow-flow-scroll {
@@ -379,11 +454,11 @@ const CSS = `
   .workflow-step:last-child::after { display: none; }
   .workflow-card {
     width: 100%;
-    height: 166px;
-    background: rgba(255,255,255,0.92);
-    border: 3px solid var(--workflow-ring);
-    border-radius: 8px;
-    padding: 17px 8px 10px;
+    height: 174px;
+    background: #FFFFFF;
+    border: 1px solid #DBEAFE;
+    border-radius: 16px;
+    padding: 19px 10px 12px;
     position: relative;
     cursor: default;
     display: flex;
@@ -391,11 +466,10 @@ const CSS = `
     align-items: center;
     text-align: center;
     overflow: visible;
-    box-shadow: 0 0 0 4px var(--workflow-soft), 0 0 0 7px var(--workflow-ring);
-    animation: workflowCardRun var(--workflow-duration) cubic-bezier(0.22,1,0.36,1) infinite;
-    animation-delay: var(--workflow-delay);
-    will-change: background-color, border-color, box-shadow, transform;
+    box-shadow: 0 2px 8px rgba(15,23,42,0.04);
+    transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
   }
+  .workflow-card:hover { border-color: #93C5FD; box-shadow: 0 10px 24px rgba(37,99,235,0.10); transform: translateY(-3px); }
   .workflow-card::before {
     content: '';
     position: absolute;
@@ -403,11 +477,9 @@ const CSS = `
     right: 12px;
     top: 0;
     height: 3px;
-    border-radius: 0 0 999px 999px;
-    background: var(--workflow-color);
-    transform-origin: center;
-    animation: workflowAccent var(--workflow-duration) ease-in-out infinite;
-    animation-delay: var(--workflow-delay);
+    border-radius: 999px;
+    background: ${T.brand};
+    opacity: 0.65;
     z-index: 2;
   }
   .workflow-number {
@@ -415,8 +487,8 @@ const CSS = `
     left: 9px;
     top: 9px;
     transform: scale(1);
-    background: var(--workflow-color);
-    color: #fff;
+    background: #EFF6FF;
+    color: ${T.brandDark};
     font-size: 11px;
     font-weight: 800;
     width: 22px;
@@ -425,23 +497,19 @@ const CSS = `
     display: flex;
     align-items: center;
     justify-content: center;
-    box-shadow: 0 8px 18px var(--workflow-soft);
-    animation: workflowNumberRun var(--workflow-duration) ease-in-out infinite;
-    animation-delay: var(--workflow-delay);
+    border: 1px solid #DBEAFE;
     z-index: 2;
   }
   .workflow-icon {
     width: 34px;
     height: 34px;
     border-radius: 9px;
-    background: ${T.surface};
-    border: 1px solid var(--workflow-soft);
+    background: #EFF6FF;
+    border: 1px solid #DBEAFE;
     display: flex;
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
-    animation: workflowIconRun var(--workflow-duration) ease-in-out infinite;
-    animation-delay: var(--workflow-delay);
   }
   .workflow-copy {
     min-width: 0;
@@ -476,7 +544,7 @@ const CSS = `
     min-height: 22px;
     padding: 4px 6px;
     border-radius: 999px;
-    background: var(--workflow-soft);
+    background: #EFF6FF;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -489,17 +557,13 @@ const CSS = `
     white-space: nowrap;
     position: relative;
     z-index: 1;
-    animation: workflowStateRun var(--workflow-duration) ease-in-out infinite;
-    animation-delay: var(--workflow-delay);
   }
   .workflow-step-state span {
     width: 5px;
     height: 5px;
     border-radius: 50%;
     background: var(--workflow-color);
-    box-shadow: 0 0 0 4px var(--workflow-soft);
-    animation: workflowStatusDot var(--workflow-duration) ease-in-out infinite;
-    animation-delay: var(--workflow-delay);
+    box-shadow: 0 0 0 3px #DBEAFE;
   }
   .workflow-conversation {
     position: relative;
@@ -856,7 +920,11 @@ const CSS = `
     .cols-mobile-1 { grid-template-columns: 1fr !important; }
     .cols-mobile-2 { grid-template-columns: repeat(2,1fr) !important; }
     .hero-main { padding: 34px 20px; }
-    .hero-image-panel { min-height: 430px; border-radius: 22px !important; }
+    .hero-image-panel { min-height: 430px; }
+    .preview-body { padding: 13px; }
+    .preview-lower-grid { grid-template-columns: 1fr; min-height: auto; }
+    .preview-pipeline-card, .preview-match-card { padding: 12px; }
+    .preview-trainer-row { min-height: 46px; }
     .feature-scroll-card { flex-basis: min(270px, 80vw); width: min(270px, 80vw); height: 385px; }
     .workflow-shell { gap: 16px; }
     .workflow-panel-head { padding: 15px 15px 0; }
@@ -870,7 +938,12 @@ const CSS = `
   @media(max-width:480px){
     .cols-mobile-2 { grid-template-columns: 1fr !important; }
     .hero-main { padding-inline: 16px; }
-    .hero-image-panel { min-height: 390px; }
+    .hero-image-panel { min-height: 0; border-radius: 18px; }
+    .preview-topbar { height: 58px; padding-inline: 13px; }
+    .preview-demo-label { padding: 5px 6px; font-size: 7px; }
+    .preview-request-card { padding: 12px; }
+    .preview-request-meta { gap: 6px; }
+    .preview-request-meta strong { font-size: 8.5px; }
     .workflow-panel-head { align-items: flex-start; flex-direction: column; }
     .feature-scroll-card { height: 395px; }
   }
@@ -1132,22 +1205,14 @@ const FEATURES = [
 
 const LOOPING_FEATURES = [...FEATURES, ...FEATURES]
 
-function FeatureCard({ feature, delay, tabIndex = 0 }) {
-  const [hov, setHov] = useState(false)
-  const borderColor = hov ? feature.color + '30' : T.border
-  const boxShadow = hov ? T.shadowMd : T.shadow
-  
+function FeatureCard({ feature, delay }) {
   return (
-    <button
+    <article
       className="card-hover fade-up feature-card-inner"
-      tabIndex={tabIndex}
-      style={{ height: '100%', animationDelay: delay, background: T.surface, border: `1.5px solid ${borderColor}`, borderRadius: 12, padding: '17px', boxShadow, transition: 'all 0.2s', cursor: 'pointer', display: 'block', width: '100%', textAlign: 'left' }}
-      onMouseEnter={() => setHov(true)} 
-      onMouseLeave={() => setHov(false)}
-      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') setHov(!hov) }}
+      style={{ height: '100%', animationDelay: delay, background: T.surface, border: `1px solid ${T.border}`, borderRadius: 16, padding: '20px', boxShadow: T.shadow, transition: 'all 0.2s', display: 'block', width: '100%', textAlign: 'left' }}
     >
       <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 14 }}>
-        <div style={{ width: 40, height: 40, borderRadius: 10, background: feature.bg, display: 'flex', alignItems: 'center', justifyContent: 'center', transition: 'transform 0.2s', transform: hov ? 'scale(1.06)' : 'scale(1)' }}>
+        <div style={{ width: 42, height: 42, borderRadius: 12, background: feature.bg, display: 'flex', alignItems: 'center', justifyContent: 'center', transition: 'transform 0.2s' }}>
           <feature.icon size={20} color={feature.color} />
         </div>
         <Badge color={feature.color} bg={feature.bg}>{feature.tag}</Badge>
@@ -1180,7 +1245,7 @@ function FeatureCard({ feature, delay, tabIndex = 0 }) {
           </div>
         </div>
       )}
-    </button>
+    </article>
   )
 }
 
@@ -1195,7 +1260,6 @@ FeatureCard.propTypes = {
     points: PropTypes.arrayOf(PropTypes.string).isRequired,
   }).isRequired,
   delay: PropTypes.string,
-  tabIndex: PropTypes.number,
 }
 
 // ─── Integration logos ────────────────────────────────────────
@@ -1214,34 +1278,51 @@ const WORKFLOW = [
 
 function HeroImagePanel() {
   return (
-    <div className="hero-image-panel" style={{
-      position: 'relative',
-      borderRadius: 28,
-      overflow: 'hidden',
-      border: `1px solid ${T.border}`,
-      boxShadow: T.shadowXl,
-      background: 'linear-gradient(135deg, #F8FBFF 0%, #EAF3FF 48%, #FFFFFF 100%)',
-    }}>
-      <img
-        src="/images/office-girl.png"
-        alt="Recruitment operations workspace"
-        style={{
-          position: 'absolute',
-          inset: 0,
-          width: '112%',
-          height: '112%',
-          objectFit: 'contain',
-          objectPosition: 'center top',
-          transform: 'translate(-5%, 0)',
-          filter: 'saturate(1.04) brightness(1.13)',
-          mixBlendMode: 'multiply',
-        }}
-      />
-      <div style={{
-        position: 'absolute',
-        inset: 0,
-        background: 'linear-gradient(90deg, rgba(255,255,255,0.58), rgba(235,244,255,0.12) 44%, rgba(226,239,255,0.62)), linear-gradient(0deg, rgba(255,255,255,0.82), rgba(255,255,255,0.02) 48%, rgba(219,234,254,0.38))',
-      }} />
+    <div className="hero-image-panel" role="img" aria-label="Illustrative TrainerSync workspace preview showing client requirements, trainer matches, and pipeline status">
+      <div className="preview-topbar">
+        <div className="preview-brand-icon"><LayoutDashboard size={17} /></div>
+        <div className="preview-heading"><strong>Requirement workspace</strong><span>Operations overview</span></div>
+        <span className="preview-demo-label">PRODUCT PREVIEW</span>
+      </div>
+
+      <div className="preview-body">
+        <div className="preview-request-card">
+          <div className="preview-request-heading">
+            <div><span className="preview-overline">CLIENT REQUIREMENT</span><h3>DevOps enablement</h3></div>
+            <span className="preview-status"><i /> In progress</span>
+          </div>
+          <div className="preview-request-meta">
+            <div><span>FORMAT</span><strong>Instructor-led</strong></div>
+            <div><span>TRAINERS</span><strong>3 shortlisted</strong></div>
+            <div><span>DELIVERY</span><strong>Dates to confirm</strong></div>
+          </div>
+        </div>
+
+        <div className="preview-lower-grid">
+          <div className="preview-pipeline-card">
+            <div className="preview-card-head"><strong>Request pipeline</strong><span>View all <ArrowRight size={12} /></span></div>
+            <div className="preview-pipeline-row"><span className="preview-step-icon done"><CheckCircle size={13} /></span><span>Requirement received</span><small>Done</small></div>
+            <div className="preview-pipeline-row"><span className="preview-step-icon done"><CheckCircle size={13} /></span><span>Trainer shortlist</span><small>Done</small></div>
+            <div className="preview-pipeline-row active"><span className="preview-step-icon"><UserCheck size={13} /></span><span>Client handoff</span><small>Next</small></div>
+            <div className="preview-pipeline-row"><span className="preview-step-icon"><Calendar size={13} /></span><span>Interview & decision</span><small>Later</small></div>
+          </div>
+
+          <div className="preview-match-card">
+            <div className="preview-card-head"><strong>Trainer matches</strong><span>3 found</span></div>
+            {[
+              ['AG', 'Anil G.', 'AWS · Kubernetes', '94%'],
+              ['YP', 'Yamuna P.', 'Python · Azure', '88%'],
+              ['SK', 'Shiva K.', 'Docker · CI/CD', '82%'],
+            ].map(([initials, name, skills, score]) => (
+              <div className="preview-trainer-row" key={initials}>
+                <span className="preview-avatar">{initials}</span>
+                <span className="preview-trainer-details"><strong>{name}</strong><small>{skills}</small></span>
+                <span className="preview-score">{score}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
     </div>
   )
 }
@@ -1284,8 +1365,9 @@ export default function Home({ user, onLogout }) {
   }, [])
 
   useEffect(() => {
-    if (featurePaused) return undefined
-    const timer = globalThis.setInterval(() => moveFeatureRail(1), 2400)
+    const reduceMotion = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    if (featurePaused || reduceMotion) return undefined
+    const timer = globalThis.setInterval(() => moveFeatureRail(1), 4200)
     return () => globalThis.clearInterval(timer)
   }, [featurePaused, moveFeatureRail])
 
@@ -1296,7 +1378,7 @@ export default function Home({ user, onLogout }) {
   ]
 
   return (
-    <div style={{ minHeight: '100vh', background: T.bg, color: T.textPrimary, overflowX: 'hidden' }}>
+    <div className="home-page" style={{ minHeight: '100vh', background: T.bg, color: T.textPrimary, overflowX: 'hidden' }}>
       <style>{CSS}</style>
 
       {/* ══════════════════════════════════════════════
@@ -1304,7 +1386,7 @@ export default function Home({ user, onLogout }) {
       ══════════════════════════════════════════════ */}
       <nav style={{
         position: 'fixed', top: 0, left: 0, right: 0, zIndex: 1000, height: 56,
-        background: navScrolled ? 'rgba(247,248,250,0.95)' : T.bg,
+        background: navScrolled ? 'rgba(255,255,255,0.96)' : T.bg,
         backdropFilter: navScrolled ? 'blur(16px)' : 'none',
         borderBottom: `1px solid ${navScrolled ? T.border : 'transparent'}`,
         boxShadow: navScrolled ? T.shadow : 'none',
@@ -1350,35 +1432,35 @@ export default function Home({ user, onLogout }) {
                 <div className="live-ping">
                   <div style={{ width: 6, height: 6, borderRadius: '50%', background: T.green, position: 'relative', zIndex: 1, display: 'block' }} />
                 </div>
-                <span style={{ fontSize: 12.5, fontWeight: 700, color: '#0f766e' }}>
+                <span style={{ fontSize: 12.5, fontWeight: 700, color: T.brandDark }}>
                   Client requests · trainer matching · delivery operations
                 </span>
               </div>
             </div>
 
             {/* Headline */}
-            <h1 className="fade-up" style={{ animationDelay: '0.07s', fontSize: 'clamp(2.35rem, 4.8vw, 3.85rem)', fontWeight: 800, lineHeight: 1.02, letterSpacing: '-0.045em', color: '#f8fafc', marginBottom: 18, maxWidth: 670 }}>
+            <h1 className="fade-up" style={{ animationDelay: '0.07s', fontSize: 'clamp(2.35rem, 4.8vw, 3.85rem)', fontWeight: 800, lineHeight: 1.02, letterSpacing: '-0.045em', color: '#0F172A', marginBottom: 18, maxWidth: 670 }}>
               From client request<br />
-              <span style={{ color: '#67e8d4', fontSize: '0.92em' }}>to training delivered.</span>
+              <span style={{ color: T.brand, fontSize: '0.92em' }}>to training delivered.</span>
             </h1>
 
-            <p className="fade-up" style={{ animationDelay: '0.14s', fontSize: 16.5, color: '#c3d2e2', lineHeight: 1.65, marginBottom: 22, maxWidth: 560 }}>
+            <p className="fade-up" style={{ animationDelay: '0.14s', fontSize: 16.5, color: '#475569', lineHeight: 1.65, marginBottom: 22, maxWidth: 560 }}>
               TrainerSync gives training teams one workspace to organize every client requirement, find suitable trainers, coordinate interviews and decisions, and track confirmed work through purchase orders and invoices.
             </p>
 
             {/* Checklist */}
             <ul className="fade-up" style={{ animationDelay: '0.18s', listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 20 }}>
               {[
-                { text: 'A separate, visible pipeline for every client request', icon: Layers, color: '#67e8d4' },
-                { text: 'Resume-backed trainer matching and shortlist review', icon: Brain, color: '#93c5fd' },
-                { text: 'ToC, interviews, client decisions and date coordination', icon: Calendar, color: '#c4b5fd' },
-                { text: 'PO, invoice and offline-training logistics tracking', icon: FileText, color: '#fdba74' },
+                { text: 'A separate, visible pipeline for every client request', icon: Layers, color: '#2563EB' },
+                { text: 'Resume-backed trainer matching and shortlist review', icon: Brain, color: '#3B82F6' },
+                { text: 'ToC, interviews, client decisions and date coordination', icon: Calendar, color: '#1D4ED8' },
+                { text: 'PO, invoice and offline-training logistics tracking', icon: FileText, color: '#60A5FA' },
               ].map((item) => (
                 <li key={item.text} style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                   <div style={{ width: 20, height: 20, borderRadius: 6, background: `${item.color}15`, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                     <item.icon size={11} color={item.color} />
                   </div>
-                  <span style={{ fontSize: 13, lineHeight: 1.4, color: '#d7e2ee', fontWeight: 500 }}>{item.text}</span>
+                  <span style={{ fontSize: 13, lineHeight: 1.4, color: '#334155', fontWeight: 500 }}>{item.text}</span>
                 </li>
               ))}
             </ul>
@@ -1507,7 +1589,11 @@ export default function Home({ user, onLogout }) {
             onTouchEnd={() => setFeaturePaused(false)}
             onTouchCancel={() => setFeaturePaused(false)}
             onFocus={() => setFeaturePaused(true)}
-            onBlur={() => setFeaturePaused(false)}
+            onBlur={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget)) setFeaturePaused(false)
+            }}
+            onMouseEnter={() => setFeaturePaused(true)}
+            onMouseLeave={() => setFeaturePaused(false)}
             onKeyDown={(e) => {
               if (e.key === 'ArrowRight') { moveFeatureRail(1); e.preventDefault() }
               if (e.key === 'ArrowLeft') { moveFeatureRail(-1); e.preventDefault() }
@@ -1524,7 +1610,6 @@ export default function Home({ user, onLogout }) {
                   <FeatureCard
                     feature={feature}
                     delay={`${(i % FEATURES.length) * 0.07}s`}
-                    tabIndex={i >= FEATURES.length ? -1 : 0}
                   />
                 </div>
               ))}
@@ -1538,13 +1623,13 @@ export default function Home({ user, onLogout }) {
       {/* ══════════════════════════════════════════════
           FOOTER
       ══════════════════════════════════════════════ */}
-      <footer style={{ background: T.textPrimary, padding: '44px 28px 28px' }}>
+      <footer style={{ background: '#FFFFFF', borderTop: `1px solid ${T.border}`, padding: '44px 28px 28px' }}>
         <div style={{ maxWidth: 1200, margin: '0 auto' }}>
           <div style={{ display: 'grid', gridTemplateColumns: '1.8fr 1fr 1fr', gap: 40, marginBottom: 36 }} className="cols-mobile-2">
             {/* Brand */}
             <div>
-              <BrandMark size="sm" theme="dark" className="mb-3" onClick={() => navigate('/home')} />
-              <p style={{ fontSize: 13, color: '#6B7280', lineHeight: 1.7, maxWidth: 240 }}>
+              <BrandMark size="sm" className="mb-3" onClick={() => navigate('/home')} />
+              <p style={{ fontSize: 13, color: '#64748B', lineHeight: 1.7, maxWidth: 240 }}>
                 TrainerSync organizes client requests, trainer matching, communication, course planning, and training delivery in one place.
               </p>
             </div>
@@ -1554,13 +1639,13 @@ export default function Home({ user, onLogout }) {
               { title: 'Company', links: ['About', 'Contact', 'Privacy Policy', 'Terms', 'Support'] },
             ].map(({ title, links }) => (
               <div key={title}>
-                <p style={{ fontSize: 12, fontWeight: 700, color: '#9CA3AF', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 14 }}>{title}</p>
+                <p style={{ fontSize: 12, fontWeight: 700, color: '#64748B', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 14 }}>{title}</p>
                 <ul style={{ listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 8 }}>
                   {links.map(l => (
                     <li key={l}>
-                      <button style={{ fontSize: 13, color: '#6B7280', cursor: 'pointer', transition: 'color 0.15s', background: 'none', border: 'none', padding: 0, font: 'inherit' }}
-                        onMouseEnter={e => e.target.style.color = '#fff'}
-                        onMouseLeave={e => e.target.style.color = '#6B7280'}>{l}</button>
+                      <button style={{ fontSize: 13, color: '#475569', cursor: 'pointer', transition: 'color 0.15s', background: 'none', border: 'none', padding: 0, font: 'inherit' }}
+                        onMouseEnter={e => e.target.style.color = T.brand}
+                        onMouseLeave={e => e.target.style.color = '#475569'}>{l}</button>
                     </li>
                   ))}
                 </ul>
@@ -1568,9 +1653,9 @@ export default function Home({ user, onLogout }) {
             ))}
           </div>
 
-          <div style={{ borderTop: '1px solid #1F2937', paddingTop: 24, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-            <p style={{ fontSize: 12.5, color: '#4B5563', margin: 0 }}>© 2026 TrainerSync · Clahan Technologies. All rights reserved.</p>
-            <p style={{ fontSize: 12, color: '#374151', margin: 0 }}>Match · Outreach · Track · Confirm</p>
+          <div style={{ borderTop: `1px solid ${T.border}`, paddingTop: 24, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+            <p style={{ fontSize: 12.5, color: '#64748B', margin: 0 }}>© 2026 TrainerSync · Clahan Technologies. All rights reserved.</p>
+            <p style={{ fontSize: 12, color: T.brandDark, margin: 0 }}>Match · Outreach · Track · Confirm</p>
           </div>
         </div>
       </footer>
