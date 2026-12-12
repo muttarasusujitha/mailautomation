@@ -456,7 +456,7 @@ const CSS = `
     width: 100%;
     height: 174px;
     background: #FFFFFF;
-    border: 1px solid #DBEAFE;
+    border: 1px solid var(--workflow-ring);
     border-radius: 16px;
     padding: 19px 10px 12px;
     position: relative;
@@ -469,7 +469,7 @@ const CSS = `
     box-shadow: 0 2px 8px rgba(15,23,42,0.04);
     transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
   }
-  .workflow-card:hover { border-color: #93C5FD; box-shadow: 0 10px 24px rgba(37,99,235,0.10); transform: translateY(-3px); }
+  .workflow-card:hover { border-color: var(--workflow-color); box-shadow: 0 10px 24px var(--workflow-soft); transform: translateY(-3px); }
   .workflow-card::before {
     content: '';
     position: absolute;
@@ -487,8 +487,8 @@ const CSS = `
     left: 9px;
     top: 9px;
     transform: scale(1);
-    background: var(--workflow-soft);
-    color: var(--workflow-color);
+    background: var(--workflow-color);
+    color: #FFFFFF;
     font-size: 11px;
     font-weight: 800;
     width: 22px;
@@ -1267,13 +1267,13 @@ FeatureCard.propTypes = {
 
 // ─── Workflow Flow ────────────────────────────────────────────
 const WORKFLOW = [
-  { icon: Inbox,       label: 'Client Request', color: T.orange, desc: 'Email parsed automatically' },
-  { icon: Brain,       label: 'AI Match',       color: T.brand,  desc: 'Score all trainer profiles' },
-  { icon: Filter,      label: 'Shortlist',      color: T.violet, desc: 'Filter by skill & rate' },
-  { icon: Send,        label: 'Outreach',       color: T.sky,    desc: 'Email + WhatsApp sent' },
-  { icon: Reply,       label: 'Reply Track',    color: T.teal,   desc: 'Real-time conversation threads' },
-  { icon: Calendar,    label: 'Interview',      color: T.amber,  desc: 'Slot booking & scheduling' },
-  { icon: CheckCircle, label: 'Confirmed',      color: T.green,  desc: 'Training confirmation' },
+  { icon: Inbox,       label: 'Client Request', color: '#EA580C', desc: 'Email parsed automatically' },
+  { icon: Brain,       label: 'AI Match',       color: '#2563EB', desc: 'Score all trainer profiles' },
+  { icon: Filter,      label: 'Shortlist',      color: '#7C3AED', desc: 'Filter by skill & rate' },
+  { icon: Send,        label: 'Outreach',       color: '#0EA5E9', desc: 'Email + WhatsApp sent' },
+  { icon: Reply,       label: 'Reply Track',    color: '#0D9488', desc: 'Real-time conversation threads' },
+  { icon: Calendar,    label: 'Interview',      color: '#D97706', desc: 'Slot booking & scheduling' },
+  { icon: CheckCircle, label: 'Confirmed',      color: '#059669', desc: 'Training confirmation' },
 ]
 
 function HeroImagePanel() {
