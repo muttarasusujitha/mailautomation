@@ -626,6 +626,26 @@ jobs:
         run: |
           compose_files=(-f microservices/docker-compose.yml -f microservices/docker-compose.registry.yml)
           if ! docker compose "${compose_files[@]}" up -d --no-build --pull never --wait --wait-timeout 900; then
+            echo "Document service health state:"
+            docker inspect --format '{{json .State.Health}}' ts-document-service 2>/dev/null || true
+            echo "Document service startup logs (last 120 lines; Atlas URI redacted):"
+            python3 - <<'PY'
+          import os
+          import subprocess
+
+          result = subprocess.run(
+              ["docker", "logs", "--tail", "120", "ts-document-service"],
+              text=True,
+              stdout=subprocess.PIPE,
+              stderr=subprocess.STDOUT,
+              check=False,
+          )
+          atlas_uri = os.environ.get("MONGODB_ATLAS_URL", "")
+          output = result.stdout or "(no container logs available)\n"
+          if atlas_uri:
+              output = output.replace(atlas_uri, "[REDACTED_ATLAS_URI]")
+          print(output, end="")
+          PY
             echo "Celery beat health state:"
             docker inspect --format '{{json .State.Health}}' ts-celery-beat || true
             echo "Celery beat processes (arguments only):"
