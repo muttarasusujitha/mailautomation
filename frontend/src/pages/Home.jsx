@@ -2,7 +2,7 @@
 // Professional SaaS Operations Home Page
 // Uses: lucide-react, react-router-dom, inline styles only (Tailwind-free for portability)
 
-import { useState, useEffect, useRef, useCallback } from 'react'
+import { useState, useEffect } from 'react'
 import PropTypes from 'prop-types'
 import { useNavigate } from 'react-router-dom'
 import BrandMark from '../components/BrandMark'
@@ -13,7 +13,7 @@ import {
   Inbox, FileText, UserCheck, PhoneCall,
   RefreshCw, Layers,
   MailCheck, Reply,
-  Award, Repeat2,
+  Award,
   SquareKanban,
   LayoutDashboard
 } from 'lucide-react'
@@ -316,42 +316,25 @@ const CSS = `
   .preview-trainer-details small { color: #94A3B8; font-size: 8px; white-space: nowrap; }
   .preview-score { margin-left: auto; color: #1D4ED8; font-size: 10px; font-weight: 800; }
 
-  /* Feature scroller */
-  .feature-scroll-shell {
-    position: relative;
-    overflow-x: auto;
-    overflow-y: hidden;
-    scroll-snap-type: x mandatory;
-    scrollbar-width: none;
-    scrollbar-color: ${T.brand}35 ${T.borderLight};
-    overscroll-behavior-inline: contain;
-    touch-action: pan-x;
-    cursor: grab;
-    padding: 6px 2px 18px;
-    -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 22px, #000 calc(100% - 22px), transparent 100%);
-    mask-image: linear-gradient(90deg, transparent 0, #000 22px, #000 calc(100% - 22px), transparent 100%);
-  }
-  .feature-scroll-shell::-webkit-scrollbar { display: none; }
-  .feature-scroll-shell:active { cursor: grabbing; }
-  .feature-scroll-shell:focus-visible { outline: 2px solid ${T.brand}55; outline-offset: 4px; border-radius: 8px; }
-  .feature-scroll-track {
-    display: flex;
-    align-items: stretch;
-    gap: 14px;
-    width: max-content;
-    padding: 0 22px;
-  }
-  .feature-scroll-card {
-    flex: 0 0 288px;
-    width: 288px;
-    max-width: 78vw;
-    height: 375px;
-    scroll-snap-align: start;
-    scroll-snap-stop: always;
+  .feature-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 18px;
   }
   .feature-card-inner {
     height: 100%;
     overflow: hidden;
+    position: relative;
+  }
+  .feature-card-inner::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 24px;
+    width: 40px;
+    height: 4px;
+    border-radius: 999px;
+    background: var(--feature-color);
   }
 
   /* Workflow command center */
@@ -456,7 +439,7 @@ const CSS = `
     width: 100%;
     height: 174px;
     background: #FFFFFF;
-    border: 3px solid #EA580C;
+    border: 1px solid var(--workflow-ring);
     border-radius: 16px;
     padding: 19px 10px 12px;
     position: relative;
@@ -473,13 +456,14 @@ const CSS = `
   .workflow-card::before {
     content: '';
     position: absolute;
-    left: 12px;
-    right: 12px;
+    left: 50%;
     top: 0;
-    height: 3px;
+    width: 40px;
+    height: 4px;
     border-radius: 999px;
     background: var(--workflow-color);
-    opacity: 0.65;
+    transform: translateX(-50%);
+    opacity: 1;
     z-index: 2;
   }
   .workflow-number {
@@ -905,6 +889,7 @@ const CSS = `
     .workflow-grid { gap: 22px; padding-inline: 18px; }
     .workflow-card { padding-inline: 8px; }
     .workflow-step-state { padding-inline: 7px; font-size: 9px; }
+    .feature-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
   @media(max-width:900px){
     .hero-stage { height: auto; min-height: auto; overflow: visible; }
@@ -925,7 +910,7 @@ const CSS = `
     .preview-lower-grid { grid-template-columns: 1fr; min-height: auto; }
     .preview-pipeline-card, .preview-match-card { padding: 12px; }
     .preview-trainer-row { min-height: 46px; }
-    .feature-scroll-card { flex-basis: min(270px, 80vw); width: min(270px, 80vw); height: 385px; }
+    .feature-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .workflow-shell { gap: 16px; }
     .workflow-panel-head { padding: 15px 15px 0; }
     .workflow-conversation { padding: 10px; }
@@ -945,9 +930,9 @@ const CSS = `
     .preview-request-meta { gap: 6px; }
     .preview-request-meta strong { font-size: 8.5px; }
     .workflow-panel-head { align-items: flex-start; flex-direction: column; }
-    .feature-scroll-card { height: 395px; }
   }
   @media(max-width:600px){
+    .feature-grid { grid-template-columns: 1fr; }
     .workflow-conversation { grid-template-columns: 1fr; }
     .workflow-message-card { min-height: 0; }
   }
@@ -1172,44 +1157,48 @@ function PipelineSection() {
 // ─── Feature Cards ────────────────────────────────────────────
 const FEATURES = [
   {
-    icon: Brain, color: T.brand, bg: T.brandLight, tag: 'AI Core',
-    title: 'Intelligent Trainer Matching',
-    desc: 'Upload trainer resumes — AI extracts skills, domain, location, and rate. Match to any client requirement instantly with ranked scores.',
-    points: ['Resume parsing & profile extraction', 'Skill + domain + location scoring', 'Availability & rate filtering'],
-  },
-  {
     icon: Inbox, color: T.orange, bg: T.orangeLight, tag: 'Client Ops',
-    title: 'Client Inbox & Request Management',
-    desc: 'Gmail integration reads incoming client emails. Auto-generates structured requirement cards. All requests in one unified view.',
-    points: ['Gmail read integration', 'Auto-parse requirement from email', 'Client request dashboard'],
+    title: 'Client requirements workspace',
+    desc: 'Turn incoming client requests into structured work. Each requirement keeps its own pipeline, so teams can handle many roles at once.',
+    points: ['Email intake and requirement parsing', 'Independent status for every request', 'Domain, dates and delivery format'],
   },
   {
-    icon: MailCheck, color: T.sky, bg: T.skyLight, tag: 'Outreach',
-    title: 'Email + WhatsApp Automation',
-    desc: 'Send personalised emails and parallel WhatsApp messages to shortlisted trainers. Track opens, replies, and sentiment in real time.',
-    points: ['Personalised email sequences', 'WhatsApp outreach in parallel', 'Reply & sentiment tracking'],
+    icon: Brain, color: T.brand, bg: T.brandLight, tag: 'AI Matching',
+    title: 'Resume-backed trainer matching',
+    desc: 'Extract trainer experience and skills from uploaded resumes, then rank profiles against each requirement for human shortlist review.',
+    points: ['Resume parsing and profile extraction', 'Skill, domain and location scoring', 'Availability and rate filters'],
   },
   {
-    icon: Repeat2, color: T.violet, bg: T.violetLight, tag: 'Smart Retry',
-    title: 'Incomplete Reply Detection',
-    desc: 'AI detects when a trainer reply is missing required details. Automatically sends a targeted follow-up asking only for what\'s missing.',
-    points: ['AI gap detection in replies', 'Targeted auto follow-up', 'Conversation thread per trainer'],
+    icon: MailCheck, color: T.brand, bg: T.brandLight, tag: 'Outreach',
+    title: 'Outreach and reply tracking',
+    desc: 'Use Ollama AI to assist with context-aware email drafts and replies. Keep trainer conversations and message statuses tied to the right request.',
+    points: ['Drafts grounded in request details', 'Email and WhatsApp coordination', 'Reply status and missing details'],
   },
   {
-    icon: SquareKanban, color: T.teal, bg: T.tealLight, tag: 'Pipeline',
-    title: '7-Stage Trainer Pipeline',
-    desc: 'Move trainers through a structured pipeline from first contact to training confirmation. Full status visibility at every stage.',
-    points: ['Kanban-style stage management', 'Interview slot booking', 'Selection & ToC workflow'],
+    icon: Calendar, color: T.orange, bg: T.orangeLight, tag: 'Client Decisions',
+    title: 'Interviews and selection',
+    desc: 'Share trainer profiles, availability and supporting details with the client. Coordinate interview slots and record the client’s decision.',
+    points: ['Trainer handoff with request context', 'Slot collection and meeting tracking', 'Selection and decision status'],
+  },
+  {
+    icon: Award, color: T.brand, bg: T.brandLight, tag: 'Learning Delivery',
+    title: 'ToCs, course materials and assessments',
+    desc: 'Build training plans from the curriculum catalog and keep trainer materials, assessments and learner records together.',
+    points: ['Curriculum-backed ToC generation', 'Course documents and study materials', 'Assessment attempts and results'],
+  },
+  {
+    icon: FileText, color: T.orange, bg: T.orangeLight, tag: 'Operations',
+    title: 'Confirmation, PO and invoice tracking',
+    desc: 'Carry selected work through confirmed dates, purchase orders, client invoices and offline training logistics in the same request workspace.',
+    points: ['Training dates and confirmation', 'PO and client invoice status', 'Offline details, trainer travel and WhatsApp sharing'],
   },
 ]
-
-const LOOPING_FEATURES = [...FEATURES, ...FEATURES]
 
 function FeatureCard({ feature, delay }) {
   return (
     <article
       className="card-hover fade-up feature-card-inner"
-      style={{ height: '100%', animationDelay: delay, background: T.surface, border: `1px solid ${T.border}`, borderRadius: 16, padding: '20px', boxShadow: T.shadow, transition: 'all 0.2s', display: 'block', width: '100%', textAlign: 'left' }}
+      style={{ '--feature-color': feature.color, height: '100%', minHeight: 310, animationDelay: delay, background: T.surface, border: `1px solid ${T.border}`, borderRadius: 16, padding: '24px', boxShadow: T.shadow, transition: 'all 0.2s', display: 'block', width: '100%', textAlign: 'left' }}
     >
       <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 14 }}>
         <div style={{ width: 42, height: 42, borderRadius: 12, background: feature.bg, display: 'flex', alignItems: 'center', justifyContent: 'center', transition: 'transform 0.2s' }}>
@@ -1226,12 +1215,12 @@ function FeatureCard({ feature, delay }) {
           </li>
         ))}
       </ul>
-      {feature.tag === 'AI Core' && (
+      {feature.tag === 'AI Matching' && (
         <div className="ai-mini-panel">
           <div className="ai-signal-row">
             {[
               ['Resume', 'Parsed', '0s'],
-              ['Skills', '92%', '0.25s'],
+              ['Skills', 'Matched', '0.25s'],
               ['Match', 'Ranked', '0.5s'],
             ].map(([label, value, itemDelay], idx) => (
               <div key={`signal-${idx}-${label}`} className="ai-signal" style={{ '--ai-delay': itemDelay }}>
@@ -1333,43 +1322,12 @@ export default function Home({ user, onLogout }) {
   const portalPath = user?.role === 'trainer' ? '/trainer-portal' : user?.role === 'client' ? '/client-portal' : '/dashboard'
   const portalLabel = user?.role === 'trainer' ? 'My trainer portal' : user?.role === 'client' ? 'My client portal' : 'Open Clahan'
   const [navScrolled, setNavScrolled] = useState(false)
-  const [featurePaused, setFeaturePaused] = useState(false)
-  const featureScrollRef = useRef(null)
 
   useEffect(() => {
     const fn = () => setNavScrolled(window.scrollY > 30)
     window.addEventListener('scroll', fn)
     return () => window.removeEventListener('scroll', fn)
   }, [])
-
-  const moveFeatureRail = useCallback((direction = 1) => {
-    const rail = featureScrollRef.current
-    const firstCard = rail?.querySelector('.feature-scroll-card')
-    if (!rail || !firstCard) return
-
-    const step = firstCard.getBoundingClientRect().width + 14
-    const loopWidth = step * FEATURES.length
-    let currentLeft = rail.scrollLeft
-
-    if (direction > 0 && currentLeft >= loopWidth - (step * 0.25)) {
-      currentLeft -= loopWidth
-      rail.scrollTo({ left: currentLeft, behavior: 'auto' })
-    } else if (direction < 0 && currentLeft <= step * 0.25) {
-      currentLeft += loopWidth
-      rail.scrollTo({ left: currentLeft, behavior: 'auto' })
-    }
-
-    const nextLeft = Math.max(0, currentLeft + (step * direction))
-
-    rail.scrollTo({ left: nextLeft, behavior: 'smooth' })
-  }, [])
-
-  useEffect(() => {
-    const reduceMotion = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-    if (featurePaused || reduceMotion) return undefined
-    const timer = globalThis.setInterval(() => moveFeatureRail(1), 4200)
-    return () => globalThis.clearInterval(timer)
-  }, [featurePaused, moveFeatureRail])
 
   const NAV_LINKS = [
     ['Workflow', '#workflow'],
@@ -1489,7 +1447,7 @@ export default function Home({ user, onLogout }) {
       {/* ══════════════════════════════════════════════
           WORKFLOW (end-to-end)
       ══════════════════════════════════════════════ */}
-      <section id="workflow" style={{ background: T.surface, borderTop: `1px solid ${T.border}`, borderBottom: `1px solid ${T.border}`, padding: '32px 24px' }}>
+      <section id="workflow" style={{ background: T.surface, borderTop: `1px solid ${T.border}`, borderBottom: `1px solid ${T.border}`, padding: '56px 24px 60px' }}>
         <div style={{ maxWidth: 1200, margin: '0 auto' }}>
           <div className="workflow-heading">
             <SectionHeader
@@ -1571,51 +1529,19 @@ export default function Home({ user, onLogout }) {
       {/* ══════════════════════════════════════════════
           FEATURES GRID
       ══════════════════════════════════════════════ */}
-      <section id="features" style={{ background: T.surface, borderTop: `1px solid ${T.border}`, borderBottom: `1px solid ${T.border}`, padding: '72px 28px' }}>
+      <section id="features" style={{ background: '#F8FAFC', borderTop: `1px solid ${T.border}`, borderBottom: `1px solid ${T.border}`, padding: '84px 28px' }}>
         <div style={{ maxWidth: 1200, margin: '0 auto' }}>
           <SectionHeader
             label="Platform Features"
             labelIcon={Sparkles}
             title="Everything Ops Needs in One Platform"
-            sub="Five connected modules covering every step — from client requirement to trainer confirmation."
+            sub="Six connected capabilities take each request from intake through trainer matching, learning delivery and finance tracking."
             center
           />
-          <div
-            ref={featureScrollRef}
-            className="feature-scroll-shell"
-            role="region"
-            tabIndex={0}
-            dir="ltr"
-            aria-label="TrainerSync platform features carousel - automatically scrolls from left to right"
-            onTouchStart={() => setFeaturePaused(true)}
-            onTouchEnd={() => setFeaturePaused(false)}
-            onTouchCancel={() => setFeaturePaused(false)}
-            onFocus={() => setFeaturePaused(true)}
-            onBlur={(event) => {
-              if (!event.currentTarget.contains(event.relatedTarget)) setFeaturePaused(false)
-            }}
-            onMouseEnter={() => setFeaturePaused(true)}
-            onMouseLeave={() => setFeaturePaused(false)}
-            onKeyDown={(e) => {
-              if (e.key === 'ArrowRight') { moveFeatureRail(1); e.preventDefault() }
-              if (e.key === 'ArrowLeft') { moveFeatureRail(-1); e.preventDefault() }
-            }}
-            style={{ display: 'block', width: '100%', border: 'none', background: 'transparent' }}
-          >
-            <div className="feature-scroll-track">
-              {LOOPING_FEATURES.map((feature, i) => (
-                <div
-                  className="feature-scroll-card"
-                  key={`${i}-${feature.title}`}
-                  aria-hidden={i >= FEATURES.length ? true : undefined}
-                >
-                  <FeatureCard
-                    feature={feature}
-                    delay={`${(i % FEATURES.length) * 0.07}s`}
-                  />
-                </div>
-              ))}
-            </div>
+          <div className="feature-grid">
+            {FEATURES.map((feature, i) => (
+              <FeatureCard key={feature.title} feature={feature} delay={`${i * 0.06}s`} />
+            ))}
           </div>
         </div>
       </section>
