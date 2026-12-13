@@ -60,6 +60,7 @@ class LinkedInLeadSearchRequest(BaseModel):
     max_queries: Optional[int] = None
     save: bool = True
     mode: Literal['trainer', 'client'] = "trainer"
+    allow_public_fallback_on_auth: bool = False
     source: Optional[str] = "linkedin"
     # An ID from the page, saved with the run report (GET /search-runs?search_ref=...).
     search_ref: Optional[str] = ""
@@ -652,7 +653,8 @@ async def search_linkedin_leads(
                                                   account_timeout=account_timeout)
             blocked_reason = outcome.get('primary_error') or ''
             should_use_public_fallback = linkedin_requires_public_fallback(blocked_reason) or (
-                mode == 'client' and linkedin_session_requires_public_fallback(blocked_reason)
+                (mode == 'client' or payload.allow_public_fallback_on_auth)
+                and linkedin_session_requires_public_fallback(blocked_reason)
             )
             if finder_enabled() and len(raw_results) < domain_goal:
                 # Search every key-free engine for the rest, whatever stopped the account search:
