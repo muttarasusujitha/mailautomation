@@ -1068,12 +1068,12 @@ StatusBadge.propTypes = {
 // ─── Pipeline Stages ─────────────────────────────────────────
 const PIPELINE_STAGES = [
   { n: '01', label: 'First Contact',       icon: Send,        color: T.brand,  desc: 'Initial email + WhatsApp outreach to matched trainers' },
-  { n: '02', label: 'Details Request',     icon: FileText,    color: T.sky,    desc: 'Request profile, rate, availability & domain details' },
-  { n: '03', label: 'Slot Booking',        icon: Calendar,    color: T.violet, desc: 'Send slot options and collect interview availability' },
-  { n: '04', label: 'Interview',           icon: PhoneCall,   color: T.teal,   desc: 'Conduct interview via Google Meet or Microsoft Teams' },
-  { n: '05', label: 'Selection',           icon: UserCheck,   color: T.green,  desc: 'Select or reject trainer and notify via email' },
-  { n: '06', label: 'ToC / Agenda',        icon: Award,       color: T.amber,  desc: 'Request terms of contract and training agenda' },
-  { n: '07', label: 'Confirmation',        icon: CheckCircle, color: T.green,  desc: 'Final training confirmation and calendar sync' },
+  { n: '02', label: 'Details Request',     icon: FileText,    color: '#0EA5E9', desc: 'Request profile, rate, availability & domain details' },
+  { n: '03', label: 'Slot Booking',        icon: Calendar,    color: '#7C3AED', desc: 'Send slot options and collect interview availability' },
+  { n: '04', label: 'Interview',           icon: PhoneCall,   color: '#0D9488', desc: 'Conduct interview via Google Meet or Microsoft Teams' },
+  { n: '05', label: 'Selection',           icon: UserCheck,   color: '#059669', desc: 'Select or reject trainer and notify via email' },
+  { n: '06', label: 'ToC / Agenda',        icon: Award,       color: '#D97706', desc: 'Request terms of contract and training agenda' },
+  { n: '07', label: 'Confirmation',        icon: CheckCircle, color: '#059669', desc: 'Final training confirmation and calendar sync' },
 ]
 
 function PipelineSection() {
@@ -1552,7 +1552,7 @@ export default function Home({ user, onLogout }) {
       {/* ══════════════════════════════════════════════
           PIPELINE SECTION
       ══════════════════════════════════════════════ */}
-      <section id="pipeline" style={{ padding: '72px 28px', maxWidth: 1200, margin: '0 auto' }}>
+      <section id="pipeline" style={{ background: '#F7F8FA', padding: '72px 28px', maxWidth: 1200, margin: '0 auto' }}>
         <div>
           <div>
             <SectionHeader
