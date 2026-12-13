@@ -456,7 +456,7 @@ const CSS = `
     width: 100%;
     height: 174px;
     background: #FFFFFF;
-    border: 1px solid var(--workflow-ring);
+    border: 3px solid #EA580C;
     border-radius: 16px;
     padding: 19px 10px 12px;
     position: relative;
