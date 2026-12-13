@@ -121,9 +121,7 @@ export default function LeadBot({ mode = 'trainer', onRefresh, onUseDomains, onV
             {isTrainer ? 'Automatic trainer profile collection' : 'Automatic client requirement collection'}
           </h2>
           <p className="mt-1 text-xs text-slate-500">
-            {isTrainer
-              ? 'Automatic collection uses your connected LinkedIn account. Manual LinkedIn searches fall back to public indexed results if LinkedIn limits the session. No paid API or outreach emails. Matches require review.'
-              : 'Automatic collection uses your connected LinkedIn account. Manual LinkedIn searches fall back to public indexed results if LinkedIn limits the session. No paid API or outreach emails. Matches require review.'}
+            Automatic collection uses your connected LinkedIn account. Manual searches use public indexed LinkedIn results if the account needs verification or LinkedIn limits access. Results are unverified and require review; no outreach is sent.
           </p>
         </div>
       </div>
