@@ -1552,19 +1552,21 @@ export default function Home({ user, onLogout }) {
       {/* ══════════════════════════════════════════════
           PIPELINE SECTION
       ══════════════════════════════════════════════ */}
-      <section id="pipeline" style={{ background: '#F7F8FA', padding: '72px 28px', maxWidth: 1200, margin: '0 auto' }}>
-        <div>
+      <div style={{ background: '#F7F8FA' }}>
+        <section id="pipeline" style={{ padding: '72px 28px', maxWidth: 1200, margin: '0 auto' }}>
           <div>
-            <SectionHeader
-              label="7-Stage Pipeline"
-              labelIcon={SquareKanban}
-              title="Full Trainer Pipeline Management"
-              sub="Move trainers through structured stages from first contact to final confirmation. Auto-actions at every step."
-            />
-            <PipelineSection />
+            <div>
+              <SectionHeader
+                label="7-Stage Pipeline"
+                labelIcon={SquareKanban}
+                title="Full Trainer Pipeline Management"
+                sub="Move trainers through structured stages from first contact to final confirmation. Auto-actions at every step."
+              />
+              <PipelineSection />
+            </div>
           </div>
-        </div>
-      </section>
+        </section>
+      </div>
 
       {/* ══════════════════════════════════════════════
           FEATURES GRID
