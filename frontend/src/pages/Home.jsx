@@ -11,10 +11,8 @@ import {
   Brain,
   Filter, Send, Calendar, Sparkles,
   Inbox, FileText, UserCheck, PhoneCall,
-  RefreshCw, Layers,
-  MailCheck, Reply,
-  Award,
-  SquareKanban,
+  Layers,
+  MailCheck,
   LayoutDashboard
 } from 'lucide-react'
 
@@ -215,12 +213,11 @@ const CSS = `
 
   /* First screen: navigation + hero */
   .hero-stage {
-    height: 100svh;
-    min-height: 640px;
+    min-height: 100svh;
     padding-top: 56px;
     display: grid;
-    grid-template-rows: minmax(0, 1fr) auto;
-    overflow: hidden;
+    grid-template-rows: auto;
+    overflow: visible;
     background:
       radial-gradient(ellipse at 78% 42%, rgba(37,99,235,0.10), transparent 35%),
       radial-gradient(ellipse at 18% 14%, rgba(147,197,253,0.22), transparent 38%),
@@ -228,9 +225,9 @@ const CSS = `
   }
   .hero-main {
     width: 100%;
-    max-width: 1200px;
+    max-width: 1440px;
     margin: 0 auto;
-    padding: 24px 28px 18px;
+    padding: 72px 32px 42px;
     display: flex;
     align-items: center;
     min-height: 0;
@@ -238,24 +235,26 @@ const CSS = `
   .hero-grid {
     width: 100%;
     display: grid;
-    grid-template-columns: minmax(0, 0.95fr) minmax(420px, 1.05fr);
-    gap: clamp(28px, 4vw, 56px);
+    grid-template-columns: minmax(0, 0.82fr) minmax(0, 1.18fr);
+    gap: clamp(36px, 4vw, 72px);
     align-items: center;
   }
   .hero-image-panel {
     display: flex;
     flex-direction: column;
-    min-height: clamp(480px, 64vh, 590px);
+    min-height: clamp(620px, 72vh, 760px);
     position: relative;
     overflow: visible;
-    border: 0;
-    border-radius: 0;
+    border: 3px solid rgba(147,197,253,.72);
+    border-radius: 28px;
+    padding: 22px;
     background:
-      radial-gradient(ellipse at 73% 24%, rgba(191,219,254,.52), transparent 39%),
-      linear-gradient(90deg, rgba(37,99,235,.035) 1px, transparent 1px),
-      linear-gradient(rgba(37,99,235,.035) 1px, transparent 1px);
-    background-size: auto, 38px 38px, 38px 38px;
-    box-shadow: none;
+      radial-gradient(ellipse at 75% 20%, rgba(191,219,254,.5), transparent 42%),
+      linear-gradient(90deg, rgba(37,99,235,.045) 1px, transparent 1px),
+      linear-gradient(rgba(37,99,235,.045) 1px, transparent 1px),
+      linear-gradient(145deg, #FFFFFF, #F4F8FF 80%);
+    background-size: auto, 40px 40px, 40px 40px, auto;
+    box-shadow: 0 24px 64px rgba(37,99,235,.12), inset 0 1px 0 rgba(255,255,255,.9);
     isolation: isolate;
   }
   .preview-topbar {
@@ -382,28 +381,32 @@ const CSS = `
 
   /* Product story sections: editorial rhythm with a real interface preview. */
   .problem-solution-band { padding: 24px 24px; background: #FFFFFF; border-bottom: 1px solid #E5EAF2; }
-  .problem-solution-inner { max-width: 1200px; margin: 0 auto; }
+  .problem-solution-inner { max-width: 1440px; margin: 0 auto; }
   .problem-solution-strip { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
   .problem-solution-card { min-height: 116px; padding: 20px 22px; border: 1px solid #DCEBFF; border-left: 5px solid #BFDBFE; border-radius: 14px; background: #fff; }
   .problem-solution-card.solution { border-left-color: #2563EB; background: linear-gradient(110deg,#EFF6FF,#fff 70%); }
   .problem-solution-card strong { display: block; margin-bottom: 8px; color: #2563EB; font-size: 10px; font-weight: 800; letter-spacing: .1em; }
   .problem-solution-card p { margin: 0; color: #475569; font-size: 13px; line-height: 1.65; }
-  .product-stories { display: grid; gap: 22px; }
+  .product-stories { display: grid; gap: 30px; }
   .product-story {
     --story-color: ${T.brand};
     --story-soft: ${T.brandLight};
+    --story-outline: #BFDBFE;
     position: relative;
     display: grid;
-    grid-template-columns: minmax(0, 0.84fr) minmax(0, 1.16fr);
+    grid-template-columns: minmax(0, 0.78fr) minmax(0, 1.22fr);
     align-items: center;
     gap: clamp(26px, 5vw, 72px);
-    padding: clamp(24px, 4vw, 48px);
-    border: 1px solid #E5EAF2;
-    border-radius: 24px;
-    background: #fff;
-    box-shadow: 0 12px 36px rgba(15,23,42,0.045);
+    min-height: 360px;
+    padding: clamp(30px, 4.4vw, 58px);
+    border: 3px solid var(--story-outline);
+    border-radius: 28px;
+    background: linear-gradient(110deg, #FFFFFF 44%, #FBFDFF 100%);
+    box-shadow: 0 18px 48px rgba(37,99,235,.07), inset 0 1px 0 #fff;
+    transition: transform .25s ease, box-shadow .25s ease;
     overflow: hidden;
   }
+  .product-story:hover { transform: translateY(-3px); box-shadow: 0 24px 58px rgba(37,99,235,.12), inset 0 1px 0 #fff; }
   .product-story::before { content: ''; position: absolute; top: 0; left: 30px; width: 40px; height: 6px; border-radius: 0 0 999px 999px; background: var(--story-color); }
   .product-story:nth-child(even) { grid-template-columns: minmax(0, 1.16fr) minmax(0, 0.84fr); }
   .product-story:nth-child(even) .story-copy { order: 2; }
@@ -416,7 +419,7 @@ const CSS = `
   .story-points { display: grid; gap: 11px; margin: 0; padding: 0; list-style: none; }
   .story-points li { display: flex; align-items: flex-start; gap: 10px; color: #334155; font-size: 12.5px; line-height: 1.5; }
   .story-points svg { flex: 0 0 auto; margin-top: 1px; color: var(--story-color); }
-  .story-visual { min-width: 0; position: relative; padding: 18px; border: 1px solid #E5EAF2; border-radius: 18px; background: linear-gradient(145deg, #F8FAFC, var(--story-soft) 160%); box-shadow: inset 0 1px 0 #fff, 0 18px 40px rgba(30,64,175,.08); transition: transform .25s ease, box-shadow .25s ease; }
+  .story-visual { min-width: 0; position: relative; padding: 22px; border: 2px solid var(--story-outline); border-radius: 22px; background: linear-gradient(145deg, #FFFFFF, var(--story-soft) 160%); box-shadow: inset 0 1px 0 #fff, 0 18px 40px rgba(30,64,175,.08); transition: transform .25s ease, box-shadow .25s ease; }
   .product-story:hover .story-visual { transform: translateY(-3px); box-shadow: inset 0 1px 0 #fff, 0 24px 48px rgba(30,64,175,.12); }
   .story-visual::before { content: ''; position: absolute; top: 0; left: 24px; width: 40px; height: 6px; border-radius: 0 0 999px 999px; background: var(--story-color); }
   .story-window { overflow: hidden; border: 1px solid #E2E8F0; border-radius: 13px; background: #fff; box-shadow: 0 8px 24px rgba(15,23,42,.06); }
@@ -444,10 +447,11 @@ const CSS = `
   @media(max-width:800px) {
     .problem-solution-strip { grid-template-columns: 1fr; }
     .product-story, .product-story:nth-child(even) { grid-template-columns: 1fr; gap: 22px; }
+    .product-story { min-height: 0; }
     .product-story:nth-child(even) .story-copy, .product-story:nth-child(even) .story-visual { order: initial; }
     .story-copy { max-width: none; }
   }
-  @media(prefers-reduced-motion: reduce) { .story-score i::after, .story-data-row { animation: none; } .story-visual { transition: none; } }
+  @media(prefers-reduced-motion: reduce) { .story-score i::after, .story-data-row { animation: none; } .story-visual, .product-story { transition: none; } }
 
   /* Workflow command center */
   .workflow-shell {
@@ -997,7 +1001,7 @@ const CSS = `
 
   /* Responsive */
   @media(max-width:1100px){
-    .hero-grid { grid-template-columns: minmax(0, 0.95fr) minmax(380px, 1.05fr); gap: 30px; }
+    .hero-grid { grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr); gap: 28px; }
     .workflow-grid { gap: 22px; padding-inline: 18px; }
     .workflow-card { padding-inline: 8px; }
     .workflow-step-state { padding-inline: 7px; font-size: 9px; }
@@ -1007,7 +1011,7 @@ const CSS = `
     .hero-stage { height: auto; min-height: auto; overflow: visible; }
     .hero-main { padding-top: 42px; padding-bottom: 42px; }
     .hero-grid { grid-template-columns: 1fr; }
-    .hero-image-panel { min-height: 480px; }
+    .hero-image-panel { min-height: 600px; }
     .workflow-grid { min-width: 1120px; gap: 30px; padding-inline: 24px; }
     .workflow-card { padding-inline: 11px; }
     .workflow-step-state { padding-inline: 9px; font-size: 10px; }
@@ -1017,7 +1021,7 @@ const CSS = `
     .cols-mobile-1 { grid-template-columns: 1fr !important; }
     .cols-mobile-2 { grid-template-columns: repeat(2,1fr) !important; }
     .hero-main { padding: 34px 20px; }
-    .hero-image-panel { min-height: 430px; }
+    .hero-image-panel { min-height: 0; padding: 16px; border-radius: 22px; }
     .preview-body { flex: initial; grid-template-rows: none; align-content: initial; padding: 13px; }
     .preview-lower-grid { grid-template-columns: 1fr; min-height: auto; }
     .preview-match-card, .preview-next-card { padding: 12px; }
@@ -1036,7 +1040,7 @@ const CSS = `
   @media(max-width:480px){
     .cols-mobile-2 { grid-template-columns: 1fr !important; }
     .hero-main { padding-inline: 16px; }
-    .hero-image-panel { min-height: 0; border-radius: 0; }
+    .hero-image-panel { min-height: 0; padding: 12px; border-width: 2px; border-radius: 18px; }
     .preview-topbar { height: 58px; padding-inline: 13px; }
     .preview-demo-label { padding: 5px 6px; font-size: 7px; }
     .preview-request-card { padding: 12px; }
@@ -1175,117 +1179,13 @@ StatusBadge.propTypes = {
 // ─── Live Activity Feed ───────────────────────────────────────
 // ─── Stat Card ────────────────────────────────────────────────
 // ─── Pipeline Stages ─────────────────────────────────────────
-const PIPELINE_STAGES = [
-  { n: '01', label: 'First Contact',       icon: Send,        color: T.brand,  desc: 'Initial email + WhatsApp outreach to matched trainers' },
-  { n: '02', label: 'Details Request',     icon: FileText,    color: '#3B82F6', desc: 'Request profile, rate, availability & domain details' },
-  { n: '03', label: 'Slot Booking',        icon: Calendar,    color: '#1D4ED8', desc: 'Send slot options and collect interview availability' },
-  { n: '04', label: 'Interview',           icon: PhoneCall,   color: '#60A5FA', desc: 'Conduct interview via Google Meet or Microsoft Teams' },
-  { n: '05', label: 'Selection',           icon: UserCheck,   color: '#2563EB', desc: 'Select or reject trainer and notify via email' },
-  { n: '06', label: 'ToC / Agenda',        icon: Award,       color: '#3B82F6', desc: 'Request terms of contract and training agenda' },
-  { n: '07', label: 'Confirmation',        icon: CheckCircle, color: '#2563EB', desc: 'Final training confirmation and calendar sync' },
-]
-
-function PipelineSection() {
-  const [active, setActive] = useState(0)
-  const [running, setRunning] = useState(true)
-  useEffect(() => {
-    if (!running) return
-    const t = setInterval(() => setActive(a => (a + 1) % PIPELINE_STAGES.length), 2400)
-    return () => clearInterval(t)
-  }, [running])
-
-  const s = PIPELINE_STAGES[active]
-  return (
-    <div>
-      {/* Stage dots */}
-      <div style={{ display: 'grid', gridTemplateColumns: `repeat(${PIPELINE_STAGES.length}, 1fr)`, gap: 4, marginBottom: 24, position: 'relative' }}>
-        {/* Track line */}
-        <div style={{ position: 'absolute', top: 19, left: '6%', right: '6%', height: 2, background: T.borderLight, zIndex: 0 }} />
-        <div style={{ position: 'absolute', top: 19, left: '6%', height: 2, background: `linear-gradient(90deg, ${T.brand}, ${s.color})`, zIndex: 0, width: `${(active / (PIPELINE_STAGES.length - 1)) * 88}%`, transition: 'width 0.5s ease' }} />
-
-        {PIPELINE_STAGES.map((st, i) => {
-          const done = i < active, curr = i === active
-          let bgColor, iconColor, textColor
-          if (curr) {
-            bgColor = st.color
-            iconColor = '#fff'
-            textColor = st.color
-          } else if (done) {
-            bgColor = `${st.color}20`
-            iconColor = st.color
-            textColor = st.color
-          } else {
-            bgColor = T.surface
-            iconColor = T.textMuted
-            textColor = T.textMuted
-          }
-          const iconSize = curr || done ? 15 : 14
-          return (
-            <button key={`stage-${i}-${st.label}`} onClick={() => { setActive(i); setRunning(false) }}
-              style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, background: 'none', border: 'none', cursor: 'pointer', zIndex: 1 }}>
-              <div style={{
-                width: 38, height: 38, borderRadius: '50%',
-                background: bgColor,
-                border: `2px solid ${curr || done ? st.color : T.border}`,
-                display: 'flex', alignItems: 'center', justifyContent: 'center',
-                transform: curr ? 'scale(1.18)' : 'scale(1)',
-                boxShadow: curr ? `0 0 0 5px ${st.color}18, 0 4px 16px ${st.color}30` : 'none',
-                transition: 'all 0.35s cubic-bezier(0.34,1.56,0.64,1)'
-              }}>
-                <st.icon size={iconSize} color={iconColor} />
-              </div>
-              <span style={{ fontSize: 10, fontWeight: 600, color: textColor, textAlign: 'center', lineHeight: 1.2 }} className="hide-mobile">
-                {st.label}
-              </span>
-            </button>
-          )
-        })}
-      </div>
-
-      {/* Active stage detail */}
-      <div style={{ background: `${s.color}08`, border: `1.5px solid ${s.color}25`, borderRadius: 12, padding: '18px 20px', transition: 'all 0.3s ease' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 14, marginBottom: 10 }}>
-          <div style={{ width: 44, height: 44, borderRadius: 12, background: s.color, display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: `0 6px 18px ${s.color}35`, flexShrink: 0 }}>
-            <s.icon size={20} color="#fff" />
-          </div>
-          <div style={{ flex: 1 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span style={{ fontSize: 11, fontWeight: 700, color: T.textMuted }} className="mono">STAGE {s.n}</span>
-              <span style={{ width: 4, height: 4, borderRadius: '50%', background: T.textMuted, display: 'inline-block' }} />
-              <span style={{ fontSize: 14.5, fontWeight: 700, color: T.textPrimary }}>{s.label}</span>
-              <span style={{ marginLeft: 4, fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 100, background: s.color, color: '#fff' }}>ACTIVE</span>
-            </div>
-            <p style={{ fontSize: 13, color: T.textSecondary, margin: '3px 0 0' }}>{s.desc}</p>
-          </div>
-        </div>
-        {/* Progress bar */}
-        <div style={{ height: 4, background: `${s.color}15`, borderRadius: 4, overflow: 'hidden' }}>
-          <div style={{ height: '100%', width: `${((active + 1) / PIPELINE_STAGES.length) * 100}%`, background: s.color, borderRadius: 4, transition: 'width 0.5s ease' }} />
-        </div>
-        <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 5 }}>
-          <span style={{ fontSize: 11, color: T.textMuted }}>Pipeline completion</span>
-          <span style={{ fontSize: 11, fontWeight: 700, color: s.color }} className="mono">{Math.round(((active + 1) / PIPELINE_STAGES.length) * 100)}%</span>
-        </div>
-      </div>
-
-      <button onClick={() => { setActive(0); setRunning(true) }}
-        style={{ marginTop: 10, background: 'none', border: 'none', cursor: 'pointer', fontSize: 12, color: T.textMuted, display: 'flex', alignItems: 'center', gap: 4, fontFamily: 'Inter, sans-serif', transition: 'color 0.15s' }}
-        onMouseEnter={e => e.currentTarget.style.color = T.brand}
-        onMouseLeave={e => e.currentTarget.style.color = T.textMuted}>
-        <RefreshCw size={11} /> Replay
-      </button>
-    </div>
-  )
-}
-
-// ─── Feature Cards ────────────────────────────────────────────
 const PRODUCT_STORIES = [
   {
-    number: '01', color: T.brand, soft: T.brandLight,
+    number: '01', color: '#EA580C', soft: '#FFF7ED', outline: '#FDBA74', anchor: 'pipeline',
     eyebrow: 'Client requirements',
-    title: 'Keep every client request moving in its own pipeline.',
-    desc: 'Email, trainer details, follow-ups and delivery dates are easy to scatter across tools. TrainerSync gives each requirement its own workspace and status, so ten similar requests can move in parallel without mixing clients, shortlists or decisions.',
-    points: ['Parse incoming requirements into structured fields', 'Keep one shortlist and pipeline per requirement', 'See the next action and who it is waiting on'],
+    title: 'Parse each client request and keep its pipeline moving.',
+    desc: 'Turn incoming client emails into structured requirements, then keep each request in its own workspace. Similar requests can progress side by side without mixing clients, trainer shortlists, dates or decisions.',
+    points: ['Parse incoming requests into structured fields', 'Keep one shortlist and status timeline per requirement', 'Show the next action and who it is waiting on'],
     panelTitle: 'Active client requirements', panelMeta: 'Each request keeps its own status',
     rows: [
       { icon: Inbox, name: 'DevOps enablement', detail: 'Client request · 8 trainer matches', status: 'Shortlisting' },
@@ -1295,11 +1195,11 @@ const PRODUCT_STORIES = [
     note: 'Separate pipelines keep parallel client work clear',
   },
   {
-    number: '02', color: '#3B82F6', soft: '#EFF6FF',
+    number: '02', color: '#2563EB', soft: '#EFF6FF', outline: '#93C5FD', anchor: 'matching',
     eyebrow: 'Search, parse and match',
-    title: 'Source trainers and explain each suggested match.',
+    title: 'Parse resumes, source trainers and shortlist stronger matches.',
     desc: 'Parse uploaded resumes, search public LinkedIn results for trainer profiles or client requirement posts, and compare trainer skills, experience, rate and availability. LinkedIn search uses public results only; it does not access private data or send LinkedIn messages. Staff review source records and choose whom to shortlist.',
-    points: ['Search public LinkedIn results for trainers and requirement leads', 'Extract skills and experience from uploaded resumes', 'Rank matches for staff review; people decide the shortlist'],
+    points: ['Extract skills and experience from uploaded resumes', 'Search public LinkedIn results for trainers and requirement leads', 'Rank matches for review; staff choose the shortlist'],
     panelTitle: 'Sourcing and trainer matches', panelMeta: 'Public leads plus resume-backed profiles',
     rows: [
       { icon: Inbox, name: 'Client requirement lead', detail: 'Public LinkedIn result · review source', status: 'Verify lead' },
@@ -1309,21 +1209,21 @@ const PRODUCT_STORIES = [
     note: 'Public search and AI ranking assist; staff verify and select',
   },
   {
-    number: '03', color: T.brand, soft: T.brandLight,
+    number: '03', color: '#2563EB', soft: '#EFF6FF', outline: '#BFDBFE', anchor: 'communication',
     eyebrow: 'Ollama AI assistance',
-    title: 'Let AI prepare drafts. Keep send decisions with people.',
-    desc: 'Ollama can generate requirement-aware trainer emails, replies and curriculum-based tables of contents. Staff review and edit the text, then decide whether to send or share it.',
-    points: ['Draft outreach and replies using request context', 'Generate a ToC from the training curriculum', 'Show draft and delivery status separately'],
-    panelTitle: 'AI draft review', panelMeta: 'Staff review before sending',
+    title: 'Acknowledge client requests and prepare better replies.',
+    desc: 'Recognized client emails can receive an automatic acknowledgement. Ollama prepares requirement-aware trainer outreach, conversation replies and curriculum-based ToCs; staff can review generated drafts before sending.',
+    points: ['Acknowledge eligible client requests automatically', 'Draft trainer outreach, replies and ToCs with Ollama', 'Keep draft, approval and send status visible'],
+    panelTitle: 'Client and trainer communication', panelMeta: 'Automation with clear send status',
     rows: [
+      { icon: Inbox, name: 'Client auto-reply', detail: 'Request received · linked to requirement', status: 'Sent when eligible' },
       { icon: MailCheck, name: 'Trainer outreach email', detail: 'Requirement details · proposed slots', status: 'Review draft' },
-      { icon: Reply, name: 'Reply to trainer', detail: 'Conversation context · suggested reply', status: 'Review draft' },
       { icon: FileText, name: 'Table of contents', detail: 'Curriculum topics · generated outline', status: 'Review draft' },
     ],
-    note: 'AI prepares the draft; staff review before sending',
+    note: 'Automatic acknowledgements and AI-assisted drafts have separate delivery states',
   },
   {
-    number: '04', color: '#3B82F6', soft: '#EFF6FF',
+    number: '04', color: '#3B82F6', soft: '#EFF6FF', outline: '#BFDBFE', anchor: 'meetings',
     eyebrow: 'Meetings and reminders',
     title: 'Coordinate interviews from booking through the reminder.',
     desc: 'After a client chooses a slot, the system can create a Google Meet event and send calendar invitations. Calendar invitations include a five-minute device alarm; scheduled WhatsApp reminders can also be sent. The meeting assistant can join configured meetings when enabled and admitted by the host.',
@@ -1337,7 +1237,7 @@ const PRODUCT_STORIES = [
     note: 'Calendar alarms depend on the recipient accepting and syncing the invite',
   },
   {
-    number: '05', color: T.brand, soft: T.brandLight,
+    number: '05', color: '#059669', soft: '#ECFDF5', outline: '#86EFAC', anchor: 'assessments',
     eyebrow: 'Training content and assessments',
     title: 'Keep learning materials and assessment results together.',
     desc: 'LMS staff can organize course materials, assessment attempts, student answers and grade records against the training delivery. Trainers review submitted work and record scores; approved results can be shared as a grade table or export.',
@@ -1351,7 +1251,7 @@ const PRODUCT_STORIES = [
     note: 'Assessment scores remain reviewable with attempt history',
   },
   {
-    number: '06', color: '#3B82F6', soft: '#EFF6FF',
+    number: '06', color: '#059669', soft: '#ECFDF5', outline: '#A7F3D0', anchor: 'finance',
     eyebrow: 'Purchase orders, invoices and travel',
     title: 'Track finance and logistics after selection.',
     desc: 'Keep client PO review, invoice generation and send status tied to the selected requirement. For offline training, collect travel terms, dates and venue details and coordinate them through the workflow. Flight and hotel search or reservations currently use Amadeus sandbox data; live ticket purchases are disabled.',
@@ -1367,7 +1267,7 @@ const PRODUCT_STORIES = [
 ]
 function ProductStory({ story }) {
   return (
-    <article className="product-story" style={{ '--story-color': story.color, '--story-soft': story.soft }}>
+    <article id={story.anchor} className="product-story" style={{ '--story-color': story.color, '--story-soft': story.soft, '--story-outline': story.outline }}>
       <div className="story-copy">
         <div className="story-eyebrow"><b>{story.number}</b>{story.eyebrow}</div>
         <h3>{story.title}</h3>
@@ -1404,16 +1304,6 @@ function ProductStory({ story }) {
 
 
 // ─── Workflow Flow ────────────────────────────────────────────
-const WORKFLOW = [
-  { icon: Inbox,       label: 'Client Request', color: '#EA580C', desc: 'Email and public leads organized', mode: 'Request by request' },
-  { icon: Brain,       label: 'AI Match',       color: '#3B82F6', desc: 'Resume, skills & availability', mode: 'AI-assisted' },
-  { icon: Filter,      label: 'Shortlist',      color: '#1D4ED8', desc: 'Filter by skill & rate', mode: 'Staff reviews' },
-  { icon: Send,        label: 'Outreach',       color: '#3B82F6', desc: 'Email + WhatsApp sent', mode: 'Staff-approved send' },
-  { icon: Reply,       label: 'Reply Track',    color: '#2563EB', desc: 'Real-time conversation threads', mode: 'Replies tracked' },
-  { icon: Calendar,    label: 'Interview',      color: '#3B82F6', desc: 'Meet link, invite & reminders', mode: 'Client chooses' },
-  { icon: CheckCircle, label: 'Confirmed',      color: '#059669', desc: 'Delivery, LMS & finance tracking', mode: 'Team confirms' },
-]
-
 function HeroImagePanel() {
   return (
     <div className="hero-image-panel" role="img" aria-label="Illustrative operations dashboard showing a client requirement moving through trainer matching and handoff">
@@ -1496,9 +1386,9 @@ export default function Home({ user, onLogout }) {
   }, [])
 
   const NAV_LINKS = [
-    ['Workflow', '#workflow'],
-    ['Features', '#features'],
-    ['Pipeline', '#pipeline'],
+    ['Platform features', '#features'],
+    ['Find trainers', '#matching'],
+    ['Client pipeline', '#pipeline'],
   ]
 
   return (
@@ -1569,17 +1459,18 @@ export default function Home({ user, onLogout }) {
             </h1>
 
             <p className="fade-up" style={{ animationDelay: '0.14s', fontSize: 16.5, color: '#475569', lineHeight: 1.65, marginBottom: 22, maxWidth: 560 }}>
-              TrainerSync keeps each client requirement in its own workspace, from email intake and public LinkedIn sourcing through trainer matching, interviews, course assessments and finance. Teams can follow every decision, reminder, PO, invoice and offline-training detail in one place.
+              TrainerSync turns client emails into separate, trackable requirements, then connects resume parsing, public trainer search, staff shortlisting, client replies, interviews, course assessments and finance in one workspace.
             </p>
 
             {/* Checklist */}
             <ul className="fade-up" style={{ animationDelay: '0.18s', listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 20 }}>
               {[
-                { text: 'A separate, visible pipeline for every client request', icon: Layers, color: '#2563EB' },
-                { text: 'Resume parsing, public LinkedIn trainer and requirement search, and shortlist review', icon: Brain, color: '#3B82F6' },
-                { text: 'Ollama-assisted email replies and ToCs for staff review', icon: Sparkles, color: '#1D4ED8' },
-                { text: 'Meet links, calendar and WhatsApp reminders, plus meeting-assistant status', icon: Calendar, color: '#60A5FA' },
-                { text: 'LMS assessments, PO and invoice tracking, and sandbox travel booking', icon: FileText, color: '#2563EB' },
+                { text: 'Parse client emails and keep a separate pipeline for every requirement', icon: Layers, color: '#EA580C' },
+                { text: 'Parse resumes, search public LinkedIn results and review ranked trainer matches', icon: Brain, color: '#2563EB' },
+                { text: 'Automate eligible client acknowledgements; use Ollama to draft trainer replies and ToCs', icon: Sparkles, color: '#3B82F6' },
+                { text: 'Coordinate client decisions, Meet links, calendar invites and WhatsApp reminders', icon: Calendar, color: '#3B82F6' },
+                { text: 'Manage LMS materials, student assessments, trainer grading and records', icon: FileText, color: '#059669' },
+                { text: 'Track PO, invoice and offline logistics; travel reservations remain sandbox-only', icon: FileText, color: '#059669' },
               ].map((item) => (
                 <li key={item.text} style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                   <div style={{ width: 20, height: 20, borderRadius: 6, background: `${item.color}15`, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
@@ -1596,7 +1487,7 @@ export default function Home({ user, onLogout }) {
                 <LayoutDashboard size={14} /> {user ? portalLabel : 'Client workspace'}
               </button>
               {user
-                ? <a href="#workflow" className="btn-secondary" style={{ padding: '10px 17px', fontSize: 13.5, textDecoration: 'none' }}><Play size={13} /> See how it works</a>
+                ? <a href="#features" className="btn-secondary" style={{ padding: '10px 17px', fontSize: 13.5, textDecoration: 'none' }}><Play size={13} /> See how it works</a>
                 : <button onClick={() => navigate('/trainer-login')} className="btn-secondary" style={{ padding: '10px 17px', fontSize: 13.5 }}><UserCheck size={14} /> Trainer portal</button>}
             </div>
 
@@ -1612,112 +1503,15 @@ export default function Home({ user, onLogout }) {
       </div>
 
       {/* ══════════════════════════════════════════════
-          WORKFLOW (end-to-end)
+          FEATURE STORIES (end-to-end)
       ══════════════════════════════════════════════ */}
-      <section className="problem-solution-band" aria-label="The operations problem and TrainerSync solution">
-        <div className="problem-solution-inner">
-          <div className="problem-solution-strip">
-            <div className="problem-solution-card">
-              <strong>THE PROBLEM</strong>
-              <p>Client requests, trainer sourcing, interviews, assessment records, PO and invoice details can live in separate places. Teams lose context, repeat follow-ups and struggle to see what is waiting.</p>
-            </div>
-            <div className="problem-solution-card solution">
-              <strong>THE TRAINERSYNC SOLUTION</strong>
-              <p>One pipeline per requirement connects public lead search, resume matching, outreach, client decisions, meetings, LMS assessment records and finance status. AI assists with matching and drafts; people review and decide. Travel reservations remain sandbox-only.</p>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section id="workflow" style={{ background: T.surface, borderTop: `1px solid ${T.border}`, borderBottom: `1px solid ${T.border}`, padding: '56px 24px 60px' }}>
-        <div style={{ maxWidth: 1200, margin: '0 auto' }}>
-          <div className="workflow-heading">
-            <SectionHeader
-              label="End-to-End Workflow"
-              labelIcon={Layers}
-              title="From client request to training delivery"
-              sub="AI assists with matching and drafting; clients and staff make the decisions. Every requirement keeps its own status from intake to delivery."
-              center
-            />
-          </div>
-
-          <div className="workflow-shell" style={{ gridTemplateColumns: "1fr" }}>
-            <div className="workflow-panel">
-              <div className="workflow-panel-head">
-                <div className="workflow-panel-kicker">
-                  <SquareKanban size={16} color={T.brand} />
-                  Connected workflow
-                </div>
-                <div className="workflow-live"><span /> One trackable pipeline per request</div>
-              </div>
-
-              <div className="workflow-flow-scroll">
-                {/* Horizontal workflow steps */}
-                <div className="workflow-grid">
-                  {WORKFLOW.map((w, i) => (
-                    <div
-                      key={w.label}
-                      className="workflow-step"
-                      style={{
-                        '--workflow-color': w.color,
-                        '--workflow-soft': `${w.color}1A`,
-                        '--workflow-glow': `${w.color}42`,
-                        '--workflow-ring': `${w.color}66`,
-                        '--workflow-delay': `${i * 1.7}s`,
-                      }}
-                    >
-                      <div className="card-hover workflow-card">
-                        <div className="workflow-number">{i + 1}</div>
-                        <div className="workflow-copy">
-                          <div className="workflow-icon">
-                            <w.icon size={20} color={w.color} />
-                          </div>
-                          <div>
-                            <div className="workflow-title">{w.label}</div>
-                            <div className="workflow-desc">{w.desc}</div>
-                          </div>
-                        </div>
-                        <div className="workflow-step-state"><span /> {w.mode}</div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
-
-          </div>
-        </div>
-      </section>
-
-      {/* ══════════════════════════════════════════════
-          PIPELINE SECTION
-      ══════════════════════════════════════════════ */}
-      <div style={{ background: '#F4F8FF' }}>
-        <section id="pipeline" style={{ padding: '72px 28px', maxWidth: 1200, margin: '0 auto' }}>
-          <div>
-            <div>
-              <SectionHeader
-                label="7-Stage Pipeline"
-                labelIcon={SquareKanban}
-                title="What happens after a trainer is shortlisted"
-                sub="An example follow-up sequence: trainer outreach, details, interview slots, client selection, ToC and final confirmation. People make the shortlist and selection decisions."
-              />
-              <PipelineSection />
-            </div>
-          </div>
-        </section>
-      </div>
-
-      {/* ══════════════════════════════════════════════
-          FEATURES GRID
-      ══════════════════════════════════════════════ */}
-      <section id="features" style={{ background: '#F4F8FF', borderTop: `1px solid ${T.border}`, borderBottom: `1px solid ${T.border}`, padding: '84px 28px' }}>
-        <div style={{ maxWidth: 1200, margin: '0 auto' }}>
+      <section id="features" style={{ background: 'linear-gradient(180deg, #F8FBFF, #EEF5FF 52%, #F8FBFF)', borderTop: `1px solid ${T.border}`, borderBottom: `1px solid ${T.border}`, padding: '76px 28px 88px' }}>
+        <div style={{ maxWidth: 1440, margin: '0 auto' }}>
           <SectionHeader
             label="Platform Features"
             labelIcon={Sparkles}
             title="What the platform does at each step."
-            sub="See how separate client pipelines connect public sourcing, resume matching, approved outreach, meeting coordination, LMS assessments, PO and invoices, and sandbox travel planning."
+            sub="Follow the real product flow: parse a client request, source and shortlist trainers, coordinate replies and interviews, then manage learning records, finance and offline logistics."
             center
           />
           <div className="product-stories">
