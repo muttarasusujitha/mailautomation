@@ -148,6 +148,9 @@ const CSS = `
     42% { width: 76%; }
     100% { width: var(--ai-width); }
   }
+  @keyframes previewProgress { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+  @keyframes previewSignal { 0%, 100% { opacity: .45; box-shadow: 0 0 0 0 rgba(37,99,235,.22); } 50% { opacity: 1; box-shadow: 0 0 0 6px rgba(37,99,235,0); } }
+  @keyframes previewLineDraw { from { transform: scaleY(0); } to { transform: scaleY(1); } }
 
   .fade-up   { animation: fadeUp  0.6s cubic-bezier(0.22,1,0.36,1) both; }
   .fade-in   { animation: fadeIn  0.5s ease both; }
@@ -240,81 +243,121 @@ const CSS = `
     align-items: center;
   }
   .hero-image-panel {
+    display: flex;
+    flex-direction: column;
     min-height: clamp(480px, 64vh, 590px);
     position: relative;
-    overflow: hidden;
-    border: 1px solid #DBEAFE;
-    border-radius: 22px;
-    background: #FFFFFF;
-    box-shadow: 0 24px 60px rgba(30,64,175,0.12), 0 4px 12px rgba(15,23,42,0.04);
+    overflow: visible;
+    border: 0;
+    border-radius: 0;
+    background:
+      radial-gradient(ellipse at 73% 24%, rgba(191,219,254,.52), transparent 39%),
+      linear-gradient(90deg, rgba(37,99,235,.035) 1px, transparent 1px),
+      linear-gradient(rgba(37,99,235,.035) 1px, transparent 1px);
+    background-size: auto, 38px 38px, 38px 38px;
+    box-shadow: none;
+    isolation: isolate;
   }
   .preview-topbar {
-    height: 68px;
+    height: 48px;
     display: flex;
     align-items: center;
-    gap: 11px;
-    padding: 0 22px;
-    border-bottom: 1px solid #EAF0F8;
-    background: rgba(255,255,255,0.96);
+    gap: 9px;
+    padding: 0 0 12px;
+    border-bottom: 1px solid rgba(148,163,184,.26);
+    background: transparent;
   }
   .preview-brand-icon {
-    width: 34px;
-    height: 34px;
+    width: 26px;
+    height: 26px;
     display: grid;
     place-items: center;
-    border-radius: 10px;
-    color: ${T.brand};
-    background: #EFF6FF;
-    border: 1px solid #DBEAFE;
+    color: #1D4ED8;
+    background: transparent;
   }
-  .preview-heading { display: grid; gap: 2px; }
-  .preview-heading strong { color: #0F172A; font-size: 12.5px; font-weight: 800; }
-  .preview-heading span { color: #64748B; font-size: 10.5px; }
+  .preview-heading { display: grid; gap: 3px; }
+  .preview-heading strong { color: #111827; font-size: 12px; font-weight: 750; letter-spacing: -.01em; }
+  .preview-heading span { color: #718096; font-size: 10px; }
   .preview-demo-label {
     margin-left: auto;
-    padding: 6px 9px;
-    border: 1px solid #DBEAFE;
-    border-radius: 999px;
-    color: #1D4ED8;
-    background: #F8FBFF;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 4px 0 4px 10px;
+    border-left: 1px solid rgba(148,163,184,.32);
+    color: #61728A;
+    background: transparent;
     font-size: 9px;
-    font-weight: 800;
-    letter-spacing: 0.08em;
+    font-weight: 700;
+    letter-spacing: .025em;
   }
-  .preview-body { display: grid; gap: 14px; padding: 18px; }
-  .preview-request-card, .preview-pipeline-card, .preview-match-card {
-    border: 1px solid #E2EAF5;
-    border-radius: 14px;
-    background: #FFFFFF;
-    box-shadow: 0 2px 7px rgba(15,23,42,0.025);
+  .preview-demo-label i { width: 6px; height: 6px; border-radius: 50%; background: #3B82F6; animation: previewSignal 2.6s ease-in-out infinite; }
+  .preview-body { display: grid; flex: 1; grid-template-rows: auto auto minmax(198px, 1fr); align-content: space-between; gap: 10px; padding: 4px 0 8px; }
+  .preview-request-card {
+    position: relative;
+    overflow: hidden;
+    padding: 20px 0 16px;
+    border-bottom: 1px solid rgba(148,163,184,.28);
+    background: transparent;
   }
-  .preview-request-card { padding: 17px; }
   .preview-request-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
-  .preview-overline { display: block; margin-bottom: 5px; color: #64748B; font-size: 9px; font-weight: 800; letter-spacing: 0.09em; }
-  .preview-request-heading h3 { color: #0F172A; font-size: 17px; font-weight: 800; letter-spacing: -0.02em; }
-  .preview-status { display: inline-flex; align-items: center; gap: 6px; padding: 5px 8px; border: 1px solid #BFDBFE; border-radius: 999px; color: #1D4ED8; background: #EFF6FF; font-size: 10px; font-weight: 700; white-space: nowrap; }
-  .preview-status i { width: 6px; height: 6px; border-radius: 50%; background: ${T.brand}; }
-  .preview-request-meta { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 17px; padding-top: 13px; border-top: 1px solid #EEF2F8; }
+  .preview-overline { display: block; margin-bottom: 6px; color: #64748B; font-size: 8px; font-weight: 800; letter-spacing: .12em; }
+  .preview-request-heading h3 { margin: 0; color: #111827; font-size: clamp(21px,2.2vw,27px); font-weight: 800; letter-spacing: -.045em; }
+  .preview-status { display: inline-flex; align-items: center; gap: 7px; padding: 5px 0 5px 10px; border-left: 2px solid #2563EB; color: #1D4ED8; background: transparent; font-size: 9px; font-weight: 700; white-space: nowrap; }
+  .preview-status i { width: 6px; height: 6px; border-radius: 50%; background: ${T.brand}; animation: previewSignal 2.4s ease-in-out infinite; }
+  .preview-request-meta { display: grid; grid-template-columns: 1.2fr 1fr 1fr; gap: 10px; margin-top: 15px; }
   .preview-request-meta div { display: grid; gap: 4px; }
-  .preview-request-meta span { color: #94A3B8; font-size: 8px; font-weight: 800; letter-spacing: 0.07em; }
-  .preview-request-meta strong { color: #334155; font-size: 10px; font-weight: 700; }
-  .preview-lower-grid { display: grid; grid-template-columns: 1.05fr 0.95fr; gap: 14px; min-height: 292px; }
-  .preview-pipeline-card, .preview-match-card { padding: 15px; }
-  .preview-card-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 11px; }
-  .preview-card-head strong { color: #0F172A; font-size: 11.5px; font-weight: 800; }
-  .preview-card-head > span { display: inline-flex; align-items: center; gap: 4px; color: #2563EB; font-size: 9px; font-weight: 700; white-space: nowrap; }
-  .preview-pipeline-row { display: grid; grid-template-columns: 24px 1fr auto; align-items: center; gap: 8px; min-height: 49px; border-top: 1px solid #F1F5F9; color: #64748B; font-size: 9.5px; }
-  .preview-pipeline-row.active { color: #1E3A8A; font-weight: 700; }
-  .preview-pipeline-row small { color: #94A3B8; font-size: 8.5px; }
-  .preview-pipeline-row.active small { color: #2563EB; }
-  .preview-step-icon { width: 22px; height: 22px; display: grid; place-items: center; border-radius: 7px; color: #64748B; background: #F1F5F9; }
-  .preview-step-icon.done, .preview-pipeline-row.active .preview-step-icon { color: #2563EB; background: #EFF6FF; }
-  .preview-trainer-row { display: flex; align-items: center; gap: 8px; min-height: 57px; border-top: 1px solid #F1F5F9; }
-  .preview-avatar { width: 28px; height: 28px; display: grid; place-items: center; flex: 0 0 auto; border-radius: 9px; color: #1D4ED8; background: #DBEAFE; font-size: 8px; font-weight: 800; }
+  .preview-request-meta span { color: #94A3B8; font-size: 7px; font-weight: 800; letter-spacing: .1em; }
+  .preview-request-meta strong { color: #344054; font-size: 9.5px; font-weight: 700; }
+  .preview-journey { padding: 13px 0 8px; }
+  .preview-journey-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 15px; }
+  .preview-journey-head strong { color: #253248; font-size: 10px; font-weight: 750; }
+  .preview-journey-head span { color: #718096; font-size: 8px; }
+  .preview-journey-head b { color: #1D4ED8; font-size: 9px; }
+  .preview-journey-track { position: relative; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .preview-journey-track::before, .preview-journey-track::after { content: ''; position: absolute; top: 11px; left: 10%; right: 10%; height: 1px; }
+  .preview-journey-track::before { background: #C9D6E8; }
+  .preview-journey-track::after { right: 30%; transform-origin: left; background: linear-gradient(90deg, #2563EB, #60A5FA); animation: previewProgress 1.2s cubic-bezier(.2,.8,.2,1) both; }
+  .preview-journey-step { position: relative; z-index: 1; display: grid; justify-items: center; gap: 6px; color: #8A96A8; text-align: center; }
+  .preview-journey-step > span { display: grid; place-items: center; width: 25px; height: 25px; border: 0; border-radius: 50%; color: #94A3B8; background: transparent; }
+  .preview-journey-step > span svg { animation: scaleIn .38s cubic-bezier(.2,.8,.2,1) both; }
+  .preview-journey-step:nth-child(2) > span svg { animation-delay: .1s; }
+  .preview-journey-step:nth-child(3) > span svg { animation-delay: .2s; }
+  .preview-journey-step:nth-child(4) > span svg { animation-delay: .3s; }
+  .preview-journey-step:nth-child(5) > span svg { animation-delay: .4s; }
+  .preview-journey-step > small { font-size: 7.5px; white-space: nowrap; }
+  .preview-journey-step.complete > span { color: #2563EB; }
+  .preview-journey-step.complete { color: #53647C; }
+  .preview-journey-step.current > span { width: 29px; height: 29px; color: #1D4ED8; background: #E7F0FF; box-shadow: 0 0 0 4px rgba(231,240,255,.72); animation: previewSignal 2.5s ease-in-out infinite; }
+  .preview-journey-step.current { color: #1D4ED8; font-weight: 700; }
+  .preview-lower-grid { display: grid; grid-template-columns: minmax(0, 1.16fr) minmax(180px, .84fr); gap: 30px; min-height: 198px; padding-top: 8px; }
+  .preview-match-card { min-width: 0; padding: 0; background: transparent; }
+  .preview-next-card { position: relative; align-self: center; min-width: 0; padding: 8px 0 8px 20px; border-left: 3px solid #2563EB; background: linear-gradient(90deg, rgba(219,234,254,.58), rgba(239,246,255,0) 100%); }
+  .preview-next-card::after { content: ''; position: absolute; top: 0; bottom: 0; left: -3px; width: 3px; background: #60A5FA; transform-origin: top; animation: previewLineDraw 1.1s ease-out both; }
+  .preview-card-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 7px; }
+  .preview-card-head strong { color: #1B2738; font-size: 10px; font-weight: 750; }
+  .preview-card-head > span { color: #56708F; font-size: 8px; font-weight: 650; white-space: nowrap; }
+  .preview-trainer-row { display: flex; align-items: center; gap: 9px; min-height: 48px; border-top: 1px solid rgba(148,163,184,.23); animation: storyRowIn .55s cubic-bezier(.2,.8,.2,1) both; }
+  .preview-trainer-row:nth-of-type(2) { animation-delay: .1s; }
+  .preview-trainer-row:nth-of-type(3) { animation-delay: .2s; }
+  .preview-avatar { width: 28px; height: 28px; display: grid; place-items: center; flex: 0 0 auto; border: 1px solid rgba(191,214,248,.8); border-radius: 50%; color: #1D4ED8; background: rgba(255,255,255,.76); }
+  .preview-trainer-row .preview-avatar svg { animation: scaleIn .45s cubic-bezier(.2,.8,.2,1) both; }
   .preview-trainer-details { display: grid; gap: 3px; min-width: 0; }
-  .preview-trainer-details strong { color: #334155; font-size: 9.5px; }
-  .preview-trainer-details small { color: #94A3B8; font-size: 8px; white-space: nowrap; }
-  .preview-score { margin-left: auto; color: #1D4ED8; font-size: 10px; font-weight: 800; }
+  .preview-trainer-details strong { color: #344054; font-size: 9px; font-weight: 700; }
+  .preview-trainer-details small { overflow: hidden; color: #8794A7; font-size: 7.5px; text-overflow: ellipsis; white-space: nowrap; }
+  .preview-score { display: grid; justify-items: end; gap: 4px; margin-left: auto; color: #1D4ED8; font-size: 9px; font-weight: 800; }
+  .preview-score i { display: block; width: 42px; height: 2px; overflow: hidden; background: #D7E1EF; }
+  .preview-score i::after { content: ''; display: block; width: var(--score); height: 100%; border-radius: inherit; background: #3B82F6; transform-origin: left; animation: previewProgress .9s cubic-bezier(.2,.8,.2,1) both; }
+  .preview-trainer-row:nth-of-type(2) .preview-score i::after { animation-delay: .14s; }
+  .preview-trainer-row:nth-of-type(3) .preview-score i::after { animation-delay: .28s; }
+  .preview-next-kicker { display: flex; align-items: center; gap: 6px; margin: 1px 0 12px; color: #1D4ED8; font-size: 7px; font-weight: 800; letter-spacing: .1em; }
+  .preview-next-kicker i { width: 6px; height: 6px; border-radius: 50%; background: #2563EB; }
+  .preview-next-card h4 { margin: 0 0 6px; color: #172338; font-size: 15px; font-weight: 800; letter-spacing: -.03em; }
+  .preview-next-card p { margin: 0; color: #68788E; font-size: 8px; line-height: 1.55; }
+  .preview-next-divider { height: 1px; margin: 12px 0 10px; background: #E1EAF6; }
+  .preview-next-foot { display: flex; align-items: center; gap: 7px; color: #42536C; font-size: 7.5px; font-weight: 650; }
+  .preview-next-foot > span { display: grid; place-items: center; width: 21px; height: 21px; border-radius: 50%; color: #1D4ED8; background: rgba(219,234,254,.8); }
+  .preview-next-foot small { display: block; margin-top: 2px; color: #8A96A8; font-size: 7px; font-weight: 500; }
 
   .feature-grid {
     display: grid;
@@ -361,7 +404,7 @@ const CSS = `
     box-shadow: 0 12px 36px rgba(15,23,42,0.045);
     overflow: hidden;
   }
-  .product-story::before { content: ''; position: absolute; top: 0; left: 30px; width: 40px; height: 4px; border-radius: 0 0 999px 999px; background: var(--story-color); }
+  .product-story::before { content: ''; position: absolute; top: 0; left: 30px; width: 40px; height: 6px; border-radius: 0 0 999px 999px; background: var(--story-color); }
   .product-story:nth-child(even) { grid-template-columns: minmax(0, 1.16fr) minmax(0, 0.84fr); }
   .product-story:nth-child(even) .story-copy { order: 2; }
   .product-story:nth-child(even) .story-visual { order: 1; }
@@ -375,7 +418,7 @@ const CSS = `
   .story-points svg { flex: 0 0 auto; margin-top: 1px; color: var(--story-color); }
   .story-visual { min-width: 0; position: relative; padding: 18px; border: 1px solid #E5EAF2; border-radius: 18px; background: linear-gradient(145deg, #F8FAFC, var(--story-soft) 160%); box-shadow: inset 0 1px 0 #fff, 0 18px 40px rgba(30,64,175,.08); transition: transform .25s ease, box-shadow .25s ease; }
   .product-story:hover .story-visual { transform: translateY(-3px); box-shadow: inset 0 1px 0 #fff, 0 24px 48px rgba(30,64,175,.12); }
-  .story-visual::before { content: ''; position: absolute; top: 0; left: 24px; width: 40px; height: 4px; border-radius: 0 0 999px 999px; background: var(--story-color); }
+  .story-visual::before { content: ''; position: absolute; top: 0; left: 24px; width: 40px; height: 6px; border-radius: 0 0 999px 999px; background: var(--story-color); }
   .story-window { overflow: hidden; border: 1px solid #E2E8F0; border-radius: 13px; background: #fff; box-shadow: 0 8px 24px rgba(15,23,42,.06); }
   .story-window-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 46px; padding: 0 15px; border-bottom: 1px solid #EEF2F7; }
   .story-window-head strong { color: #1E293B; font-size: 11px; }
@@ -975,9 +1018,10 @@ const CSS = `
     .cols-mobile-2 { grid-template-columns: repeat(2,1fr) !important; }
     .hero-main { padding: 34px 20px; }
     .hero-image-panel { min-height: 430px; }
-    .preview-body { padding: 13px; }
+    .preview-body { flex: initial; grid-template-rows: none; align-content: initial; padding: 13px; }
     .preview-lower-grid { grid-template-columns: 1fr; min-height: auto; }
-    .preview-pipeline-card, .preview-match-card { padding: 12px; }
+    .preview-match-card, .preview-next-card { padding: 12px; }
+    .preview-next-card { padding-left: 16px; }
     .preview-trainer-row { min-height: 46px; }
     .feature-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .workflow-shell { gap: 16px; }
@@ -992,12 +1036,14 @@ const CSS = `
   @media(max-width:480px){
     .cols-mobile-2 { grid-template-columns: 1fr !important; }
     .hero-main { padding-inline: 16px; }
-    .hero-image-panel { min-height: 0; border-radius: 18px; }
+    .hero-image-panel { min-height: 0; border-radius: 0; }
     .preview-topbar { height: 58px; padding-inline: 13px; }
     .preview-demo-label { padding: 5px 6px; font-size: 7px; }
     .preview-request-card { padding: 12px; }
     .preview-request-meta { gap: 6px; }
     .preview-request-meta strong { font-size: 8.5px; }
+    .preview-journey-step > small { font-size: 6.5px; }
+    .preview-journey-head { margin-bottom: 9px; }
     .workflow-panel-head { align-items: flex-start; flex-direction: column; }
   }
   @media(max-width:600px){
@@ -1007,6 +1053,15 @@ const CSS = `
   }
   @media(prefers-reduced-motion: reduce){
     .tools-zigzag-path-active { animation: none; }
+    .preview-demo-label i,
+    .preview-status i,
+    .preview-journey-track::after,
+    .preview-journey-step.current > span,
+    .preview-next-card::after,
+    .preview-score i::after,
+    .preview-trainer-row,
+    .preview-trainer-row .preview-avatar svg,
+    .preview-journey-step > span svg { animation: none; }
     .workflow-card,
     .workflow-icon,
     .workflow-number,
@@ -1227,9 +1282,9 @@ function PipelineSection() {
 const PRODUCT_STORIES = [
   {
     number: '01', color: T.brand, soft: T.brandLight,
-    eyebrow: 'The problem: scattered requests',
-    title: 'Too many tools make client work hard to follow.',
-    desc: 'Email, trainer details, follow-ups and delivery dates are easy to scatter across tools. TrainerSync gives every client requirement its own workspace and status, so many requests can move in parallel without mixing people or decisions.',
+    eyebrow: 'Client requirements',
+    title: 'Keep every client request moving in its own pipeline.',
+    desc: 'Email, trainer details, follow-ups and delivery dates are easy to scatter across tools. TrainerSync gives each requirement its own workspace and status, so ten similar requests can move in parallel without mixing clients, shortlists or decisions.',
     points: ['Parse incoming requirements into structured fields', 'Keep one shortlist and pipeline per requirement', 'See the next action and who it is waiting on'],
     panelTitle: 'Active client requirements', panelMeta: 'Each request keeps its own status',
     rows: [
@@ -1241,17 +1296,17 @@ const PRODUCT_STORIES = [
   },
   {
     number: '02', color: '#3B82F6', soft: '#EFF6FF',
-    eyebrow: 'Resume parsing and matching',
-    title: 'Find relevant trainers and show why they match.',
-    desc: 'Resume parsing extracts skills and experience into trainer profiles. Matching compares those profiles with a requirement, then staff review the ranked results and choose whom to shortlist.',
-    points: ['Extract trainer skills and experience from resumes', 'Compare domain, skills, rate and availability', 'Keep shortlist approval with your operations team'],
-    panelTitle: 'DevOps trainer matches', panelMeta: 'Example ranked results',
+    eyebrow: 'Search, parse and match',
+    title: 'Source trainers and explain each suggested match.',
+    desc: 'Parse uploaded resumes, search public LinkedIn results for trainer profiles or client requirement posts, and compare trainer skills, experience, rate and availability. LinkedIn search uses public results only; it does not access private data or send LinkedIn messages. Staff review source records and choose whom to shortlist.',
+    points: ['Search public LinkedIn results for trainers and requirement leads', 'Extract skills and experience from uploaded resumes', 'Rank matches for staff review; people decide the shortlist'],
+    panelTitle: 'Sourcing and trainer matches', panelMeta: 'Public leads plus resume-backed profiles',
     rows: [
-      { icon: UserCheck, name: 'Anil G.', detail: 'AWS · Kubernetes · 10 years', score: '94%', width: '94%' },
-      { icon: UserCheck, name: 'Yamuna P.', detail: 'Python · Azure · 10 years', score: '88%', width: '88%' },
-      { icon: UserCheck, name: 'Shiva K.', detail: 'Docker · CI/CD · 8 years', score: '82%', width: '82%' },
+      { icon: Inbox, name: 'Client requirement lead', detail: 'Public LinkedIn result · review source', status: 'Verify lead' },
+      { icon: UserCheck, name: 'Anil G.', detail: 'AWS · Kubernetes · resume parsed', score: '94%', width: '94%' },
+      { icon: UserCheck, name: 'Yamuna P.', detail: 'Python · Azure · availability review', score: '88%', width: '88%' },
     ],
-    note: 'AI assists with matching; staff choose the shortlist',
+    note: 'Public search and AI ranking assist; staff verify and select',
   },
   {
     number: '03', color: T.brand, soft: T.brandLight,
@@ -1269,17 +1324,45 @@ const PRODUCT_STORIES = [
   },
   {
     number: '04', color: '#3B82F6', soft: '#EFF6FF',
-    eyebrow: 'Training delivery and records',
-    title: 'Keep confirmed work connected through delivery.',
-    desc: 'After the client selects a trainer, keep the interview outcome, confirmed dates, course documents, assessments, purchase order, invoice and offline travel coordination attached to that requirement.',
-    points: ['Track client decisions and training confirmation', 'Maintain course materials, assessment attempts and results', 'Follow PO, invoice and offline travel details through WhatsApp'],
-    panelTitle: 'Training delivery workspace', panelMeta: 'Example confirmed requirement',
+    eyebrow: 'Meetings and reminders',
+    title: 'Coordinate interviews from booking through the reminder.',
+    desc: 'After a client chooses a slot, the system can create a Google Meet event and send calendar invitations. Calendar invitations include a five-minute device alarm; scheduled WhatsApp reminders can also be sent. The meeting assistant can join configured meetings when enabled and admitted by the host.',
+    points: ['Create a Google Meet link from the selected interview slot', 'Send calendar invites with a device alarm and scheduled WhatsApp reminders', 'Show meeting-assistant join status when that integration is enabled'],
+    panelTitle: 'Interview coordination', panelMeta: 'Slot, link and reminder status',
     rows: [
-      { icon: Calendar, name: 'Interview and dates', detail: 'Client selection · training schedule', status: 'Track status' },
-      { icon: CheckCircle, name: 'Course and assessments', detail: 'Documents · attempts · results', status: 'Keep records' },
-      { icon: FileText, name: 'PO, invoice and travel', detail: 'Offline details · WhatsApp sharing', status: 'Follow through' },
+      { icon: Calendar, name: 'Interview slot selected', detail: 'Google Meet event and invite', status: 'Link created' },
+      { icon: PhoneCall, name: 'Calendar alarm', detail: 'Device reminder · 5 minutes before', status: 'In invite' },
+      { icon: UserCheck, name: 'Meeting assistant', detail: 'Joins when enabled and admitted', status: 'Setup required' },
     ],
-    note: 'One requirement stays connected from selection to delivery',
+    note: 'Calendar alarms depend on the recipient accepting and syncing the invite',
+  },
+  {
+    number: '05', color: T.brand, soft: T.brandLight,
+    eyebrow: 'Training content and assessments',
+    title: 'Keep learning materials and assessment results together.',
+    desc: 'LMS staff can organize course materials, assessment attempts, student answers and grade records against the training delivery. Trainers review submitted work and record scores; approved results can be shared as a grade table or export.',
+    points: ['Organize study materials, records and assessment documents', 'Review student answers and record assessment scores', 'Keep grade and attempt history attached to the course'],
+    panelTitle: 'Course assessment records', panelMeta: 'Trainer review and grade tracking',
+    rows: [
+      { icon: FileText, name: 'Study materials', detail: 'Course documents and records', status: 'Organized' },
+      { icon: CheckCircle, name: 'Student assessment', detail: 'Attempt submitted · awaiting trainer review', status: 'Review' },
+      { icon: UserCheck, name: 'Grade table', detail: 'Scores and exportable results', status: 'Track grades' },
+    ],
+    note: 'Assessment scores remain reviewable with attempt history',
+  },
+  {
+    number: '06', color: '#3B82F6', soft: '#EFF6FF',
+    eyebrow: 'Purchase orders, invoices and travel',
+    title: 'Track finance and logistics after selection.',
+    desc: 'Keep client PO review, invoice generation and send status tied to the selected requirement. For offline training, collect travel terms, dates and venue details and coordinate them through the workflow. Flight and hotel search or reservations currently use Amadeus sandbox data; live ticket purchases are disabled.',
+    points: ['Review PO details before invoice approval and sending', 'Track invoice state separately from email acceptance and delivery', 'Coordinate offline logistics; live flight and hotel purchases remain disabled'],
+    panelTitle: 'Finance and travel status', panelMeta: 'Human approval with sandbox travel',
+    rows: [
+      { icon: FileText, name: 'Client purchase order', detail: 'Source document · values for review', status: 'Review' },
+      { icon: MailCheck, name: 'Invoice', detail: 'Approval and send status tracked', status: 'Finance review' },
+      { icon: Calendar, name: 'Flight and hotel options', detail: 'Amadeus sandbox · test reservations only', status: 'Live booking off' },
+    ],
+    note: 'Finance approvals stay with staff; live travel purchases are blocked',
   },
 ]
 function ProductStory({ story }) {
@@ -1322,59 +1405,76 @@ function ProductStory({ story }) {
 
 // ─── Workflow Flow ────────────────────────────────────────────
 const WORKFLOW = [
-  { icon: Inbox,       label: 'Client Request', color: '#2563EB', desc: 'Email parsed automatically', mode: 'Automatic intake' },
-  { icon: Brain,       label: 'AI Match',       color: '#3B82F6', desc: 'Score all trainer profiles', mode: 'AI-assisted' },
+  { icon: Inbox,       label: 'Client Request', color: '#2563EB', desc: 'Email and public leads organized', mode: 'Request by request' },
+  { icon: Brain,       label: 'AI Match',       color: '#3B82F6', desc: 'Resume, skills & availability', mode: 'AI-assisted' },
   { icon: Filter,      label: 'Shortlist',      color: '#1D4ED8', desc: 'Filter by skill & rate', mode: 'Staff reviews' },
   { icon: Send,        label: 'Outreach',       color: '#60A5FA', desc: 'Email + WhatsApp sent', mode: 'Staff-approved send' },
   { icon: Reply,       label: 'Reply Track',    color: '#2563EB', desc: 'Real-time conversation threads', mode: 'Replies tracked' },
-  { icon: Calendar,    label: 'Interview',      color: '#3B82F6', desc: 'Slot booking & scheduling', mode: 'Client chooses' },
-  { icon: CheckCircle, label: 'Confirmed',      color: '#1D4ED8', desc: 'Training confirmation', mode: 'Team confirms' },
+  { icon: Calendar,    label: 'Interview',      color: '#3B82F6', desc: 'Meet link, invite & reminders', mode: 'Client chooses' },
+  { icon: CheckCircle, label: 'Confirmed',      color: '#1D4ED8', desc: 'Delivery, LMS & finance tracking', mode: 'Team confirms' },
 ]
 
 function HeroImagePanel() {
   return (
-    <div className="hero-image-panel" role="img" aria-label="Illustrative TrainerSync workspace preview showing client requirements, trainer matches, and pipeline status">
+    <div className="hero-image-panel" role="img" aria-label="Illustrative operations dashboard showing a client requirement moving through trainer matching and handoff">
       <div className="preview-topbar">
         <div className="preview-brand-icon"><LayoutDashboard size={17} /></div>
-        <div className="preview-heading"><strong>Requirement workspace</strong><span>Operations overview</span></div>
-        <span className="preview-demo-label">PRODUCT PREVIEW</span>
+        <div className="preview-heading"><strong>Requirement operations</strong><span>Training delivery workspace</span></div>
+        <span className="preview-demo-label"><i /> WORKSPACE PREVIEW</span>
       </div>
 
       <div className="preview-body">
         <div className="preview-request-card">
           <div className="preview-request-heading">
-            <div><span className="preview-overline">CLIENT REQUIREMENT</span><h3>DevOps enablement</h3></div>
+            <div><span className="preview-overline">CLIENT REQUIREMENT · REQ-2048</span><h3>DevOps enablement</h3></div>
             <span className="preview-status"><i /> In progress</span>
           </div>
           <div className="preview-request-meta">
             <div><span>FORMAT</span><strong>Instructor-led</strong></div>
-            <div><span>TRAINERS</span><strong>3 shortlisted</strong></div>
-            <div><span>DELIVERY</span><strong>Dates to confirm</strong></div>
+            <div><span>MATCHES</span><strong>3 profiles ready</strong></div>
+            <div><span>NEXT ACTION</span><strong>Client review</strong></div>
+          </div>
+        </div>
+
+        <div className="preview-journey" aria-label="Requirement progress: request, match, shortlist complete; client handoff in progress; interview next">
+          <div className="preview-journey-head"><strong>Requirement progress</strong><span><b>63%</b> · Client handoff</span></div>
+          <div className="preview-journey-track">
+            {[
+              ['Request', 'complete', Inbox], ['Match', 'complete', Brain], ['Shortlist', 'complete', Filter], ['Handoff', 'current', Send], ['Interview', '', Calendar],
+            ].map(([label, state, Icon]) => (
+              <div className={`preview-journey-step ${state}`} key={label}>
+                <span><Icon size={14} strokeWidth={state === 'current' ? 2.4 : 2} /></span>
+                <small>{label}</small>
+              </div>
+            ))}
           </div>
         </div>
 
         <div className="preview-lower-grid">
-          <div className="preview-pipeline-card">
-            <div className="preview-card-head"><strong>Request pipeline</strong><span>View all <ArrowRight size={12} /></span></div>
-            <div className="preview-pipeline-row"><span className="preview-step-icon done"><CheckCircle size={13} /></span><span>Requirement received</span><small>Done</small></div>
-            <div className="preview-pipeline-row"><span className="preview-step-icon done"><CheckCircle size={13} /></span><span>Trainer shortlist</span><small>Done</small></div>
-            <div className="preview-pipeline-row active"><span className="preview-step-icon"><UserCheck size={13} /></span><span>Client handoff</span><small>Next</small></div>
-            <div className="preview-pipeline-row"><span className="preview-step-icon"><Calendar size={13} /></span><span>Interview & decision</span><small>Later</small></div>
-          </div>
-
           <div className="preview-match-card">
-            <div className="preview-card-head"><strong>Trainer matches</strong><span>3 found</span></div>
+            <div className="preview-card-head"><strong>Trainer matches</strong><span>Ranked for review</span></div>
             {[
               ['AG', 'Anil G.', 'AWS · Kubernetes', '94%'],
               ['YP', 'Yamuna P.', 'Python · Azure', '88%'],
               ['SK', 'Shiva K.', 'Docker · CI/CD', '82%'],
             ].map(([initials, name, skills, score]) => (
               <div className="preview-trainer-row" key={initials}>
-                <span className="preview-avatar">{initials}</span>
+                <span className="preview-avatar" aria-label={`${name} trainer profile`}><UserCheck size={14} /></span>
                 <span className="preview-trainer-details"><strong>{name}</strong><small>{skills}</small></span>
-                <span className="preview-score">{score}</span>
+                <span className="preview-score">{score}<i style={{ '--score': score }} /></span>
               </div>
             ))}
+          </div>
+
+          <div className="preview-next-card">
+            <div className="preview-next-kicker"><i /> NEXT STEP</div>
+            <h4>Client handoff</h4>
+            <p>Share the reviewed profiles and available interview slots with the client.</p>
+            <div className="preview-next-divider" />
+            <div className="preview-next-foot">
+              <span><UserCheck size={12} /></span>
+              <div>Decision owner<small>Client selects who to meet</small></div>
+            </div>
           </div>
         </div>
       </div>
@@ -1469,16 +1569,17 @@ export default function Home({ user, onLogout }) {
             </h1>
 
             <p className="fade-up" style={{ animationDelay: '0.14s', fontSize: 16.5, color: '#475569', lineHeight: 1.65, marginBottom: 22, maxWidth: 560 }}>
-              Requests, resumes, trainer replies and delivery details often end up scattered across email, sheets and chats. TrainerSync brings each client requirement into one workspace, from intake and trainer matching through interviews, training records, purchase orders and invoices.
+              TrainerSync keeps each client requirement in its own workspace, from email intake and public LinkedIn sourcing through trainer matching, interviews, course assessments and finance. Teams can follow every decision, reminder, PO, invoice and offline-training detail in one place.
             </p>
 
             {/* Checklist */}
             <ul className="fade-up" style={{ animationDelay: '0.18s', listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 20 }}>
               {[
                 { text: 'A separate, visible pipeline for every client request', icon: Layers, color: '#2563EB' },
-                { text: 'Resume-backed trainer matching and shortlist review', icon: Brain, color: '#3B82F6' },
+                { text: 'Resume parsing, public LinkedIn trainer and requirement search, and shortlist review', icon: Brain, color: '#3B82F6' },
                 { text: 'Ollama-assisted email replies and ToCs for staff review', icon: Sparkles, color: '#1D4ED8' },
-                { text: 'Interviews, training records, PO, invoice and travel', icon: FileText, color: '#60A5FA' },
+                { text: 'Meet links, calendar and WhatsApp reminders, plus meeting-assistant status', icon: Calendar, color: '#60A5FA' },
+                { text: 'LMS assessments, PO and invoice tracking, and sandbox travel booking', icon: FileText, color: '#2563EB' },
               ].map((item) => (
                 <li key={item.text} style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                   <div style={{ width: 20, height: 20, borderRadius: 6, background: `${item.color}15`, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
@@ -1518,11 +1619,11 @@ export default function Home({ user, onLogout }) {
           <div className="problem-solution-strip">
             <div className="problem-solution-card">
               <strong>THE PROBLEM</strong>
-              <p>Client requests, resumes, trainer replies, ToCs, dates, assessments and invoices live in separate places. Teams lose context, repeat follow-ups and struggle to see what is waiting.</p>
+              <p>Client requests, trainer sourcing, interviews, assessment records, PO and invoice details can live in separate places. Teams lose context, repeat follow-ups and struggle to see what is waiting.</p>
             </div>
             <div className="problem-solution-card solution">
               <strong>THE TRAINERSYNC SOLUTION</strong>
-              <p>One pipeline per client requirement connects intake, trainer matching, human decisions, training delivery and finance status. AI assists with matching and drafts; people review and decide.</p>
+              <p>One pipeline per requirement connects public lead search, resume matching, outreach, client decisions, meetings, LMS assessment records and finance status. AI assists with matching and drafts; people review and decide. Travel reservations remain sandbox-only.</p>
             </div>
           </div>
         </div>
@@ -1616,7 +1717,7 @@ export default function Home({ user, onLogout }) {
             label="Platform Features"
             labelIcon={Sparkles}
             title="What the platform does at each step."
-            sub="Follow the app from client requirement intake through AI-assisted matching, human review, trainer outreach, delivery and finance tracking."
+            sub="See how separate client pipelines connect public sourcing, resume matching, approved outreach, meeting coordination, LMS assessments, PO and invoices, and sandbox travel planning."
             center
           />
           <div className="product-stories">
