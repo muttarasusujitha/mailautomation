@@ -2,12 +2,12 @@
 // Professional SaaS Operations Home Page
 // Uses: lucide-react, react-router-dom, inline styles only (Tailwind-free for portability)
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import PropTypes from 'prop-types'
 import { useNavigate } from 'react-router-dom'
 import BrandMark from '../components/BrandMark'
 import {
-  ArrowRight, CheckCircle, Play,
+  ArrowRight, ChevronLeft, ChevronRight, CheckCircle, Play, Reply,
   Brain,
   Filter, Send, Calendar, Sparkles,
   Inbox, FileText, UserCheck, PhoneCall,
@@ -379,7 +379,7 @@ const CSS = `
     background: var(--feature-color);
   }
 
-  /* Product story sections: editorial rhythm with a real interface preview. */
+  /* End-to-end operations feature carousel. */
   .problem-solution-band { padding: 24px 24px; background: #FFFFFF; border-bottom: 1px solid #E5EAF2; }
   .problem-solution-inner { max-width: 1440px; margin: 0 auto; }
   .problem-solution-strip { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
@@ -387,71 +387,74 @@ const CSS = `
   .problem-solution-card.solution { border-left-color: #2563EB; background: linear-gradient(110deg,#EFF6FF,#fff 70%); }
   .problem-solution-card strong { display: block; margin-bottom: 8px; color: #2563EB; font-size: 10px; font-weight: 800; letter-spacing: .1em; }
   .problem-solution-card p { margin: 0; color: #475569; font-size: 13px; line-height: 1.65; }
-  .product-stories { display: grid; gap: 30px; }
+  .product-stories { position: relative; }
+  .feature-rail-controls { display:flex; align-items:center; gap:8px; }
+  .feature-rail-controls button { display:grid; place-items:center; width:40px; height:40px; color:#1D4ED8; background:#fff; border:1.5px solid #BFDBFE; border-radius:12px; box-shadow:0 5px 14px rgba(37,99,235,.08); cursor:pointer; transition:transform .18s ease, background .18s ease; }
+  .feature-rail-controls button:hover { transform:translateY(-2px); background:#EFF6FF; }
+  .feature-scroll-shell { overflow-x:auto; overflow-y:hidden; scroll-snap-type:x mandatory; scrollbar-width:none; overscroll-behavior-inline:contain; touch-action:pan-x; padding:8px 2px 22px; }
+  .feature-scroll-shell::-webkit-scrollbar { display:none; }
+  .feature-scroll-shell:focus-visible { outline:2px solid #60A5FA; outline-offset:4px; border-radius:14px; }
+  .feature-scroll-track { display:flex; align-items:stretch; gap:20px; width:max-content; padding:0 4px; }
+  .feature-scroll-card { flex:0 0 min(390px, 82vw); width:min(390px, 82vw); min-height:596px; scroll-snap-align:start; scroll-snap-stop:always; }
   .product-story {
     --story-color: ${T.brand};
     --story-soft: ${T.brandLight};
     --story-outline: #BFDBFE;
     position: relative;
-    display: grid;
-    grid-template-columns: minmax(0, 0.78fr) minmax(0, 1.22fr);
-    align-items: center;
-    gap: clamp(26px, 5vw, 72px);
-    min-height: 360px;
-    padding: clamp(30px, 4.4vw, 58px);
+    display: flex;
+    flex-direction: column;
+    gap: 17px;
+    height: 100%;
+    min-height: 596px;
+    padding: 25px 23px 20px;
     border: 3px solid var(--story-outline);
-    border-radius: 28px;
-    background: linear-gradient(110deg, #FFFFFF 44%, #FBFDFF 100%);
-    box-shadow: 0 18px 48px rgba(37,99,235,.07), inset 0 1px 0 #fff;
+    border-radius: 24px;
+    background: linear-gradient(145deg, #FFFFFF 48%, var(--story-soft) 175%);
+    box-shadow: 0 14px 36px rgba(37,99,235,.08), inset 0 1px 0 #fff;
     transition: transform .25s ease, box-shadow .25s ease;
     overflow: hidden;
   }
-  .product-story:hover { transform: translateY(-3px); box-shadow: 0 24px 58px rgba(37,99,235,.12), inset 0 1px 0 #fff; }
-  .product-story::before { content: ''; position: absolute; top: 0; left: 30px; width: 40px; height: 6px; border-radius: 0 0 999px 999px; background: var(--story-color); }
-  .product-story:nth-child(even) { grid-template-columns: minmax(0, 1.16fr) minmax(0, 0.84fr); }
-  .product-story:nth-child(even) .story-copy { order: 2; }
-  .product-story:nth-child(even) .story-visual { order: 1; }
-  .story-copy { position: relative; z-index: 1; max-width: 440px; }
-  .story-eyebrow { display: inline-flex; align-items: center; gap: 8px; margin-bottom: 16px; color: var(--story-color); font-size: 11px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; }
-  .story-eyebrow b { display: inline-grid; place-items: center; width: 27px; height: 27px; border-radius: 9px; background: var(--story-soft); font-size: 10px; letter-spacing: 0; }
-  .story-copy h3 { margin: 0 0 13px; color: #111827; font-size: clamp(24px, 3vw, 34px); line-height: 1.12; letter-spacing: -.04em; }
-  .story-copy > p { margin: 0 0 20px; color: #5A6478; font-size: 14px; line-height: 1.75; }
-  .story-points { display: grid; gap: 11px; margin: 0; padding: 0; list-style: none; }
-  .story-points li { display: flex; align-items: flex-start; gap: 10px; color: #334155; font-size: 12.5px; line-height: 1.5; }
+  .product-story:hover { transform: translateY(-4px); box-shadow: 0 24px 54px rgba(37,99,235,.14), inset 0 1px 0 #fff; }
+  .product-story::before { content: ''; position: absolute; top: 0; left: 25px; width: 64px; height: 7px; border-radius: 0 0 999px 999px; background: var(--story-color); }
+  .story-copy { position: relative; z-index: 1; }
+  .story-eyebrow { display: inline-flex; align-items: center; gap: 8px; margin-bottom: 12px; color: var(--story-color); font-size: 10px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; }
+  .story-eyebrow b { display: inline-grid; place-items: center; width: 29px; height: 29px; border-radius: 10px; background: var(--story-soft); font-size: 10px; letter-spacing: 0; }
+  .story-copy h3 { margin: 0 0 9px; color: #111827; font-size: clamp(20px, 1.8vw, 23px); line-height: 1.18; letter-spacing: -.035em; }
+  .story-copy > p { display:-webkit-box; -webkit-line-clamp:4; -webkit-box-orient:vertical; overflow:hidden; margin: 0 0 13px; color: #5A6478; font-size: 12px; line-height: 1.55; }
+  .story-points { display: grid; gap: 7px; margin: 0; padding: 0; list-style: none; }
+  .story-points li { display: flex; align-items: flex-start; gap: 8px; color: #334155; font-size: 11px; line-height: 1.4; }
   .story-points svg { flex: 0 0 auto; margin-top: 1px; color: var(--story-color); }
-  .story-visual { min-width: 0; position: relative; padding: 22px; border: 2px solid var(--story-outline); border-radius: 22px; background: linear-gradient(145deg, #FFFFFF, var(--story-soft) 160%); box-shadow: inset 0 1px 0 #fff, 0 18px 40px rgba(30,64,175,.08); transition: transform .25s ease, box-shadow .25s ease; }
-  .product-story:hover .story-visual { transform: translateY(-3px); box-shadow: inset 0 1px 0 #fff, 0 24px 48px rgba(30,64,175,.12); }
-  .story-visual::before { content: ''; position: absolute; top: 0; left: 24px; width: 40px; height: 6px; border-radius: 0 0 999px 999px; background: var(--story-color); }
+  .story-visual { min-width: 0; position: relative; margin-top:auto; padding: 13px; border: 1.5px solid var(--story-outline); border-radius: 17px; background: linear-gradient(145deg, #FFFFFF, var(--story-soft) 160%); box-shadow: inset 0 1px 0 #fff, 0 10px 24px rgba(30,64,175,.07); transition: transform .25s ease, box-shadow .25s ease; }
+  .product-story:hover .story-visual { transform: translateY(-2px); box-shadow: inset 0 1px 0 #fff, 0 16px 30px rgba(30,64,175,.1); }
+  .story-visual::before { content: ''; position: absolute; top: 0; left: 17px; width: 38px; height: 4px; border-radius: 0 0 999px 999px; background: var(--story-color); }
   .story-window { overflow: hidden; border: 1px solid #E2E8F0; border-radius: 13px; background: #fff; box-shadow: 0 8px 24px rgba(15,23,42,.06); }
-  .story-window-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 46px; padding: 0 15px; border-bottom: 1px solid #EEF2F7; }
-  .story-window-head strong { color: #1E293B; font-size: 11px; }
-  .story-window-head span { color: #64748B; font-size: 9px; }
-  .story-window-body { display: grid; gap: 0; padding: 4px 14px 10px; }
-  .story-data-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; min-height: 52px; border-bottom: 1px solid #F1F5F9; animation: storyRowIn .45s cubic-bezier(.2,.8,.2,1) both; }
+  .story-window-head { display: flex; flex-direction:column; align-items:flex-start; justify-content:center; gap:3px; min-height: 47px; padding: 0 12px; border-bottom: 1px solid #EEF2F7; }
+  .story-window-head strong { color: #1E293B; font-size: 10px; }
+  .story-window-head span { color: #64748B; font-size: 8px; }
+  .story-window-body { display: grid; gap: 0; padding: 2px 11px 7px; }
+  .story-data-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; min-height: 42px; border-bottom: 1px solid #F1F5F9; animation: storyRowIn .45s cubic-bezier(.2,.8,.2,1) both; }
   .story-data-row:nth-child(2) { animation-delay: .08s; }
   .story-data-row:nth-child(3) { animation-delay: .16s; }
   @keyframes storyRowIn { from { opacity: 0; transform: translateY(7px); } to { opacity: 1; transform: translateY(0); } }
   .story-data-row:last-child { border-bottom: 0; }
   .story-data-main { display: flex; align-items: center; gap: 9px; min-width: 0; }
-  .story-data-icon { display: grid; place-items: center; flex: 0 0 auto; width: 29px; height: 29px; border-radius: 9px; color: var(--story-color); background: var(--story-soft); }
+  .story-data-icon { display: grid; place-items: center; flex: 0 0 auto; width: 25px; height: 25px; border-radius: 8px; color: var(--story-color); background: var(--story-soft); }
   .story-data-copy { display: grid; gap: 3px; min-width: 0; }
-  .story-data-copy strong { overflow: hidden; color: #334155; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
-  .story-data-copy small { color: #94A3B8; font-size: 8px; }
-  .story-data-status { padding: 5px 8px; border-radius: 999px; color: var(--story-color); background: var(--story-soft); font-size: 8px; font-weight: 800; white-space: nowrap; }
+  .story-data-copy strong { overflow: hidden; color: #334155; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+  .story-data-copy small { color: #94A3B8; font-size: 7px; }
+  .story-data-status { padding: 4px 6px; border-radius: 999px; color: var(--story-color); background: var(--story-soft); font-size: 7px; font-weight: 800; white-space: nowrap; }
   .story-score { display: flex; align-items: center; gap: 7px; color: #2563EB; font-size: 9px; font-weight: 800; }
   .story-score i { display: block; width: 52px; height: 5px; overflow: hidden; border-radius: 999px; background: #E2E8F0; }
   .story-score i::after { content: ''; display: block; height: 100%; width: var(--score); border-radius: inherit; background: linear-gradient(90deg, #60A5FA, #2563EB); animation: storyScoreIn .9s cubic-bezier(.2,.8,.2,1) both; transform-origin: left; }
   @keyframes storyScoreIn { from { transform: scaleX(.15); } to { transform: scaleX(1); } }
-  .story-bottom-note { display: flex; align-items: center; gap: 8px; margin: 9px 2px 0; color: #64748B; font-size: 9px; }
+  .story-bottom-note { display: flex; align-items: center; gap: 7px; margin: 7px 2px 0; color: #64748B; font-size: 8px; line-height:1.35; }
   .story-bottom-note svg { color: var(--story-color); }
   @media(max-width:800px) {
     .problem-solution-strip { grid-template-columns: 1fr; }
-    .product-story, .product-story:nth-child(even) { grid-template-columns: 1fr; gap: 22px; }
-    .product-story { min-height: 0; }
-    .product-story:nth-child(even) .story-copy, .product-story:nth-child(even) .story-visual { order: initial; }
-    .story-copy { max-width: none; }
+    .feature-scroll-card { flex-basis:min(370px, 86vw); width:min(370px, 86vw); }
   }
-  @media(prefers-reduced-motion: reduce) { .story-score i::after, .story-data-row { animation: none; } .story-visual, .product-story { transition: none; } }
+  @media(max-width:480px) { .feature-scroll-card { flex-basis:88vw; width:88vw; min-height:620px; } .product-story { min-height:620px; padding:22px 18px 17px; } }
+  @media(prefers-reduced-motion: reduce) { .story-score i::after, .story-data-row { animation: none; } .story-visual, .product-story { transition: none; } .feature-scroll-shell { scroll-behavior:auto; } }
 
   /* Workflow command center */
   .workflow-shell {
@@ -1265,9 +1268,20 @@ const PRODUCT_STORIES = [
     note: 'Finance approvals stay with staff; live travel purchases are blocked',
   },
 ]
-function ProductStory({ story }) {
+const WORKFLOW = [
+  { icon: Inbox, label: 'Client Request', color: '#EA580C', desc: 'Email parsed and requirement organized', mode: 'Request by request' },
+  { icon: Brain, label: 'AI Match', color: '#2563EB', desc: 'Resume, skills and availability scored', mode: 'AI-assisted' },
+  { icon: Filter, label: 'Shortlist', color: '#1D4ED8', desc: 'Staff reviews ranked trainer matches', mode: 'Staff decides' },
+  { icon: Send, label: 'Outreach', color: '#3B82F6', desc: 'Approved email and WhatsApp outreach', mode: 'Staff-approved send' },
+  { icon: Reply, label: 'Reply Track', color: '#2563EB', desc: 'Replies and missing details tracked', mode: 'Replies tracked' },
+  { icon: Calendar, label: 'Interview', color: '#3B82F6', desc: 'Client selects slot; Meet and reminders', mode: 'Client chooses' },
+  { icon: CheckCircle, label: 'Confirmed', color: '#059669', desc: 'Delivery, LMS and finance tracked', mode: 'Team confirms' },
+]
+const LOOPING_FEATURES = [...PRODUCT_STORIES, ...PRODUCT_STORIES]
+
+function ProductStory({ story, duplicate = false }) {
   return (
-    <article id={story.anchor} className="product-story" style={{ '--story-color': story.color, '--story-soft': story.soft, '--story-outline': story.outline }}>
+    <article id={duplicate ? undefined : story.anchor} className="product-story" style={{ '--story-color': story.color, '--story-soft': story.soft, '--story-outline': story.outline }}>
       <div className="story-copy">
         <div className="story-eyebrow"><b>{story.number}</b>{story.eyebrow}</div>
         <h3>{story.title}</h3>
@@ -1378,6 +1392,8 @@ export default function Home({ user, onLogout }) {
   const portalPath = user?.role === 'trainer' ? '/trainer-portal' : user?.role === 'client' ? '/client-portal' : '/dashboard'
   const portalLabel = user?.role === 'trainer' ? 'My trainer portal' : user?.role === 'client' ? 'My client portal' : 'Open Clahan'
   const [navScrolled, setNavScrolled] = useState(false)
+  const [featurePaused, setFeaturePaused] = useState(false)
+  const featureScrollRef = useRef(null)
 
   useEffect(() => {
     const fn = () => setNavScrolled(window.scrollY > 30)
@@ -1385,10 +1401,34 @@ export default function Home({ user, onLogout }) {
     return () => window.removeEventListener('scroll', fn)
   }, [])
 
+  const moveFeatureRail = useCallback((direction = 1) => {
+    const rail = featureScrollRef.current
+    const firstCard = rail?.querySelector('.feature-scroll-card')
+    if (!rail || !firstCard) return
+    const gap = 20
+    const step = firstCard.getBoundingClientRect().width + gap
+    const loopWidth = step * PRODUCT_STORIES.length
+    let currentLeft = rail.scrollLeft
+    if (direction > 0 && currentLeft >= loopWidth - step * 0.25) {
+      currentLeft -= loopWidth
+      rail.scrollTo({ left: currentLeft, behavior: 'auto' })
+    } else if (direction < 0 && currentLeft <= step * 0.25) {
+      currentLeft += loopWidth
+      rail.scrollTo({ left: currentLeft, behavior: 'auto' })
+    }
+    rail.scrollTo({ left: Math.max(0, currentLeft + step * direction), behavior: 'smooth' })
+  }, [])
+
+  useEffect(() => {
+    if (featurePaused || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return undefined
+    const timer = globalThis.setInterval(() => moveFeatureRail(1), 4200)
+    return () => globalThis.clearInterval(timer)
+  }, [featurePaused, moveFeatureRail])
+
   const NAV_LINKS = [
+    ['Workflow', '#workflow'],
     ['Platform features', '#features'],
-    ['Find trainers', '#matching'],
-    ['Client pipeline', '#pipeline'],
+    ['Pipeline', '#pipeline'],
   ]
 
   return (
@@ -1503,19 +1543,72 @@ export default function Home({ user, onLogout }) {
       </div>
 
       {/* ══════════════════════════════════════════════
-          FEATURE STORIES (end-to-end)
+          END-TO-END WORKFLOW AND OPERATIONS CARDS
       ══════════════════════════════════════════════ */}
+      <section id="workflow" style={{ background: '#FFFFFF', borderTop: `1px solid ${T.border}`, borderBottom: `1px solid ${T.border}`, padding: '62px 24px 48px' }}>
+        <div style={{ maxWidth: 1480, margin: '0 auto' }}>
+          <div className="workflow-heading">
+            <SectionHeader label="End-to-end workflow" labelIcon={Layers} title="From client request to training delivery" sub="AI assists with matching and drafting; clients and staff make the decisions. Every requirement keeps its own status from intake to delivery." center />
+          </div>
+          <div className="workflow-shell" style={{ gridTemplateColumns: '1fr' }}>
+            <div className="workflow-panel">
+              <div className="workflow-panel-head">
+                <div className="workflow-panel-kicker"><Layers size={16} color={T.brand} />Connected workflow</div>
+                <div className="workflow-live"><span />One trackable pipeline per request</div>
+              </div>
+              <div className="workflow-flow-scroll" aria-label="Seven stages from client request to training confirmation">
+                <div className="workflow-grid">
+                  {WORKFLOW.map((step, index) => (
+                    <div key={step.label} className="workflow-step" style={{ '--workflow-color': step.color, '--workflow-soft': `${step.color}1A`, '--workflow-glow': `${step.color}42`, '--workflow-ring': `${step.color}66`, '--workflow-delay': `${index * 1.7}s` }}>
+                      <div className="workflow-card">
+                        <div className="workflow-number">{index + 1}</div>
+                        <div className="workflow-copy">
+                          <div className="workflow-icon"><step.icon size={20} color={step.color} /></div>
+                          <div><div className="workflow-title">{step.label}</div><div className="workflow-desc">{step.desc}</div></div>
+                        </div>
+                        <div className="workflow-step-state"><span />{step.mode}</div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <section id="features" style={{ background: 'linear-gradient(180deg, #F8FBFF, #EEF5FF 52%, #F8FBFF)', borderTop: `1px solid ${T.border}`, borderBottom: `1px solid ${T.border}`, padding: '76px 28px 88px' }}>
         <div style={{ maxWidth: 1440, margin: '0 auto' }}>
           <SectionHeader
             label="Platform Features"
             labelIcon={Sparkles}
-            title="What the platform does at each step."
-            sub="Follow the real product flow: parse a client request, source and shortlist trainers, coordinate replies and interviews, then manage learning records, finance and offline logistics."
+            title="The operations behind every stage."
+            sub="Scroll through the connected tools teams use to move each requirement from intake through trainer selection, delivery and finance."
             center
           />
           <div className="product-stories">
-            {PRODUCT_STORIES.map((story) => <ProductStory key={story.number} story={story} />)}
+            <div className="feature-rail-controls" style={{ justifyContent: 'flex-end', margin: '-22px 4px 12px' }}>
+              <button type="button" onClick={() => moveFeatureRail(-1)} aria-label="Previous operations feature"><ChevronLeft size={19} /></button>
+              <button type="button" onClick={() => moveFeatureRail(1)} aria-label="Next operations feature"><ChevronRight size={19} /></button>
+            </div>
+            <div ref={featureScrollRef} className="feature-scroll-shell" role="region" tabIndex={0}
+              aria-label="TrainerSync operations feature cards; use arrow keys or the previous and next buttons"
+              onMouseEnter={() => setFeaturePaused(true)} onMouseLeave={() => setFeaturePaused(false)}
+              onTouchStart={() => setFeaturePaused(true)} onTouchEnd={() => setFeaturePaused(false)} onTouchCancel={() => setFeaturePaused(false)}
+              onFocus={() => setFeaturePaused(true)}
+              onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setFeaturePaused(false) }}
+              onKeyDown={(event) => {
+                if (event.key === 'ArrowRight') { moveFeatureRail(1); event.preventDefault() }
+                if (event.key === 'ArrowLeft') { moveFeatureRail(-1); event.preventDefault() }
+              }}>
+              <div className="feature-scroll-track">
+                {LOOPING_FEATURES.map((story, index) => (
+                  <div className="feature-scroll-card" key={`${index}-${story.number}`} aria-hidden={index >= PRODUCT_STORIES.length ? true : undefined}>
+                    <ProductStory story={story} duplicate={index >= PRODUCT_STORIES.length} />
+                  </div>
+                ))}
+              </div>
+            </div>
           </div>
         </div>
       </section>
