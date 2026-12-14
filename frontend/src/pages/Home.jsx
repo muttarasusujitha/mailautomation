@@ -551,7 +551,7 @@ const CSS = `
     width: 100%;
     height: 174px;
     background: #FFFFFF;
-    border: 1px solid var(--workflow-ring);
+    border: 3px solid var(--workflow-color);
     border-radius: 16px;
     padding: 19px 10px 12px;
     position: relative;
@@ -1405,13 +1405,13 @@ function ProductStory({ story }) {
 
 // ─── Workflow Flow ────────────────────────────────────────────
 const WORKFLOW = [
-  { icon: Inbox,       label: 'Client Request', color: '#2563EB', desc: 'Email and public leads organized', mode: 'Request by request' },
+  { icon: Inbox,       label: 'Client Request', color: '#EA580C', desc: 'Email and public leads organized', mode: 'Request by request' },
   { icon: Brain,       label: 'AI Match',       color: '#3B82F6', desc: 'Resume, skills & availability', mode: 'AI-assisted' },
   { icon: Filter,      label: 'Shortlist',      color: '#1D4ED8', desc: 'Filter by skill & rate', mode: 'Staff reviews' },
-  { icon: Send,        label: 'Outreach',       color: '#60A5FA', desc: 'Email + WhatsApp sent', mode: 'Staff-approved send' },
+  { icon: Send,        label: 'Outreach',       color: '#3B82F6', desc: 'Email + WhatsApp sent', mode: 'Staff-approved send' },
   { icon: Reply,       label: 'Reply Track',    color: '#2563EB', desc: 'Real-time conversation threads', mode: 'Replies tracked' },
   { icon: Calendar,    label: 'Interview',      color: '#3B82F6', desc: 'Meet link, invite & reminders', mode: 'Client chooses' },
-  { icon: CheckCircle, label: 'Confirmed',      color: '#1D4ED8', desc: 'Delivery, LMS & finance tracking', mode: 'Team confirms' },
+  { icon: CheckCircle, label: 'Confirmed',      color: '#059669', desc: 'Delivery, LMS & finance tracking', mode: 'Team confirms' },
 ]
 
 function HeroImagePanel() {
