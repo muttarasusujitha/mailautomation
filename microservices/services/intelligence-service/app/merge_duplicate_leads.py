@@ -232,8 +232,10 @@ async def _main(argv=None):
 
     from motor.motor_asyncio import AsyncIOMotorClient
     from app.config import get_settings
+    from shared.database.connection import _require_atlas_uri
 
     settings = get_settings()
+    _require_atlas_uri(settings.MONGODB_URL)
     client = AsyncIOMotorClient(settings.MONGODB_URL)
     try:
         report = await run(client[settings.MONGODB_DB_NAME], apply=args.apply, backup_dir=args.backup_dir)

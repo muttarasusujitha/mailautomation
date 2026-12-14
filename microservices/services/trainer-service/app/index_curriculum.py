@@ -10,6 +10,7 @@ from pathlib import Path
 
 from app.config import get_settings
 from app.curriculum_reasoning import builtin_records, embed_records, load_records
+from shared.database.connection import _require_atlas_uri
 
 
 async def run(args):
@@ -20,6 +21,7 @@ async def run(args):
         settings = get_settings()
         if not settings.OPENAI_API_KEY.strip():
             raise SystemExit("OPENAI_API_KEY is required for --embed")
+        _require_atlas_uri(settings.MONGODB_URL)
         mongo = AsyncIOMotorClient(settings.MONGODB_URL, serverSelectionTimeoutMS=10000)
         try:
             db = mongo[settings.MONGODB_DB_NAME]

@@ -7,7 +7,6 @@ process-local — each container has its own connection pool.
 from motor.motor_asyncio import AsyncIOMotorClient, AsyncIOMotorDatabase
 from typing import Optional
 from urllib.parse import urlsplit
-import os
 import logging
 
 logger = logging.getLogger(__name__)
@@ -20,14 +19,10 @@ _named_databases: dict[str, tuple[AsyncIOMotorClient, AsyncIOMotorDatabase]] = {
 def _require_atlas_uri(mongodb_url: str) -> str:
     parsed = urlsplit((mongodb_url or "").strip())
     host = (parsed.hostname or "").lower()
-    if parsed.scheme not in {"mongodb+srv", "mongodb"} or not host:
-        raise ValueError("Set MONGODB_URL to a valid MongoDB connection string.")
-    if os.getenv("ENVIRONMENT", "").strip().lower() == "production" and (
-        parsed.scheme != "mongodb+srv" or not host.endswith(".mongodb.net")
-    ):
+    if parsed.scheme != "mongodb+srv" or not host.endswith(".mongodb.net"):
         raise ValueError(
-            "MongoDB Atlas is required. Set MONGODB_URL to an Atlas connection string "
-            "whose host ends with .mongodb.net."
+            "MongoDB Atlas is required in every environment. Set MONGODB_URL to an Atlas "
+            "mongodb+srv connection string whose host ends with .mongodb.net."
         )
     return host
 

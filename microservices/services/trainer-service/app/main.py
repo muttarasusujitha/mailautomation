@@ -15,6 +15,7 @@ from app.routes import (
     travel_booking,
 )
 from app.routes import trainer_portal
+from app.routes import learning_portal
 
 settings = get_settings()
 logger = logging.getLogger(__name__)
@@ -63,6 +64,19 @@ async def _ensure_indexes(db) -> None:
         ("travel_booking_tasks", [("booking_task_id", 1)], {"unique": True}),
         ("travel_booking_tasks", [("status", 1), ("updated_at", -1)], {}),
         ("travel_booking_tasks", [("requirement_id", 1), ("trainer_id", 1), ("status", 1)], {}),
+        ("learning_courses", [("course_id", 1)], {"unique": True}),
+        ("learning_courses", [("trainer_user_id", 1), ("updated_at", -1)], {}),
+        ("learning_learners", [("course_id", 1), ("email", 1)], {"unique": True}),
+        ("learning_assessments", [("assessment_id", 1)], {"unique": True}),
+        ("learning_assessments", [("course_id", 1), ("created_at", -1)], {}),
+        ("learning_submissions", [("submission_id", 1)], {"unique": True}),
+        ("learning_submissions", [("course_id", 1), ("submitted_at", -1)], {}),
+        ("learning_submissions", [("course_id", 1), ("assessment_id", 1), ("learner_id", 1), ("source_report_hash", 1)], {"sparse": True}),
+        ("learning_submissions", [("assessment_id", 1), ("learner_id", 1), ("attempt_number", 1)], {"unique": True}),
+        ("learning_assessment_status", [("course_id", 1), ("assessment_id", 1), ("learner_id", 1)], {"unique": True}),
+        ("learning_attempt_counters", [("assessment_id", 1), ("learner_id", 1)], {"unique": True}),
+        ("learning_documents", [("document_id", 1)], {"unique": True}),
+        ("learning_documents", [("course_id", 1), ("created_at", -1)], {}),
     ]
     for collection, keys, options in indexes:
         await _create_index(db, collection, keys, **options)
@@ -108,6 +122,7 @@ app.add_middleware(
 # Core trainer CRUD + matching
 app.include_router(trainers.router,           prefix="/api/v1/trainers",             tags=["trainers"])
 app.include_router(trainer_portal.router,      prefix="/api/v1/trainers",             tags=["trainer-portal"])
+app.include_router(learning_portal.router,     prefix="/api/v1/trainers",             tags=["trainer-learning-portal"])
 app.include_router(matching.router,           prefix="/api/v1/trainers",             tags=["matching"])
 app.include_router(trainer_automation.router, prefix="/api/v1/trainers",             tags=["trainer-automation"])
 

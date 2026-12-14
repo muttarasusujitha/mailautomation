@@ -1,0 +1,105 @@
+import { useEffect, useState } from 'react'
+import { BookOpen, UploadCloud, Users, FileText, RefreshCw, ClipboardList } from 'lucide-react'
+import toast from 'react-hot-toast'
+import api from '../utils/api'
+
+const fail = error => error?.response?.data?.detail || error?.message || 'Action failed. Please retry.'
+const CATEGORIES = [
+  ['course_material', 'Course material'], ['student_record', 'Student record'],
+  ['assessment_report', 'Assessment report'], ['trainer_report', 'Trainer report'], ['other', 'Other'],
+]
+
+export default function LmsTeamPortal() {
+  const [courses, setCourses] = useState([])
+  const [courseId, setCourseId] = useState('')
+  const [detail, setDetail] = useState(null)
+  const [learner, setLearner] = useState({ name: '', email: '' })
+  const [assessmentId, setAssessmentId] = useState('')
+  const [existingSubmissionId, setExistingSubmissionId] = useState('')
+  const [reportAssessmentId, setReportAssessmentId] = useState('')
+  const [reportFile, setReportFile] = useState(null)
+  const [learnerId, setLearnerId] = useState('')
+  const [assessmentFile, setAssessmentFile] = useState(null)
+  const [attemptMeta, setAttemptMeta] = useState({ started_at: '', completed_at: '', time_taken_seconds: '', images_captured: '', source_state: '' })
+  const [document, setDocument] = useState({ category: 'course_material', title: '', learner_id: '', assessment_id: '', file: null })
+  const [busy, setBusy] = useState(false)
+  const [loading, setLoading] = useState(true)
+
+  const loadCourses = async () => {
+    setLoading(true)
+    try {
+      const { data } = await api.get('/trainers/learning-team/courses')
+      setCourses(data.items || [])
+      if (!courseId && data.items?.length) setCourseId(data.items[0].course_id)
+    } catch (error) { toast.error(fail(error)) }
+    finally { setLoading(false) }
+  }
+  const loadCourse = async id => {
+    if (!id) { setDetail(null); return }
+    try { const { data } = await api.get(`/trainers/learning-team/courses/${encodeURIComponent(id)}`); setDetail(data) }
+    catch (error) { toast.error(fail(error)) }
+  }
+  useEffect(() => { loadCourses() }, [])
+  useEffect(() => { loadCourse(courseId) }, [courseId])
+
+  const addLearner = async event => {
+    event.preventDefault(); setBusy(true)
+    try {
+      await api.post(`/trainers/learning-team/courses/${courseId}/learners`, learner)
+      setLearner({ name: '', email: '' }); toast.success('Student record added to this course.'); await loadCourse(courseId); await loadCourses()
+    } catch (error) { toast.error(fail(error)) } finally { setBusy(false) }
+  }
+  const uploadAssessment = async event => {
+    event.preventDefault()
+    if (!assessmentFile || !learnerId || !assessmentId) return toast.error('Select the student, assessment and file.')
+    setBusy(true)
+    try {
+      const body = new FormData(); body.append('learner_id', learnerId); body.append('submission_id', existingSubmissionId); body.append('file', assessmentFile)
+      Object.entries(attemptMeta).forEach(([key, value]) => body.append(key, value))
+      const { data } = await api.post(`/trainers/learning-team/courses/${courseId}/assessments/${assessmentId}/submissions`, body, { timeout: 195000 })
+      toast.success(existingSubmissionId ? 'Answer file attached to the existing attempt.' : data.submission.ai_grading_status === 'suggested' ? 'Student assessment uploaded. AI suggestions are ready for trainer review.' : 'Student assessment saved for trainer review.')
+      setAssessmentFile(null); setExistingSubmissionId(''); setAttemptMeta({ started_at: '', completed_at: '', time_taken_seconds: '', images_captured: '', source_state: '' }); event.target.reset(); await loadCourse(courseId); await loadCourses()
+    } catch (error) { toast.error(fail(error)) } finally { setBusy(false) }
+  }
+  const importReport = async event => {
+    event.preventDefault()
+    if (!reportFile || !reportAssessmentId) return toast.error('Select an assessment and CSV/XLSX report.')
+    setBusy(true)
+    try {
+      const body = new FormData(); body.append('file', reportFile)
+      const { data } = await api.post(`/trainers/learning-team/courses/${courseId}/assessments/${reportAssessmentId}/report-import`, body, { timeout: 195000 })
+      toast.success(`Report imported: ${data.imported} attempt(s), ${data.status_rows} status row(s), ${data.duplicates_skipped} duplicate(s) skipped. Trainer approval is still required.`)
+      setReportFile(null); event.target.reset(); await loadCourse(courseId); await loadCourses()
+    } catch (error) { toast.error(fail(error)) } finally { setBusy(false) }
+  }
+  const uploadDocument = async event => {
+    event.preventDefault()
+    if (!document.file) return toast.error('Choose a document to upload.')
+    setBusy(true)
+    try {
+      const body = new FormData()
+      body.append('category', document.category); body.append('title', document.title)
+      body.append('learner_id', document.learner_id); body.append('assessment_id', document.assessment_id)
+      body.append('file', document.file)
+      await api.post(`/trainers/learning-team/courses/${courseId}/documents`, body, { timeout: 120000 })
+      toast.success('Course record uploaded to the trainer workspace.')
+      setDocument({ category: 'course_material', title: '', learner_id: '', assessment_id: '', file: null }); event.target.reset(); await loadCourse(courseId)
+    } catch (error) { toast.error(fail(error)) } finally { setBusy(false) }
+  }
+  const downloadDocument = async item => {
+    try {
+      const { data } = await api.get(`/trainers/learning-team/documents/${encodeURIComponent(item.document_id)}/file`, { responseType: 'blob' })
+      const url = URL.createObjectURL(data); const link = document.createElement('a')
+      link.href = url; link.download = item.filename; link.click(); URL.revokeObjectURL(url)
+    } catch (error) { toast.error(fail(error)) }
+  }
+
+  return <main className="min-h-screen bg-[#F5F9FF] text-slate-900"><div className="mx-auto max-w-7xl px-4 py-8 sm:px-8"><div className="flex flex-wrap items-end justify-between gap-4"><div><p className="text-xs font-bold uppercase tracking-[.18em] text-blue-700">Operations · LMS Team</p><h1 className="mt-2 text-3xl font-bold sm:text-4xl">Course records and uploads</h1><p className="mt-2 max-w-3xl text-slate-600">Load student rosters, submitted assessment files, reports and course documents. The assigned trainer reviews and finalizes assessment grades.</p></div><button onClick={() => { loadCourses(); loadCourse(courseId) }} className="inline-flex items-center gap-2 rounded-xl border border-blue-200 bg-white px-4 py-2.5 text-sm font-bold text-blue-800"><RefreshCw size={15} /> Refresh</button></div>
+    <section className="mt-6 rounded-2xl border border-blue-100 bg-white p-5 shadow-sm"><label className="block text-sm font-bold">Course / training batch<select value={courseId} onChange={event => { setCourseId(event.target.value); setLearnerId(''); setAssessmentId(''); setAssessmentFile(null); setDocument({ category: 'course_material', title: '', learner_id: '', assessment_id: '', file: null }) }} className="mt-2 w-full rounded-xl border border-slate-300 p-3 font-normal">{courses.map(item => <option key={item.course_id} value={item.course_id}>{item.title} · {item.trainer?.profile_name || item.trainer?.email || 'Trainer'}</option>)}</select></label>{loading && <p className="mt-2 text-sm text-slate-500">Loading courses…</p>}{!loading && !courses.length && <p className="mt-3 text-sm text-slate-500">No trainer courses exist yet. A trainer must create the course and its assessment before the LMS team can import student submissions.</p>}</section>
+    {detail && <><div className="mt-5 grid gap-3 sm:grid-cols-3"><div className="rounded-2xl border border-blue-100 bg-white p-4"><p className="text-xs font-semibold uppercase text-slate-500">Course</p><p className="mt-1 font-bold">{detail.course.title}</p></div><div className="rounded-2xl border border-blue-100 bg-white p-4"><p className="text-xs font-semibold uppercase text-slate-500">Students</p><p className="mt-1 font-bold">{detail.learners.length}</p></div><div className="rounded-2xl border border-blue-100 bg-white p-4"><p className="text-xs font-semibold uppercase text-slate-500">Published assessments</p><p className="mt-1 font-bold">{detail.assessments.filter(item => item.status === 'published').length}</p></div></div>
+    <div className="mt-5 grid items-start gap-5 xl:grid-cols-2"><form onSubmit={addLearner} className="rounded-2xl border border-blue-100 bg-white p-5 shadow-sm"><h2 className="flex items-center gap-2 text-lg font-bold"><Users size={18} className="text-blue-700" /> Add student record</h2><p className="mt-1 text-sm text-slate-500">Add or update the learner identity used to file assessment attempts.</p><input required placeholder="Student full name" value={learner.name} onChange={event => setLearner({ ...learner, name: event.target.value })} className="mt-4 w-full rounded-xl border border-slate-300 p-3" /><input required type="email" placeholder="Student email" value={learner.email} onChange={event => setLearner({ ...learner, email: event.target.value })} className="mt-2 w-full rounded-xl border border-slate-300 p-3" /><button disabled={busy} className="mt-3 rounded-xl bg-blue-700 px-4 py-3 font-bold text-white disabled:opacity-50">{busy ? 'Saving…' : 'Save student record'}</button></form>
+      <form onSubmit={uploadAssessment} className="rounded-2xl border border-blue-100 bg-white p-5 shadow-sm"><h2 className="flex items-center gap-2 text-lg font-bold"><UploadCloud size={18} className="text-blue-700" /> Upload completed assessment</h2><p className="mt-1 text-sm text-slate-500">The file is saved in MongoDB GridFS; readable content is evaluated by Ollama when available. Trainers approve or change the suggested marks.</p><select required value={learnerId} onChange={event => setLearnerId(event.target.value)} className="mt-4 w-full rounded-xl border border-slate-300 p-3"><option value="">Select student</option>{detail.learners.map(item => <option key={item.learner_id} value={item.learner_id}>{item.name} · {item.email}</option>)}</select><select required value={assessmentId} onChange={event => setAssessmentId(event.target.value)} className="mt-2 w-full rounded-xl border border-slate-300 p-3"><option value="">Select published assessment</option>{detail.assessments.filter(item => item.status === 'published').map(item => <option key={item.assessment_id} value={item.assessment_id}>{item.title}</option>)}</select><select value={existingSubmissionId} onChange={event => { const id = event.target.value; setExistingSubmissionId(id); const selected = detail.submissions?.find(item => item.submission_id === id); if (selected) { setLearnerId(selected.learner_id); setAssessmentId(selected.assessment_id) } }} className="mt-2 w-full rounded-xl border border-slate-300 p-3"><option value="">Create a new attempt (or select an imported attempt to attach its answer file)</option>{(detail.submissions || []).filter(item => item.grading_status !== 'graded' && !item.uploaded_file_name && (!learnerId || item.learner_id === learnerId) && (!assessmentId || item.assessment_id === assessmentId)).map(item => <option key={item.submission_id} value={item.submission_id}>{item.learner_name} · {detail.assessments.find(value => value.assessment_id === item.assessment_id)?.title || 'Assessment'} · Attempt {item.attempt_number}</option>)}</select><input required type="file" accept=".pdf,.docx,.txt,.zip,.py,.ipynb,.js,.ts,.java,.sql,.json,.yaml,.yml,.md,.sh" onChange={event => setAssessmentFile(event.target.files?.[0] || null)} className="mt-2 w-full rounded-xl border border-slate-300 p-3 text-sm" /><p className="mt-3 text-xs font-bold uppercase tracking-wide text-slate-500">Optional LMS report details</p><div className="mt-2 grid gap-2 sm:grid-cols-2"><label className="text-xs font-semibold text-slate-600">Started<input type="datetime-local" value={attemptMeta.started_at} onChange={event => setAttemptMeta({ ...attemptMeta, started_at: event.target.value })} className="mt-1 w-full rounded-lg border border-slate-300 p-2 text-sm font-normal" /></label><label className="text-xs font-semibold text-slate-600">Completed<input type="datetime-local" value={attemptMeta.completed_at} onChange={event => setAttemptMeta({ ...attemptMeta, completed_at: event.target.value })} className="mt-1 w-full rounded-lg border border-slate-300 p-2 text-sm font-normal" /></label><label className="text-xs font-semibold text-slate-600">Time taken (seconds)<input type="number" min="0" value={attemptMeta.time_taken_seconds} onChange={event => setAttemptMeta({ ...attemptMeta, time_taken_seconds: event.target.value })} className="mt-1 w-full rounded-lg border border-slate-300 p-2 text-sm font-normal" /></label><label className="text-xs font-semibold text-slate-600">Images captured<input type="number" min="0" value={attemptMeta.images_captured} onChange={event => setAttemptMeta({ ...attemptMeta, images_captured: event.target.value })} className="mt-1 w-full rounded-lg border border-slate-300 p-2 text-sm font-normal" /></label><label className="text-xs font-semibold text-slate-600 sm:col-span-2">Original LMS state<input placeholder="Finished, overdue, in progress…" value={attemptMeta.source_state} onChange={event => setAttemptMeta({ ...attemptMeta, source_state: event.target.value })} className="mt-1 w-full rounded-lg border border-slate-300 p-2 text-sm font-normal" /></label></div><p className="mt-2 text-xs text-slate-500">PDF, DOCX, TXT or ZIP/code archive, up to 20 MB. AI marks remain provisional until trainer review.</p><button disabled={busy} className="mt-3 inline-flex items-center gap-2 rounded-xl bg-blue-700 px-4 py-3 font-bold text-white disabled:opacity-50">{busy ? 'Uploading and evaluating…' : 'Upload assessment file'}</button></form>
+      <form onSubmit={importReport} className="rounded-2xl border border-blue-100 bg-white p-5 shadow-sm"><h2 className="flex items-center gap-2 text-lg font-bold"><ClipboardList size={18} className="text-blue-700" /> Import assessment grade report</h2><p className="mt-1 text-sm text-slate-500">Import a CSV/XLSX report with student identity, attempt state, dates, time, image count, overall grade and question marks. Imported marks remain provisional until trainer review.</p><select required value={reportAssessmentId} onChange={event => setReportAssessmentId(event.target.value)} className="mt-4 w-full rounded-xl border border-slate-300 p-3"><option value="">Choose published assessment</option>{detail.assessments.filter(item => item.status === 'published').map(item => <option key={item.assessment_id} value={item.assessment_id}>{item.title}</option>)}</select><input required type="file" accept=".csv,.xlsx,.xlsm" onChange={event => setReportFile(event.target.files?.[0] || null)} className="mt-2 w-full rounded-xl border border-slate-300 p-3 text-sm" /><button disabled={busy} className="mt-3 rounded-xl bg-blue-700 px-4 py-3 font-bold text-white disabled:opacity-50">{busy ? 'Importing report…' : 'Import report rows'}</button></form>      <form onSubmit={uploadDocument} className="rounded-2xl border border-blue-100 bg-white p-5 shadow-sm"><h2 className="flex items-center gap-2 text-lg font-bold"><FileText size={18} className="text-blue-700" /> Upload course record</h2><p className="mt-1 text-sm text-slate-500">Store class materials, student records, assessment reports or trainer reports against this course.</p><select value={document.category} onChange={event => setDocument({ ...document, category: event.target.value })} className="mt-4 w-full rounded-xl border border-slate-300 p-3">{CATEGORIES.map(([value,label]) => <option key={value} value={value}>{label}</option>)}</select><input placeholder="Document label" value={document.title} onChange={event => setDocument({ ...document, title: event.target.value })} className="mt-2 w-full rounded-xl border border-slate-300 p-3" /><div className="mt-2 grid gap-2 sm:grid-cols-2"><select value={document.learner_id} onChange={event => setDocument({ ...document, learner_id: event.target.value })} className="rounded-xl border border-slate-300 p-3"><option value="">Course-level record</option>{detail.learners.map(item => <option key={item.learner_id} value={item.learner_id}>{item.name}</option>)}</select><select value={document.assessment_id} onChange={event => setDocument({ ...document, assessment_id: event.target.value })} className="rounded-xl border border-slate-300 p-3"><option value="">No assessment linked</option>{detail.assessments.map(item => <option key={item.assessment_id} value={item.assessment_id}>{item.title}</option>)}</select></div><input required type="file" onChange={event => setDocument({ ...document, file: event.target.files?.[0] || null })} className="mt-2 w-full rounded-xl border border-slate-300 p-3 text-sm" /><button disabled={busy} className="mt-3 rounded-xl bg-blue-700 px-4 py-3 font-bold text-white disabled:opacity-50">{busy ? 'Uploading…' : 'Upload record'}</button></form>
+      <section className="rounded-2xl border border-blue-100 bg-white p-5 shadow-sm"><h2 className="text-lg font-bold">Uploaded course documents</h2>{detail.documents.length ? <ul className="mt-3 divide-y divide-slate-100">{detail.documents.map(item => <li key={item.document_id} className="flex flex-wrap items-center justify-between gap-3 py-3"><div><p className="font-semibold">{item.title}</p><p className="text-xs text-slate-500">{CATEGORIES.find(([value]) => value === item.category)?.[1] || item.category.replaceAll('_', ' ')} · {item.filename}</p></div><button onClick={() => downloadDocument(item)} className="rounded-lg border border-blue-200 px-3 py-2 text-xs font-bold text-blue-800">Download</button></li>)}</ul> : <p className="mt-3 text-sm text-slate-500">No supplemental files uploaded yet.</p>}</section></div></>}
+    </div></main>
+}

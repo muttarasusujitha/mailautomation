@@ -6,11 +6,16 @@ import logging
 import secrets
 import re
 import uuid
+import mimetypes
 from datetime import datetime, timedelta
 from typing import Optional
+from urllib.parse import quote
 
 import httpx
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi.responses import Response
+from bson import ObjectId
+from motor.motor_asyncio import AsyncIOMotorGridFSBucket
 from pydantic import BaseModel, Field
 from pymongo.errors import DuplicateKeyError
 from shared.database.service import get_db
@@ -377,6 +382,119 @@ async def list_client_requests(x_authenticated_user_id: str = Header(default='')
             'tracking_updated_at': item.get('client_portal_stage_updated_at'),
         })
     return {'items': items}
+
+
+@router.get('/learning')
+async def client_learning_records(x_authenticated_user_id: str = Header(default=''), db=Depends(get_db)):
+    """Return this client's read-only course gradebook and shared course files."""
+    user = await _client(x_authenticated_user_id, db)
+    course_cursor = db['learning_courses'].find({'client_portal_user_id': user['user_id']}, {'_id': 0}).sort('updated_at', -1).limit(200)
+    courses = [course async for course in course_cursor]
+    if not courses:
+        return {'courses': []}
+    course_ids = [course['course_id'] for course in courses]
+    learners_cursor = db['learning_learners'].find({'course_id': {'$in': course_ids}}, {'_id': 0, 'access_token_hash': 0, 'trainer_user_id': 0}).sort('name', 1)
+    assessments_cursor = db['learning_assessments'].find({'course_id': {'$in': course_ids}}, {'_id': 0, 'trainer_user_id': 0}).sort('created_at', 1)
+    submissions_cursor = db['learning_submissions'].find({'course_id': {'$in': course_ids}}, {'_id': 0, 'trainer_user_id': 0, 'uploaded_file_id': 0, 'submission_text': 0}).sort('submitted_at', -1).limit(5000)
+    documents_cursor = db['learning_documents'].find({'course_id': {'$in': course_ids}, 'category': {'$ne': 'internal_assessment_import'}}, {'_id': 0, 'gridfs_id': 0, 'trainer_user_id': 0, 'uploaded_by': 0}).sort('created_at', -1).limit(2000)
+    status_cursor = db['learning_assessment_status'].find({'course_id': {'$in': course_ids}}, {'_id': 0, 'imported_by': 0}).limit(5000)
+    learners = [item async for item in learners_cursor]
+    assessments = [item async for item in assessments_cursor]
+    submissions = [item async for item in submissions_cursor]
+    documents = [item async for item in documents_cursor]
+    attempt_statuses = [item async for item in status_cursor]
+    for assessment in assessments:
+        assessment['questions'] = [{key: value for key, value in question.items()
+                                    if key not in {'correct_index', 'rubric', 'reference_answer'}}
+                                   for question in assessment.get('questions', [])]
+    assessment_titles = {item['assessment_id']: item.get('title', 'Assessment') for item in assessments}
+    for attempt in submissions:
+        attempt['assessment_title'] = assessment_titles.get(attempt.get('assessment_id'), 'Assessment')
+        attempt['uploaded_file_name'] = attempt.get('uploaded_file_name', '')
+        attempt.pop('imported_score', None)
+        attempt.pop('imported_max_score', None)
+        attempt.pop('imported_question_scores', None)
+        attempt['history'] = [{'event': item.get('event'), 'at': item.get('at')} for item in attempt.get('history', [])]
+        if attempt.get('grading_status') != 'graded':
+            attempt['score'] = None
+            for answer in attempt.get('answers', []):
+                answer['points_awarded'] = None
+                answer.pop('ai_suggested_points', None)
+                answer.pop('ai_evidence', None)
+                answer.pop('ai_confidence', None)
+                answer.pop('trainer_feedback', None)
+                answer.pop('imported_points', None)
+        else:
+            for answer in attempt.get('answers', []):
+                answer.pop('ai_suggested_points', None)
+                answer.pop('ai_evidence', None)
+                answer.pop('ai_confidence', None)
+                answer.pop('auto_correct', None)
+                answer.pop('imported_points', None)
+    learners_by_course, assessments_by_course, submissions_by_course, docs_by_course, statuses_by_course = {}, {}, {}, {}, {}
+    for learner in learners:
+        learners_by_course.setdefault(learner['course_id'], []).append(learner)
+    for assessment in assessments:
+        assessments_by_course.setdefault(assessment['course_id'], []).append(assessment)
+    for attempt in submissions:
+        submissions_by_course.setdefault(attempt['course_id'], []).append(attempt)
+    for document in documents:
+        docs_by_course.setdefault(document['course_id'], []).append(document)
+    for status in attempt_statuses:
+        statuses_by_course.setdefault(status['course_id'], []).append(status)
+    result = []
+    for course in courses:
+        course.pop('trainer_user_id', None)
+        course.pop('client_portal_user_id', None)
+        course.pop('client_email', None)
+        result.append({**course,
+            'learners': learners_by_course.get(course['course_id'], []),
+            'assessments': assessments_by_course.get(course['course_id'], []),
+            'submissions': submissions_by_course.get(course['course_id'], []),
+            'assessment_statuses': statuses_by_course.get(course['course_id'], []),
+            'documents': docs_by_course.get(course['course_id'], [])})
+    return {'courses': result}
+
+
+@router.get('/learning/submissions/{submission_id}/file')
+async def client_download_assessment(submission_id: str, x_authenticated_user_id: str = Header(default=''), db=Depends(get_db)):
+    user = await _client(x_authenticated_user_id, db)
+    submission = await db['learning_submissions'].find_one({'submission_id': submission_id, 'grading_status': 'graded'},
+        {'_id': 0, 'course_id': 1, 'uploaded_file_id': 1, 'uploaded_file_name': 1, 'uploaded_file_content_type': 1})
+    if not submission or not submission.get('uploaded_file_id'):
+        raise HTTPException(404, 'Finalized assessment file not found')
+    course = await db['learning_courses'].find_one({'course_id': submission['course_id'], 'client_portal_user_id': user['user_id']}, {'_id': 0, 'course_id': 1})
+    if not course:
+        raise HTTPException(404, 'Assessment record not found')
+    bucket = AsyncIOMotorGridFSBucket(db, bucket_name='learning_assessment_files')
+    try:
+        stream = await bucket.open_download_stream(ObjectId(submission['uploaded_file_id']))
+        content = await stream.read()
+    except Exception as exc:
+        raise HTTPException(404, 'Assessment file is unavailable') from exc
+    filename = submission.get('uploaded_file_name') or 'assessment-submission'
+    return Response(content=content, media_type=submission.get('uploaded_file_content_type') or mimetypes.guess_type(filename)[0] or 'application/octet-stream',
+        headers={'Content-Disposition': f"attachment; filename*=UTF-8''{quote(filename)}"})
+
+
+@router.get('/learning/documents/{document_id}/file')
+async def client_download_learning_document(document_id: str, x_authenticated_user_id: str = Header(default=''), db=Depends(get_db)):
+    user = await _client(x_authenticated_user_id, db)
+    document = await db['learning_documents'].find_one({'document_id': document_id}, {'_id': 0})
+    if not document or document.get('category') == 'internal_assessment_import':
+        raise HTTPException(404, 'Course document not found')
+    course = await db['learning_courses'].find_one({'course_id': document['course_id'], 'client_portal_user_id': user['user_id']}, {'_id': 0, 'course_id': 1})
+    if not course:
+        raise HTTPException(404, 'Course document not found')
+    bucket = AsyncIOMotorGridFSBucket(db, bucket_name='learning_course_documents')
+    try:
+        stream = await bucket.open_download_stream(ObjectId(document['gridfs_id']))
+        content = await stream.read()
+    except Exception as exc:
+        raise HTTPException(404, 'Course document is unavailable') from exc
+    filename = document.get('filename') or 'course-document'
+    return Response(content=content, media_type=document.get('content_type') or mimetypes.guess_type(filename)[0] or 'application/octet-stream',
+        headers={'Content-Disposition': f"attachment; filename*=UTF-8''{quote(filename)}"})
 
 
 @router.patch('/requests/{requirement_id}/stage')

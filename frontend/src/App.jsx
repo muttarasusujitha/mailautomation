@@ -70,6 +70,7 @@ const TrainerPortal = lazyWithRetry(() => import('./pages/TrainerPortal'))
 const TrainerApplications = lazyWithRetry(() => import('./pages/TrainerApplications'))
 const PartnerOpportunities = lazyWithRetry(() => import('./pages/PartnerOpportunities'))
 const ClientPortal = lazyWithRetry(() => import('./pages/ClientPortal'))
+const LmsTeamPortal = lazyWithRetry(() => import('./pages/LmsTeamPortal'))
 const LowCostTravel = lazyWithRetry(() => import('./pages/LowCostTravel'))
 
 function PrivateRoute({ children, isLoggedIn, user, trainerOnly = false, clientOnly = false, adminOnly = false }) {
@@ -188,6 +189,7 @@ export default function App() {
             <Route path="purchase-orders" element={<PurchaseOrders />} />
             <Route path="finance-approvals" element={<FinanceApprovals />} />
             <Route path="travel-bookings" element={<TravelBookings />} />
+            <Route path="lms-team" element={<PrivateRoute isLoggedIn={isLoggedIn} user={user} adminOnly><LmsTeamPortal /></PrivateRoute>} />
             <Route path="low-cost-travel" element={<LowCostTravel />} />
             <Route path="upload"       element={<Navigate to="/resume-upload" replace />} />
             <Route path="resume-upload" element={<ResumeUpload />} />
