@@ -646,6 +646,31 @@ jobs:
               output = output.replace(atlas_uri, "[REDACTED_ATLAS_URI]")
           print(output, end="")
           PY
+            echo "Meeting bot container state and health:"
+            docker inspect --format '{{json .State}}' ts-meet-bot 2>/dev/null || true
+            docker inspect --format '{{json .State.Health}}' ts-meet-bot 2>/dev/null || true
+            echo "Meeting bot processes (arguments only):"
+            docker top ts-meet-bot -eo pid,comm,args 2>/dev/null || true
+            echo "Meeting bot startup logs (last 120 lines; known secrets and email addresses redacted):"
+            python3 - <<'PY'
+          import os
+          import re
+          import subprocess
+
+          result = subprocess.run(
+              ["docker", "logs", "--tail", "120", "ts-meet-bot"],
+              text=True,
+              stdout=subprocess.PIPE,
+              stderr=subprocess.STDOUT,
+              check=False,
+          )
+          output = result.stdout or "(no meeting bot logs available)\n"
+          for key, value in os.environ.items():
+              if value and any(marker in key.upper() for marker in ("PASSWORD", "SECRET", "TOKEN", "PRIVATE_KEY", "MONGODB_ATLAS_URL")):
+                  output = output.replace(value, "[REDACTED]")
+          output = re.sub(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", "[REDACTED_EMAIL]", output)
+          print(output, end="")
+          PY
             echo "Celery beat health state:"
             docker inspect --format '{{json .State.Health}}' ts-celery-beat || true
             echo "Celery beat processes (arguments only):"
