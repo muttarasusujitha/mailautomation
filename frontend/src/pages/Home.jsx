@@ -2,12 +2,12 @@
 // Professional SaaS Operations Home Page
 // Uses: lucide-react, react-router-dom, inline styles only (Tailwind-free for portability)
 
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect } from 'react'
 import PropTypes from 'prop-types'
 import { useNavigate } from 'react-router-dom'
 import BrandMark from '../components/BrandMark'
 import {
-  ArrowRight, ChevronLeft, ChevronRight, CheckCircle, Play, Reply,
+  ArrowRight, CheckCircle, Play, Reply, Search,
   Brain,
   Filter, Send, Calendar, Sparkles,
   Inbox, FileText, UserCheck, PhoneCall,
@@ -257,6 +257,19 @@ const CSS = `
     box-shadow: 0 24px 64px rgba(37,99,235,.12), inset 0 1px 0 rgba(255,255,255,.9);
     isolation: isolate;
   }
+  .hero-scene { position:relative; width:100%; min-height:clamp(620px,74vh,780px); perspective:1500px; isolation:isolate; overflow:visible; }
+  .hero-person { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; object-position:61% center; border-radius:34px; box-shadow:0 30px 75px rgba(30,64,175,.2); }
+  .hero-scene::after { content:''; position:absolute; inset:0; z-index:1; border-radius:34px; pointer-events:none; background:linear-gradient(90deg,rgba(245,249,255,.94) 0%,rgba(245,249,255,.44) 38%,rgba(37,99,235,.04) 76%),linear-gradient(0deg,rgba(29,78,216,.13),transparent 45%); }
+  .hero-image-panel { position:absolute; z-index:2; left:-13%; top:14%; width:91%; height:74%; min-height:0; padding:17px 19px; border:2px solid rgba(255,255,255,.9); border-radius:25px; background:rgba(255,255,255,.88); box-shadow:0 35px 85px rgba(30,64,175,.27),0 0 0 1px rgba(37,99,235,.13),inset 0 1px 0 #fff; backdrop-filter:blur(20px); transform-style:preserve-3d; animation:dashboardDrift 8s ease-in-out infinite; }
+  .hero-floating-match { position:absolute; z-index:4; right:-2%; top:11%; display:grid; gap:5px; width:204px; padding:15px 16px; border:1px solid rgba(255,255,255,.95); border-radius:18px; color:#16233A; background:rgba(255,255,255,.9); box-shadow:0 18px 45px rgba(30,64,175,.22); backdrop-filter:blur(16px); transform:translateZ(82px) rotateY(-4deg); animation:floatUp 5.2s ease-in-out infinite; }
+  .hero-floating-match-label { display:flex; align-items:center; gap:7px; color:#2563EB; font-size:9px; font-weight:800; text-transform:uppercase; letter-spacing:.07em; }
+  .hero-floating-match strong { font-size:13px; line-height:1.3; }
+  .hero-floating-match small { color:#64748B; font-size:10px; }
+  .hero-floating-match-bar { height:5px; margin-top:3px; overflow:hidden; border-radius:999px; background:#DBEAFE; }
+  .hero-floating-match-bar i { display:block; width:84%; height:100%; border-radius:inherit; background:linear-gradient(90deg,#60A5FA,#2563EB); animation:previewProgress 1.2s ease-out both; }
+  .preview-search { display:flex; align-items:center; gap:8px; width:min(210px,34%); height:31px; margin-left:auto; padding:0 9px; border:1px solid #D8E6FB; border-radius:10px; color:#64748B; background:rgba(255,255,255,.88); box-shadow:0 4px 12px rgba(37,99,235,.07); font-size:8px; white-space:nowrap; }
+  .preview-search svg { flex:0 0 auto; color:#2563EB; }
+  .preview-search kbd { margin-left:auto; padding:2px 4px; border:1px solid #E2E8F0; border-radius:4px; color:#94A3B8; background:#F8FAFC; font:inherit; }
   .preview-topbar {
     height: 48px;
     display: flex;
@@ -388,14 +401,6 @@ const CSS = `
   .problem-solution-card strong { display: block; margin-bottom: 8px; color: #2563EB; font-size: 10px; font-weight: 800; letter-spacing: .1em; }
   .problem-solution-card p { margin: 0; color: #475569; font-size: 13px; line-height: 1.65; }
   .product-stories { position: relative; }
-  .feature-rail-controls { display:flex; align-items:center; gap:8px; }
-  .feature-rail-controls button { display:grid; place-items:center; width:40px; height:40px; color:#1D4ED8; background:#fff; border:1.5px solid #BFDBFE; border-radius:12px; box-shadow:0 5px 14px rgba(37,99,235,.08); cursor:pointer; transition:transform .18s ease, background .18s ease; }
-  .feature-rail-controls button:hover { transform:translateY(-2px); background:#EFF6FF; }
-  .feature-scroll-shell { overflow-x:auto; overflow-y:hidden; scroll-snap-type:x mandatory; scrollbar-width:none; overscroll-behavior-inline:contain; touch-action:pan-x; padding:8px 2px 22px; }
-  .feature-scroll-shell::-webkit-scrollbar { display:none; }
-  .feature-scroll-shell:focus-visible { outline:2px solid #60A5FA; outline-offset:4px; border-radius:14px; }
-  .feature-scroll-track { display:flex; align-items:stretch; gap:20px; width:max-content; padding:0 4px; }
-  .feature-scroll-card { flex:0 0 min(390px, 82vw); width:min(390px, 82vw); min-height:596px; scroll-snap-align:start; scroll-snap-stop:always; }
   .product-story {
     --story-color: ${T.brand};
     --story-soft: ${T.brandLight};
@@ -451,10 +456,48 @@ const CSS = `
   .story-bottom-note svg { color: var(--story-color); }
   @media(max-width:800px) {
     .problem-solution-strip { grid-template-columns: 1fr; }
-    .feature-scroll-card { flex-basis:min(370px, 86vw); width:min(370px, 86vw); }
   }
-  @media(max-width:480px) { .feature-scroll-card { flex-basis:88vw; width:88vw; min-height:620px; } .product-story { min-height:620px; padding:22px 18px 17px; } }
-  @media(prefers-reduced-motion: reduce) { .story-score i::after, .story-data-row { animation: none; } .story-visual, .product-story { transition: none; } .feature-scroll-shell { scroll-behavior:auto; } }
+  @media(max-width:480px) { .product-story { min-height:0; padding:22px 18px 17px; } }
+  @media(prefers-reduced-motion: reduce) { .story-score i::after, .story-data-row { animation: none; } .story-visual, .product-story { transition: none; } }
+
+  /* Full-page feature chapters replace the tiny auto-rotating cards. */
+  @keyframes storyLiftIn { from { opacity:0; transform:translateY(28px) rotateX(2deg); } to { opacity:1; transform:translateY(0) rotateX(0); } }
+  @keyframes dashboardDrift { 0%,100% { transform:perspective(1500px) rotateY(-8deg) rotateX(2deg) translateY(0); } 50% { transform:perspective(1500px) rotateY(-6deg) rotateX(1deg) translateY(-9px); } }
+  .product-stories { display:grid; gap:34px; }
+  .product-story { display:grid; grid-template-columns:minmax(0,.88fr) minmax(0,1.12fr); align-items:center; gap:clamp(28px,5vw,76px); height:auto; min-height:430px; padding:clamp(34px,4.8vw,64px); border-radius:30px; animation:storyLiftIn .78s cubic-bezier(.2,.8,.2,1) both; }
+  .product-story:nth-child(even) { grid-template-columns:minmax(0,1.12fr) minmax(0,.88fr); }
+  .product-story:nth-child(even) .story-copy { order:2; }
+  .product-story:nth-child(even) .story-visual { order:1; }
+  .product-story:nth-child(2) { animation-delay:.08s; }
+  .product-story:nth-child(3) { animation-delay:.16s; }
+  .product-story:nth-child(4) { animation-delay:.24s; }
+  .product-story:nth-child(5) { animation-delay:.32s; }
+  .product-story:nth-child(6) { animation-delay:.4s; }
+  .story-copy { max-width:560px; }
+  .story-eyebrow { margin-bottom:18px; font-size:11px; }
+  .story-copy h3 { margin-bottom:14px; font-size:clamp(25px,3vw,38px); line-height:1.13; }
+  .story-copy > p { display:block; overflow:visible; margin-bottom:22px; font-size:14px; line-height:1.7; }
+  .story-points { gap:11px; }
+  .story-points li { gap:10px; font-size:13px; line-height:1.5; }
+  .story-visual { margin-top:0; padding:24px; border-width:2px; border-radius:24px; transform-style:preserve-3d; }
+  .product-story:hover .story-visual { transform:perspective(1100px) rotateY(-2deg) translateY(-4px) translateZ(5px); }
+  .story-visual::before { left:24px; width:52px; height:6px; }
+  .story-window-head { flex-direction:row; align-items:center; min-height:54px; padding:0 16px; }
+  .story-window-head strong { font-size:12px; }
+  .story-window-head span { font-size:9px; }
+  .story-window-body { padding:5px 15px 10px; }
+  .story-data-row { min-height:58px; gap:12px; }
+  .story-data-icon { width:32px; height:32px; border-radius:10px; }
+  .story-data-copy strong { font-size:11px; }
+  .story-data-copy small { font-size:9px; }
+  .story-data-status { padding:6px 9px; font-size:9px; }
+  .story-bottom-note { margin-top:12px; font-size:10px; }
+  @media(max-width:800px) {
+    .product-story, .product-story:nth-child(even) { grid-template-columns:1fr; gap:24px; min-height:0; padding:32px 28px; }
+    .product-story:nth-child(even) .story-copy, .product-story:nth-child(even) .story-visual { order:initial; }
+    .story-copy { max-width:none; }
+  }
+  @media(max-width:480px) { .product-story, .product-story:nth-child(even) { padding:28px 22px; border-radius:23px; } .story-visual { padding:15px; } }
 
   /* Workflow command center */
   .workflow-shell {
@@ -1014,7 +1057,9 @@ const CSS = `
     .hero-stage { height: auto; min-height: auto; overflow: visible; }
     .hero-main { padding-top: 42px; padding-bottom: 42px; }
     .hero-grid { grid-template-columns: 1fr; }
-    .hero-image-panel { min-height: 600px; }
+    .hero-image-panel { min-height: 0; }
+    .hero-scene { min-height: 620px; }
+    .hero-image-panel { left:-4%; top:19%; width:96%; height:70%; }
     .workflow-grid { min-width: 1120px; gap: 30px; padding-inline: 24px; }
     .workflow-card { padding-inline: 11px; }
     .workflow-step-state { padding-inline: 9px; font-size: 10px; }
@@ -1024,7 +1069,11 @@ const CSS = `
     .cols-mobile-1 { grid-template-columns: 1fr !important; }
     .cols-mobile-2 { grid-template-columns: repeat(2,1fr) !important; }
     .hero-main { padding: 34px 20px; }
-    .hero-image-panel { min-height: 0; padding: 16px; border-radius: 22px; }
+    .hero-scene { min-height: 650px; margin-inline: 12px; }
+    .hero-person { object-position:62% center; border-radius:26px; }
+    .hero-scene::after { border-radius:26px; }
+    .hero-image-panel { left:0; top:24%; width:97%; height:auto; min-height:440px; padding:16px; border-radius:22px; animation:none; transform:none; }
+    .hero-floating-match { top:2%; right:0; width:190px; }
     .preview-body { flex: initial; grid-template-rows: none; align-content: initial; padding: 13px; }
     .preview-lower-grid { grid-template-columns: 1fr; min-height: auto; }
     .preview-match-card, .preview-next-card { padding: 12px; }
@@ -1043,7 +1092,11 @@ const CSS = `
   @media(max-width:480px){
     .cols-mobile-2 { grid-template-columns: 1fr !important; }
     .hero-main { padding-inline: 16px; }
-    .hero-image-panel { min-height: 0; padding: 12px; border-width: 2px; border-radius: 18px; }
+    .hero-scene { min-height: 660px; margin-inline: 0; }
+    .hero-image-panel { top:23%; width:100%; min-height:470px; padding:12px; border-width:2px; border-radius:18px; }
+    .hero-floating-match { width:168px; padding:12px; }
+    .preview-search { width:38%; gap:5px; font-size:7px; }
+    .preview-search kbd { display:none; }
     .preview-topbar { height: 58px; padding-inline: 13px; }
     .preview-demo-label { padding: 5px 6px; font-size: 7px; }
     .preview-request-card { padding: 12px; }
@@ -1077,6 +1130,9 @@ const CSS = `
     .workflow-card::before,
     .workflow-step-state,
     .workflow-step-state span,
+    .product-story,
+    .hero-image-panel,
+    .hero-floating-match,
     .ai-mini-panel::before,
     .ai-signal,
     .ai-match-bar span { animation: none; }
@@ -1277,11 +1333,10 @@ const WORKFLOW = [
   { icon: Calendar, label: 'Interview', color: '#3B82F6', desc: 'Client selects slot; Meet and reminders', mode: 'Client chooses' },
   { icon: CheckCircle, label: 'Confirmed', color: '#059669', desc: 'Delivery, LMS and finance tracked', mode: 'Team confirms' },
 ]
-const LOOPING_FEATURES = [...PRODUCT_STORIES, ...PRODUCT_STORIES]
 
-function ProductStory({ story, duplicate = false }) {
+function ProductStory({ story }) {
   return (
-    <article id={duplicate ? undefined : story.anchor} className="product-story" style={{ '--story-color': story.color, '--story-soft': story.soft, '--story-outline': story.outline }}>
+    <article id={story.anchor} className="product-story" style={{ '--story-color': story.color, '--story-soft': story.soft, '--story-outline': story.outline }}>
       <div className="story-copy">
         <div className="story-eyebrow"><b>{story.number}</b>{story.eyebrow}</div>
         <h3>{story.title}</h3>
@@ -1320,14 +1375,17 @@ function ProductStory({ story, duplicate = false }) {
 // ─── Workflow Flow ────────────────────────────────────────────
 function HeroImagePanel() {
   return (
-    <div className="hero-image-panel" role="img" aria-label="Illustrative operations dashboard showing a client requirement moving through trainer matching and handoff">
-      <div className="preview-topbar">
-        <div className="preview-brand-icon"><LayoutDashboard size={17} /></div>
-        <div className="preview-heading"><strong>Requirement operations</strong><span>Training delivery workspace</span></div>
-        <span className="preview-demo-label"><i /> WORKSPACE PREVIEW</span>
-      </div>
+    <div className="hero-scene" role="group" aria-label="TrainerSync training operations preview">
+      <img className="hero-person" src="/images/trainer-sync-hero.png" alt="Training operations team member" />
+      <div className="hero-image-panel">
+        <div className="preview-topbar">
+          <div className="preview-brand-icon"><LayoutDashboard size={17} /></div>
+          <div className="preview-heading"><strong>Requirement operations</strong><span>Training delivery workspace</span></div>
+          <div className="preview-search"><Search size={12} /><span>Search trainers, skills, requests</span><kbd>Ctrl K</kbd></div>
+          <span className="preview-demo-label"><i /> WORKSPACE</span>
+        </div>
 
-      <div className="preview-body">
+        <div className="preview-body">
         <div className="preview-request-card">
           <div className="preview-request-heading">
             <div><span className="preview-overline">CLIENT REQUIREMENT · REQ-2048</span><h3>DevOps enablement</h3></div>
@@ -1381,6 +1439,13 @@ function HeroImagePanel() {
             </div>
           </div>
         </div>
+        </div>
+      </div>
+      <div className="hero-floating-match" aria-hidden="true">
+        <span className="hero-floating-match-label"><Brain size={12} /> Match insight</span>
+        <strong>3 trainer profiles ready</strong>
+        <small>Skills · availability · experience</small>
+        <span className="hero-floating-match-bar"><i /></span>
       </div>
     </div>
   )
@@ -1392,38 +1457,12 @@ export default function Home({ user, onLogout }) {
   const portalPath = user?.role === 'trainer' ? '/trainer-portal' : user?.role === 'client' ? '/client-portal' : '/dashboard'
   const portalLabel = user?.role === 'trainer' ? 'My trainer portal' : user?.role === 'client' ? 'My client portal' : 'Open Clahan'
   const [navScrolled, setNavScrolled] = useState(false)
-  const [featurePaused, setFeaturePaused] = useState(false)
-  const featureScrollRef = useRef(null)
 
   useEffect(() => {
     const fn = () => setNavScrolled(window.scrollY > 30)
     window.addEventListener('scroll', fn)
     return () => window.removeEventListener('scroll', fn)
   }, [])
-
-  const moveFeatureRail = useCallback((direction = 1) => {
-    const rail = featureScrollRef.current
-    const firstCard = rail?.querySelector('.feature-scroll-card')
-    if (!rail || !firstCard) return
-    const gap = 20
-    const step = firstCard.getBoundingClientRect().width + gap
-    const loopWidth = step * PRODUCT_STORIES.length
-    let currentLeft = rail.scrollLeft
-    if (direction > 0 && currentLeft >= loopWidth - step * 0.25) {
-      currentLeft -= loopWidth
-      rail.scrollTo({ left: currentLeft, behavior: 'auto' })
-    } else if (direction < 0 && currentLeft <= step * 0.25) {
-      currentLeft += loopWidth
-      rail.scrollTo({ left: currentLeft, behavior: 'auto' })
-    }
-    rail.scrollTo({ left: Math.max(0, currentLeft + step * direction), behavior: 'smooth' })
-  }, [])
-
-  useEffect(() => {
-    if (featurePaused || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return undefined
-    const timer = globalThis.setInterval(() => moveFeatureRail(1), 4200)
-    return () => globalThis.clearInterval(timer)
-  }, [featurePaused, moveFeatureRail])
 
   const NAV_LINKS = [
     ['Workflow', '#workflow'],
@@ -1527,7 +1566,7 @@ export default function Home({ user, onLogout }) {
                 <LayoutDashboard size={14} /> {user ? portalLabel : 'Client workspace'}
               </button>
               {user
-                ? <a href="#features" className="btn-secondary" style={{ padding: '10px 17px', fontSize: 13.5, textDecoration: 'none' }}><Play size={13} /> See how it works</a>
+                ? <a href="#workflow" className="btn-secondary" style={{ padding: '10px 17px', fontSize: 13.5, textDecoration: 'none' }}><Play size={13} /> See how it works</a>
                 : <button onClick={() => navigate('/trainer-login')} className="btn-secondary" style={{ padding: '10px 17px', fontSize: 13.5 }}><UserCheck size={14} /> Trainer portal</button>}
             </div>
 
@@ -1583,32 +1622,11 @@ export default function Home({ user, onLogout }) {
             label="Platform Features"
             labelIcon={Sparkles}
             title="The operations behind every stage."
-            sub="Scroll through the connected tools teams use to move each requirement from intake through trainer selection, delivery and finance."
+            sub="Explore the connected tools teams use to move each requirement from intake through trainer selection, delivery and finance."
             center
           />
           <div className="product-stories">
-            <div className="feature-rail-controls" style={{ justifyContent: 'flex-end', margin: '-22px 4px 12px' }}>
-              <button type="button" onClick={() => moveFeatureRail(-1)} aria-label="Previous operations feature"><ChevronLeft size={19} /></button>
-              <button type="button" onClick={() => moveFeatureRail(1)} aria-label="Next operations feature"><ChevronRight size={19} /></button>
-            </div>
-            <div ref={featureScrollRef} className="feature-scroll-shell" role="region" tabIndex={0}
-              aria-label="TrainerSync operations feature cards; use arrow keys or the previous and next buttons"
-              onMouseEnter={() => setFeaturePaused(true)} onMouseLeave={() => setFeaturePaused(false)}
-              onTouchStart={() => setFeaturePaused(true)} onTouchEnd={() => setFeaturePaused(false)} onTouchCancel={() => setFeaturePaused(false)}
-              onFocus={() => setFeaturePaused(true)}
-              onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setFeaturePaused(false) }}
-              onKeyDown={(event) => {
-                if (event.key === 'ArrowRight') { moveFeatureRail(1); event.preventDefault() }
-                if (event.key === 'ArrowLeft') { moveFeatureRail(-1); event.preventDefault() }
-              }}>
-              <div className="feature-scroll-track">
-                {LOOPING_FEATURES.map((story, index) => (
-                  <div className="feature-scroll-card" key={`${index}-${story.number}`} aria-hidden={index >= PRODUCT_STORIES.length ? true : undefined}>
-                    <ProductStory story={story} duplicate={index >= PRODUCT_STORIES.length} />
-                  </div>
-                ))}
-              </div>
-            </div>
+            {PRODUCT_STORIES.map((story) => <ProductStory key={story.number} story={story} />)}
           </div>
         </div>
       </section>
