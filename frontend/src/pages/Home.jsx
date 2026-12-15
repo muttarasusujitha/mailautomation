@@ -235,10 +235,12 @@ const CSS = `
   .hero-grid {
     width: 100%;
     display: grid;
-    grid-template-columns: minmax(0, 0.82fr) minmax(0, 1.18fr);
-    gap: clamp(36px, 4vw, 72px);
+    grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+    gap: clamp(28px, 3vw, 52px);
     align-items: center;
   }
+  .hero-grid > * { min-width: 0; }
+  .hero-copy { min-width: 0; }
   .hero-image-panel {
     display: flex;
     flex-direction: column;
@@ -260,8 +262,8 @@ const CSS = `
   .hero-scene { position:relative; width:100%; min-height:clamp(620px,74vh,780px); perspective:1500px; isolation:isolate; overflow:visible; }
   .hero-person { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; object-position:61% center; border-radius:34px; box-shadow:0 30px 75px rgba(30,64,175,.2); }
   .hero-scene::after { content:''; position:absolute; inset:0; z-index:1; border-radius:34px; pointer-events:none; background:linear-gradient(90deg,rgba(245,249,255,.94) 0%,rgba(245,249,255,.44) 38%,rgba(37,99,235,.04) 76%),linear-gradient(0deg,rgba(29,78,216,.13),transparent 45%); }
-  .hero-image-panel { position:absolute; z-index:2; left:-13%; top:14%; width:91%; height:74%; min-height:0; padding:17px 19px; border:2px solid rgba(255,255,255,.9); border-radius:25px; background:rgba(255,255,255,.88); box-shadow:0 35px 85px rgba(30,64,175,.27),0 0 0 1px rgba(37,99,235,.13),inset 0 1px 0 #fff; backdrop-filter:blur(20px); transform-style:preserve-3d; animation:dashboardDrift 8s ease-in-out infinite; }
-  .hero-floating-match { position:absolute; z-index:4; right:-2%; top:11%; display:grid; gap:5px; width:204px; padding:15px 16px; border:1px solid rgba(255,255,255,.95); border-radius:18px; color:#16233A; background:rgba(255,255,255,.9); box-shadow:0 18px 45px rgba(30,64,175,.22); backdrop-filter:blur(16px); transform:translateZ(82px) rotateY(-4deg); animation:floatUp 5.2s ease-in-out infinite; }
+  .hero-image-panel { position:absolute; z-index:2; left:0; top:12%; width:96%; height:76%; min-height:0; padding:17px 19px; border:2px solid rgba(255,255,255,.9); border-radius:25px; background:rgba(255,255,255,.88); box-shadow:0 35px 85px rgba(30,64,175,.27),0 0 0 1px rgba(37,99,235,.13),inset 0 1px 0 #fff; backdrop-filter:blur(20px); transform-style:preserve-3d; animation:dashboardDrift 8s ease-in-out infinite; }
+  .hero-floating-match { position:absolute; z-index:4; right:0; top:7%; display:grid; gap:5px; width:204px; padding:15px 16px; border:1px solid rgba(255,255,255,.95); border-radius:18px; color:#16233A; background:rgba(255,255,255,.9); box-shadow:0 18px 45px rgba(30,64,175,.22); backdrop-filter:blur(16px); transform:translateZ(82px) rotateY(-4deg); animation:floatUp 5.2s ease-in-out infinite; }
   .hero-floating-match-label { display:flex; align-items:center; gap:7px; color:#2563EB; font-size:9px; font-weight:800; text-transform:uppercase; letter-spacing:.07em; }
   .hero-floating-match strong { font-size:13px; line-height:1.3; }
   .hero-floating-match small { color:#64748B; font-size:10px; }
@@ -1098,7 +1100,7 @@ const CSS = `
     .hero-grid { grid-template-columns: 1fr; }
     .hero-image-panel { min-height: 0; }
     .hero-scene { min-height: 620px; }
-    .hero-image-panel { left:-4%; top:19%; width:96%; height:70%; }
+    .hero-image-panel { left:0; top:12%; width:100%; height:76%; }
     .workflow-grid { min-width: 1120px; gap: 30px; padding-inline: 24px; }
     .workflow-card { padding-inline: 11px; }
     .workflow-step-state { padding-inline: 9px; font-size: 10px; }
@@ -1632,7 +1634,7 @@ export default function Home({ user, onLogout }) {
         <div className="hero-grid">
 
           {/* Left copy */}
-          <div>
+          <div className="hero-copy">
             {/* Eyebrow */}
             <div className="fade-up" style={{ animationDelay: '0s', marginBottom: 14 }}>
               <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, background: T.surface, border: `1px solid ${T.border}`, borderRadius: 100, padding: '5px 14px', boxShadow: T.shadow }}>
@@ -1656,7 +1658,7 @@ export default function Home({ user, onLogout }) {
             </p>
 
             {/* Checklist */}
-            <ul className="fade-up" style={{ animationDelay: '0.18s', listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 20 }}>
+            <ul className="fade-up" style={{ animationDelay: '0.18s', listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 20, paddingLeft: 0 }}>
               {[
                 { text: 'Parse client emails and keep a separate pipeline for every requirement', icon: Layers, color: '#EA580C' },
                 { text: 'Parse resumes, search public LinkedIn results and review ranked trainer matches', icon: Brain, color: '#2563EB' },
