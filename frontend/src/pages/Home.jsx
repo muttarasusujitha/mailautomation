@@ -2,7 +2,7 @@
 // Professional SaaS Operations Home Page
 // Uses: lucide-react, react-router-dom, inline styles only (Tailwind-free for portability)
 
-import { useState, useEffect, Fragment } from 'react'
+import { useState, useEffect, useRef, Fragment } from 'react'
 import PropTypes from 'prop-types'
 import { useNavigate } from 'react-router-dom'
 import BrandMark from '../components/BrandMark'
@@ -264,7 +264,7 @@ const CSS = `
   .hero-scene { position:relative; width:100%; height:clamp(620px,74vh,780px); min-height:clamp(620px,74vh,780px); perspective:1500px; isolation:isolate; overflow:visible; }
   .hero-person { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; object-position:61% center; border-radius:34px; box-shadow:0 30px 75px rgba(30,64,175,.2); }
   .hero-scene::after { content:''; position:absolute; inset:0; z-index:1; border-radius:34px; pointer-events:none; background:linear-gradient(90deg,rgba(245,249,255,.94) 0%,rgba(245,249,255,.44) 38%,rgba(37,99,235,.04) 76%),linear-gradient(0deg,rgba(29,78,216,.13),transparent 45%); }
-  .hero-image-panel { position:absolute; z-index:2; left:4%; top:26%; width:84%; height:66%; min-height:0; padding:17px 19px; border:2px solid rgba(255,255,255,.96); border-radius:25px; background:rgba(255,255,255,.98); box-shadow:0 24px 58px rgba(30,64,175,.2),0 0 0 1px rgba(37,99,235,.13),inset 0 1px 0 #fff; backdrop-filter:blur(8px); transform-style:preserve-3d; animation:dashboardDrift 8s ease-in-out infinite; }
+  .hero-image-panel { position:absolute; z-index:2; left:2%; top:26%; width:92%; height:72%; min-height:0; padding:17px 19px; border:2px solid rgba(255,255,255,.96); border-radius:25px; background:rgba(255,255,255,.98); box-shadow:0 24px 58px rgba(30,64,175,.2),0 0 0 1px rgba(37,99,235,.13),inset 0 1px 0 #fff; backdrop-filter:blur(8px); transform-style:preserve-3d; animation:dashboardDrift 8s ease-in-out infinite; }
   .hero-floating-match { position:absolute; z-index:4; left:2%; right:auto; top:4%; display:grid; gap:5px; width:204px; padding:15px 16px; border:1px solid rgba(255,255,255,.98); border-radius:18px; color:#16233A; background:rgba(255,255,255,.98); box-shadow:0 14px 34px rgba(30,64,175,.16); backdrop-filter:blur(8px); transform:translateZ(82px) rotateY(-4deg); animation:floatUp 5.2s ease-in-out infinite; }
   .hero-floating-match-label { display:flex; align-items:center; gap:7px; color:#2563EB; font-size:9px; font-weight:800; text-transform:uppercase; letter-spacing:.07em; }
   .hero-floating-match strong { font-size:13px; line-height:1.3; }
@@ -516,87 +516,109 @@ const CSS = `
   @media(max-width:800px) { .feature-tour { grid-template-columns:1fr; } .feature-tour-nav { grid-template-columns:repeat(2,minmax(0,1fr)); } .feature-tour-kicker,.feature-tour-nav h3,.feature-tour-nav p,.feature-tour-controls { grid-column:1/-1; } .feature-tour-preview { min-height:340px; } }
   @media(max-width:480px) { .feature-tour { padding:19px; border-radius:23px; } .feature-tour-nav { grid-template-columns:1fr; } .feature-tour-tab { padding:8px 10px; } .feature-tour-preview { min-height:330px; padding:18px; } .feature-tour-record { padding:10px; } .feature-tour-record-copy small { font-size:9px; } .feature-tour-record-status { padding:5px 7px; font-size:8px; } }
   @media(prefers-reduced-motion: reduce) { .feature-tour-preview,.feature-tour-record,.feature-tour-progress span { animation:none; } .feature-tour-preview { transform:none; } }
-  .agentic-journey { position:relative; margin-top:52px; padding:clamp(24px,4vw,54px); overflow:hidden; border:2px solid #BFDBFE; border-radius:32px; background:radial-gradient(ellipse at 82% 10%,rgba(191,219,254,.46),transparent 40%),linear-gradient(145deg,#fff 18%,#F1F7FF 100%); box-shadow:0 24px 64px rgba(37,99,235,.1),inset 0 1px 0 #fff; }
-  .agentic-journey::before { content:''; position:absolute; top:0; left:42px; width:118px; height:8px; border-radius:0 0 999px 999px; background:#2563EB; }
-  .agentic-journey-head { position:relative; display:flex; align-items:flex-end; justify-content:space-between; gap:24px; margin-bottom:28px; }
+  .agentic-journey { position:relative; margin-top:52px; padding:clamp(24px,4vw,54px); overflow:hidden; border:2px solid #BFDBFE; border-radius:32px; background:radial-gradient(ellipse at 82% 10%,rgba(191,219,254,.42),transparent 42%),linear-gradient(145deg,#fff,#F2F7FF); box-shadow:0 24px 64px rgba(37,99,235,.1); }
+  .agentic-journey-head { margin-bottom:22px; }
   .agentic-journey-kicker { display:flex; align-items:center; gap:8px; color:#2563EB; font-size:11px; font-weight:850; letter-spacing:.12em; text-transform:uppercase; }
   .agentic-journey-head h3 { margin:10px 0 8px; color:#0F172A; font-size:clamp(26px,3.4vw,42px); line-height:1.08; letter-spacing:-.045em; }
-  .agentic-journey-head p { max-width:690px; margin:0; color:#52627A; font-size:14px; line-height:1.65; }
-  .agentic-orchestrator-tag { display:inline-flex; flex:0 0 auto; align-items:center; gap:9px; padding:11px 14px; border:1px solid #BFDBFE; border-radius:999px; background:rgba(255,255,255,.88); color:#1D4ED8; font-size:11px; font-weight:800; box-shadow:0 6px 18px rgba(37,99,235,.08); }
-  .agentic-orchestrator-tag i { display:grid; place-items:center; width:31px; height:31px; border-radius:10px; background:#EFF6FF; font-style:normal; }
-  .agentic-network { position:relative; margin:4px 0 24px; padding:18px 18px 20px; border:1px solid #D5E6FF; border-radius:22px; background:rgba(255,255,255,.72); }
-  .agentic-network-hub { position:relative; z-index:1; display:flex; align-items:center; justify-content:center; gap:9px; width:max-content; max-width:100%; min-height:42px; margin:0 auto; padding:8px 15px; border:1.5px solid #93C5FD; border-radius:999px; background:#EFF6FF; color:#1D4ED8; font-size:11px; font-weight:850; box-shadow:0 7px 18px rgba(37,99,235,.1); }
-  .agentic-network-hub svg { flex:0 0 auto; }
-  .agentic-network-hub::after { content:''; position:absolute; top:100%; left:50%; width:2px; height:18px; background:#93C5FD; }
-  .agentic-network-rows { display:grid; gap:20px; margin-top:18px; }
-  .agentic-network-row { position:relative; display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:9px; padding-top:12px; }
-  .agentic-network-row::before { content:''; position:absolute; top:0; left:10%; right:10%; height:2px; background:#BFDBFE; }
-  .agentic-network-row:first-child::after { content:''; position:absolute; top:100%; left:50%; width:2px; height:20px; background:#93C5FD; }
-  .agentic-network-agent { position:relative; display:flex; align-items:center; gap:8px; min-width:0; min-height:44px; padding:9px 10px; border:1px solid #DCEBFF; border-radius:12px; background:rgba(255,255,255,.96); color:#334155; font-size:10px; font-weight:750; line-height:1.25; box-shadow:0 4px 12px rgba(30,64,175,.045); }
-  .agentic-network-agent::before { content:''; position:absolute; top:-10px; left:50%; width:1.5px; height:10px; background:#93C5FD; }
-  .agentic-network-agent svg { flex:0 0 auto; color:#2563EB; }
-  .agentic-network-note { margin:12px 0 0; color:#718096; text-align:center; font-size:10px; line-height:1.5; }
-  .agentic-storyboard { display:grid; grid-template-columns:minmax(0,1.25fr) minmax(250px,.75fr); gap:24px; align-items:stretch; }
-  .agentic-scene { position:relative; display:flex; flex-direction:column; justify-content:space-between; min-height:355px; padding:clamp(22px,3vw,38px); overflow:hidden; border:2px solid #D5E6FF; border-radius:24px; background:linear-gradient(145deg,rgba(255,255,255,.96),rgba(244,249,255,.94)); box-shadow:0 18px 42px rgba(30,64,175,.08); animation:agenticSceneIn .55s cubic-bezier(.2,.8,.2,1) both; }
-  @keyframes agenticSceneIn { from { opacity:0; transform:translateY(12px) scale(.992); } to { opacity:1; transform:translateY(0) scale(1); } }
-  .agentic-scene::after { content:''; position:absolute; top:0; bottom:0; left:0; width:5px; background:linear-gradient(#60A5FA,#2563EB); }
-  .agentic-scene-top { display:flex; justify-content:space-between; align-items:center; gap:12px; }
+  .agentic-journey-head p { max-width:760px; margin:0; color:#52627A; font-size:14px; line-height:1.65; }
+  .agentic-intro { position:relative; display:grid; place-items:center; min-height:250px; max-height:280px; overflow:hidden; transition:opacity .65s ease,transform .65s ease,max-height .65s ease,min-height .65s ease,margin .65s ease; }
+  .agentic-intro.is-leaving { max-height:0; min-height:0; margin:0; opacity:0; transform:scale(.96); pointer-events:none; }
+  .agentic-intro-core { position:relative; z-index:2; display:grid; justify-items:center; gap:9px; color:#1D4ED8; animation:agenticOrchestratorFlash 1.4s ease-in-out 2; }
+  .agentic-intro-core-icon { display:grid; place-items:center; width:62px; height:62px; border:2px solid #60A5FA; border-radius:50%; background:#fff; box-shadow:0 0 0 10px rgba(219,234,254,.65),0 0 38px rgba(37,99,235,.24); }
+  .agentic-intro-core strong { font-size:15px; }
+  .agentic-intro-ring { position:absolute; width:min(660px,90%); height:190px; border:1px dotted #93C5FD; border-radius:50%; animation:agenticRing 6s linear infinite; }
+  .agentic-intro-ring::before,.agentic-intro-ring::after { content:''; position:absolute; inset:17px 12%; border:1px dotted rgba(96,165,250,.6); border-radius:50%; }
+  .agentic-intro-ring::after { inset:38px 24%; }
+  .agentic-agent-orbit { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; pointer-events:none; }
+  .agentic-agent-orbit-item { position:absolute; display:flex; align-items:center; gap:7px; max-width:200px; color:#334155; font-size:11px; font-weight:750; white-space:nowrap; opacity:0; animation:agenticAgentAppear .55s ease forwards; }
+  .agentic-agent-orbit-item svg { flex:0 0 auto; color:#2563EB; }
+  .agentic-agent-orbit-item:nth-child(1) { --x:-300px; --y:-80px; animation-delay:.10s; }
+  .agentic-agent-orbit-item:nth-child(2) { --x:-190px; --y:-104px; animation-delay:.18s; }
+  .agentic-agent-orbit-item:nth-child(3) { --x:-65px; --y:-112px; animation-delay:.26s; }
+  .agentic-agent-orbit-item:nth-child(4) { --x:76px; --y:-108px; animation-delay:.34s; }
+  .agentic-agent-orbit-item:nth-child(5) { --x:220px; --y:-82px; animation-delay:.42s; }
+  .agentic-agent-orbit-item:nth-child(6) { --x:-280px; --y:82px; animation-delay:.50s; }
+  .agentic-agent-orbit-item:nth-child(7) { --x:-130px; --y:108px; animation-delay:.58s; }
+  .agentic-agent-orbit-item:nth-child(8) { --x:30px; --y:110px; animation-delay:.66s; }
+  .agentic-agent-orbit-item:nth-child(9) { --x:180px; --y:100px; animation-delay:.74s; }
+  .agentic-agent-orbit-item:nth-child(10) { --x:310px; --y:72px; animation-delay:.82s; }
+  @keyframes agenticAgentAppear { from { opacity:0; transform:translate(-50%,-50%) scale(.85); } to { opacity:1; transform:translate(calc(var(--x) - 50%),calc(var(--y) - 50%)) scale(1); } }
+  @keyframes agenticOrchestratorFlash { 0%,100% { opacity:.35; filter:brightness(1); } 50% { opacity:1; filter:brightness(1.2); } }
+  @keyframes agenticRing { to { transform:rotate(360deg); } }
+  .agentic-story { transition:opacity .5s ease,transform .5s ease; }
+  .agentic-story.is-entering { animation:agenticStoryEnter .7s cubic-bezier(.2,.8,.2,1) both; }
+  @keyframes agenticStoryEnter { from { opacity:0; transform:translateY(15px); } to { opacity:1; transform:translateY(0); } }
+  .agentic-timeline-wrap { position:relative; margin:4px 0 30px; overflow:hidden; }
+  .agentic-timeline-scroll { position:relative; overflow-x:auto; padding:10px 4px 18px; scrollbar-width:thin; scrollbar-color:#93C5FD transparent; }
+  .agentic-timeline { position:relative; display:grid; grid-template-columns:repeat(13,minmax(92px,1fr)); min-width:1110px; }
+  .agentic-timeline::before { content:''; position:absolute; z-index:0; top:22px; left:34px; right:34px; height:2px; background:repeating-linear-gradient(90deg,#9CC5FF 0 4px,transparent 4px 10px); }
+  .agentic-timeline-progress { position:absolute; z-index:1; top:22px; left:34px; width:calc(100% - 68px); height:2px; transform:scaleX(var(--journey-progress)); transform-origin:left; background:#2563EB; box-shadow:0 0 12px rgba(37,99,235,.45); transition:transform .55s ease; }
+  .agentic-timeline-progress::after { content:''; position:absolute; right:-4px; top:-3px; width:8px; height:8px; border-radius:50%; background:#2563EB; box-shadow:0 0 0 5px #DBEAFE; }
+  .agentic-timeline-step { position:relative; z-index:2; display:grid; justify-items:center; align-content:start; gap:8px; min-width:0; padding:0 4px; border:0; background:transparent; color:#718096; text-align:center; font:inherit; cursor:pointer; }
+  .agentic-timeline-icon { display:grid; place-items:center; width:46px; height:46px; border:1.5px solid #CBD5E1; border-radius:50%; background:#fff; color:#94A3B8; transition:all .35s ease; }
+  .agentic-timeline-step.is-complete .agentic-timeline-icon { border-color:#93C5FD; color:#2563EB; }
+  .agentic-timeline-step.is-active { color:#1D4ED8; }
+  .agentic-timeline-step.is-active .agentic-timeline-icon { width:54px; height:54px; margin-top:-4px; border:2px solid #2563EB; background:#EFF6FF; color:#1D4ED8; box-shadow:0 0 0 8px rgba(219,234,254,.78); transform:scale(1.04); }
+  .agentic-timeline-step strong { max-width:96px; font-size:10px; line-height:1.3; }
+  .agentic-scene-layout { display:grid; grid-template-columns:minmax(0,1.1fr) minmax(300px,.9fr); align-items:center; gap:clamp(24px,5vw,64px); min-height:290px; padding:8px 0; }
+  .agentic-flow-visual { position:relative; min-height:270px; overflow:hidden; background-image:linear-gradient(rgba(147,197,253,.09) 1px,transparent 1px),linear-gradient(90deg,rgba(147,197,253,.09) 1px,transparent 1px); background-size:26px 26px; mask-image:linear-gradient(90deg,transparent,#000 8%,#000 92%,transparent); }
+  .agentic-flow-svg { position:absolute; inset:0; width:100%; height:100%; overflow:visible; }
+  .agentic-flow-path { fill:none; stroke-width:2; stroke-dasharray:7 9; stroke-linecap:round; animation:agenticDashes 1.35s linear infinite; }
+  .agentic-flow-path.path-blue { stroke:#3B82F6; }
+  .agentic-flow-path.path-sky { stroke:#7CB8FF; animation-delay:-.35s; }
+  .agentic-flow-path.path-pink { stroke:#E879B9; animation-delay:-.7s; }
+  .agentic-flow-path.path-lilac { stroke:#F0A6D2; animation-delay:-1s; }
+  .agentic-flow-pulse { fill:#fff; stroke:#2563EB; stroke-width:3; filter:drop-shadow(0 0 5px rgba(37,99,235,.55)); }
+  @keyframes agenticDashes { to { stroke-dashoffset:-32; } }
+  .agentic-flow-source { position:absolute; z-index:2; left:3%; display:grid; place-items:center; width:35px; height:35px; border:1px solid #BFDBFE; border-radius:50%; color:#2563EB; background:rgba(255,255,255,.95); box-shadow:0 4px 16px rgba(37,99,235,.09); animation:agenticSourceIn .55s cubic-bezier(.2,.8,.2,1) both; }
+  .agentic-flow-source:nth-of-type(1) { top:7%; }
+  .agentic-flow-source:nth-of-type(2) { top:29%; }
+  .agentic-flow-source:nth-of-type(3) { top:56%; }
+  .agentic-flow-source:nth-of-type(4) { top:79%; }
+  @keyframes agenticSourceIn { from { opacity:0; transform:translateX(-14px) scale(.8); } to { opacity:1; transform:none; } }
+  .agentic-flow-core { position:absolute; z-index:3; top:50%; left:50%; display:grid; place-items:center; width:68px; height:68px; border:2px solid #60A5FA; border-radius:50%; background:linear-gradient(145deg,#fff,#EFF6FF); color:#1D4ED8; box-shadow:0 0 0 9px rgba(219,234,254,.8),0 9px 28px rgba(37,99,235,.2); transform:translate(-50%,-50%); animation:agenticCorePulse 2.3s ease-in-out infinite; }
+  .agentic-flow-core::after { content:''; position:absolute; inset:-14px; border:1px solid rgba(59,130,246,.35); border-radius:50%; animation:agenticCoreRing 2.2s ease-out infinite; }
+  @keyframes agenticCorePulse { 0%,100% { box-shadow:0 0 0 8px rgba(219,234,254,.7),0 9px 28px rgba(37,99,235,.16); } 50% { box-shadow:0 0 0 13px rgba(219,234,254,.42),0 10px 34px rgba(37,99,235,.26); } }
+  @keyframes agenticCoreRing { 0% { transform:scale(.82); opacity:.8; } 100% { transform:scale(1.28); opacity:0; } }
+  .agentic-flow-destination { position:absolute; z-index:2; top:50%; right:3%; display:grid; justify-items:center; gap:4px; color:#334155; font-size:9px; font-weight:750; transform:translateY(-50%); }
+  .agentic-flow-destination i { display:grid; place-items:center; width:39px; height:39px; border:1.5px solid #BFDBFE; border-radius:50%; background:#fff; color:#2563EB; font-style:normal; }
+  .agentic-stage-copy { min-width:0; animation:agenticCopyIn .48s ease both; }
+  @keyframes agenticCopyIn { from { opacity:0; transform:translateX(12px); } to { opacity:1; transform:none; } }
   .agentic-stage-label { color:#1D4ED8; font-size:10px; font-weight:850; letter-spacing:.12em; text-transform:uppercase; }
-  .agentic-stage-result { display:inline-flex; align-items:center; gap:6px; padding:7px 10px; border-radius:999px; background:#EAFBF3; color:#087443; font-size:10px; font-weight:800; }
-  .agentic-scene-content { display:grid; grid-template-columns:92px minmax(0,1fr); align-items:center; gap:22px; margin:26px 0; }
-  .agentic-scene-icon { position:relative; display:grid; place-items:center; width:82px; height:82px; border:2px solid #BFDBFE; border-radius:24px; background:linear-gradient(145deg,#fff,#EAF3FF); color:#2563EB; box-shadow:0 13px 30px rgba(37,99,235,.13); animation:agenticIconArrive .7s cubic-bezier(.2,.8,.2,1) both; }
-  .agentic-scene-icon::before { content:''; position:absolute; inset:-8px; border:1px solid rgba(59,130,246,.25); border-radius:29px; animation:agenticOrbit 3.6s ease-in-out infinite; }
-  @keyframes agenticIconArrive { from { opacity:0; transform:scale(.78) rotate(-8deg); } to { opacity:1; transform:scale(1) rotate(0); } }
-  @keyframes agenticOrbit { 0%,100% { transform:scale(.96); opacity:.42; } 50% { transform:scale(1.06); opacity:.9; } }
-  .agentic-scene-content h4 { margin:0 0 9px; color:#0F172A; font-size:clamp(21px,2.4vw,30px); line-height:1.12; letter-spacing:-.035em; }
-  .agentic-scene-content p { max-width:620px; margin:0; color:#52627A; font-size:13px; line-height:1.65; }
-  .agentic-scene-flow { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
-  .agentic-flow-chip { display:inline-flex; align-items:center; gap:7px; min-height:36px; padding:8px 11px; border:1px solid #DCEBFF; border-radius:12px; background:#fff; color:#334155; font-size:10px; font-weight:750; box-shadow:0 5px 14px rgba(30,64,175,.05); animation:agenticChipIn .42s ease both; }
-  .agentic-flow-chip:nth-child(2) { animation-delay:.08s; } .agentic-flow-chip:nth-child(3) { animation-delay:.16s; }
-  .agentic-flow-chip svg { color:#2563EB; }
-  @keyframes agenticChipIn { from { opacity:0; transform:translateY(6px); } to { opacity:1; transform:translateY(0); } }
-  .agentic-flow-arrow { display:grid; place-items:center; color:#60A5FA; }
-  .agentic-route { display:grid; grid-template-columns:minmax(112px,.72fr) minmax(120px,1fr) minmax(112px,.72fr); align-items:center; gap:12px; margin-top:19px; padding:12px 13px; border:1px solid #DCEBFF; border-radius:15px; background:rgba(255,255,255,.86); }
-  .agentic-route-party { display:grid; gap:4px; min-width:0; }
-  .agentic-route-party small { color:#8292AA; font-size:8px; font-weight:850; letter-spacing:.1em; text-transform:uppercase; }
-  .agentic-route-party strong { overflow:hidden; color:#26364D; font-size:10px; text-overflow:ellipsis; white-space:nowrap; }
-  .agentic-route-center { display:grid; justify-items:center; gap:6px; min-width:0; }
-  .agentic-route-channel { display:inline-flex; align-items:center; gap:5px; color:#1D4ED8; font-size:9px; font-weight:850; white-space:nowrap; }
-  .agentic-route-track { position:relative; display:flex; align-items:center; width:100%; height:12px; }
-  .agentic-route-track::before { content:''; width:100%; height:2px; border-radius:99px; background:#BFDBFE; }
-  .agentic-route-track i { position:absolute; left:0; display:grid; place-items:center; width:19px; height:19px; border:1px solid #BFDBFE; border-radius:7px; background:#fff; color:#2563EB; box-shadow:0 3px 8px rgba(37,99,235,.12); animation:agenticDispatch 2.1s ease-in-out infinite; }
-  @keyframes agenticDispatch { 0% { left:0; opacity:.65; } 55% { opacity:1; } 100% { left:calc(100% - 19px); opacity:.75; } }
-  .agentic-route-status { grid-column:1/-1; margin-top:1px; color:#64748B; text-align:center; font-size:9px; font-weight:700; }
-  .agentic-scene.is-paused .agentic-route-track i { animation-play-state:paused; }
-  .agentic-scene-progress { height:4px; overflow:hidden; margin-top:18px; border-radius:99px; background:#E5EDF8; }
-  .agentic-scene-progress span { display:block; width:100%; height:100%; border-radius:inherit; background:linear-gradient(90deg,#60A5FA,#2563EB); transform:scaleX(0); transform-origin:left; animation:agenticSceneProgress 5.2s linear both; }
-  @keyframes agenticSceneProgress { to { transform:scaleX(1); } }
-  .agentic-scene.is-paused .agentic-scene-progress span { animation-play-state:paused; }
-  .agentic-side { display:flex; flex-direction:column; justify-content:space-between; gap:18px; padding:22px; border:1px solid #D5E6FF; border-radius:22px; background:rgba(255,255,255,.76); }
-  .agentic-agent-label { display:grid; gap:8px; }
+  .agentic-stage-copy h4 { margin:10px 0 10px; color:#0F172A; font-size:clamp(22px,2.6vw,34px); line-height:1.12; letter-spacing:-.035em; }
+  .agentic-stage-copy > p { margin:0; color:#52627A; font-size:13px; line-height:1.7; }
+  .agentic-result { display:inline-flex; align-items:center; gap:6px; margin-top:12px; color:#1D4ED8; font-size:10px; font-weight:800; }
+  .agentic-agent-label { display:grid; gap:7px; padding-left:18px; border-left:4px solid #60A5FA; }
   .agentic-agent-label small { color:#7B8BA4; font-size:9px; font-weight:850; letter-spacing:.12em; text-transform:uppercase; }
   .agentic-agent-name { display:flex; align-items:center; gap:9px; color:#1E293B; font-size:13px; font-weight:800; }
   .agentic-agent-name svg { color:#2563EB; }
   .agentic-agent-label p { margin:0; color:#64748B; font-size:11px; line-height:1.55; }
-  .agentic-crosscut { display:flex; align-items:center; gap:8px; padding:10px 11px; border:1px solid #DCEBFF; border-radius:12px; background:#F8FBFF; color:#475569; font-size:10px; line-height:1.45; }
-  .agentic-crosscut svg { flex:0 0 auto; color:#2563EB; }
-  .agentic-progress-label { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:9px; color:#52627A; font-size:10px; font-weight:750; }
-  .agentic-progress-dots { display:flex; align-items:center; gap:6px; }
-  .agentic-progress-dots button { width:9px; height:9px; padding:0; border:0; border-radius:99px; background:#CBD5E1; cursor:pointer; transition:width .22s ease,background .22s ease,box-shadow .22s ease; }
-  .agentic-progress-dots button.is-active { width:26px; background:#2563EB; box-shadow:0 0 0 4px #DBEAFE; }
-  .agentic-controls { display:flex; align-items:center; justify-content:space-between; gap:10px; }
-  .agentic-control-button { display:inline-flex; align-items:center; justify-content:center; gap:7px; min-height:38px; padding:8px 12px; border:1px solid #BFDBFE; border-radius:11px; background:#fff; color:#1D4ED8; font:inherit; font-size:11px; font-weight:800; cursor:pointer; transition:background .18s ease,transform .18s ease; }
+  .agentic-flowline { display:flex; align-items:center; gap:0; margin:20px 0 10px 98px; overflow-x:auto; padding:8px 0 14px; }
+  .agentic-flow-node { display:flex; align-items:center; gap:7px; flex:0 0 auto; color:#334155; font-size:10px; font-weight:750; white-space:nowrap; animation:agenticFlowAppear .35s ease both; }
+  .agentic-flow-node-icon { display:grid; place-items:center; width:32px; height:32px; border:1px solid #BFDBFE; border-radius:50%; color:#2563EB; background:#fff; }
+  .agentic-flow-link { width:34px; height:1px; margin:0 8px; flex:0 0 auto; background:repeating-linear-gradient(90deg,#60A5FA 0 4px,transparent 4px 8px); }
+  @keyframes agenticFlowAppear { from { opacity:0; transform:translateX(-7px); } to { opacity:1; transform:none; } }
+  .agentic-communication { display:grid; grid-template-columns:minmax(110px,.65fr) minmax(150px,1fr) minmax(140px,.8fr); align-items:center; gap:14px; margin:12px 0 0 98px; }
+  .agentic-party { display:grid; gap:4px; min-width:0; }
+  .agentic-party small { color:#8292AA; font-size:8px; font-weight:850; letter-spacing:.1em; text-transform:uppercase; }
+  .agentic-party strong { color:#26364D; font-size:10px; line-height:1.4; }
+  .agentic-channel { display:flex; align-items:center; justify-content:center; gap:7px; color:#1D4ED8; font-size:10px; font-weight:800; }
+  .agentic-message-track { position:relative; height:19px; margin-top:6px; }
+  .agentic-message-track::before { content:''; position:absolute; top:9px; left:0; right:0; border-top:2px dotted #93C5FD; }
+  .agentic-message-track svg { position:absolute; top:1px; left:0; padding:3px; border-radius:50%; background:#EFF6FF; color:#2563EB; animation:agenticMessageMove 2.4s ease-in-out infinite alternate; }
+  @keyframes agenticMessageMove { to { left:calc(100% - 24px); } }
+  .agentic-route-status { grid-column:1/-1; color:#64748B; font-size:10px; line-height:1.5; }
+  .agentic-controls { display:flex; align-items:center; justify-content:center; gap:12px; margin-top:22px; }
+  .agentic-control-button { display:inline-flex; align-items:center; justify-content:center; gap:7px; min-height:38px; padding:8px 12px; border:1px solid #BFDBFE; border-radius:999px; background:#fff; color:#1D4ED8; font:inherit; font-size:11px; font-weight:800; cursor:pointer; transition:background .18s ease,transform .18s ease; }
   .agentic-control-button:hover { background:#EFF6FF; transform:translateY(-1px); }
-  .agentic-control-button:focus-visible,.agentic-progress-dots button:focus-visible { outline:3px solid #93C5FD; outline-offset:3px; }
-  .agentic-controls span { color:#64748B; font-size:10px; font-weight:750; }
-  .agentic-support { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:10px; margin-top:18px; }
-  .agentic-support-item { display:flex; align-items:center; gap:8px; min-width:0; padding:11px 12px; border:1px solid #DCEBFF; border-radius:13px; background:rgba(255,255,255,.78); color:#475569; font-size:10px; font-weight:750; }
+  .agentic-control-button:focus-visible,.agentic-timeline-step:focus-visible { outline:3px solid #93C5FD; outline-offset:4px; }
+  .agentic-progress-label { display:flex; justify-content:center; gap:8px; margin-top:10px; color:#52627A; font-size:10px; font-weight:750; }
+  .agentic-support { display:flex; flex-wrap:wrap; justify-content:center; gap:20px; margin-top:23px; padding-top:16px; border-top:1px solid #DCEBFF; }
+  .agentic-support-item { display:flex; align-items:center; gap:7px; color:#475569; font-size:10px; font-weight:700; }
   .agentic-support-item svg { flex:0 0 auto; color:#2563EB; }
-  @media(max-width:800px) { .agentic-journey-head { align-items:flex-start; flex-direction:column; } .agentic-storyboard { grid-template-columns:1fr; } .agentic-scene { min-height:320px; } .agentic-side { gap:16px; } .agentic-network-row { grid-template-columns:repeat(2,minmax(0,1fr)); } .agentic-network-row::before,.agentic-network-row:first-child::after,.agentic-network-hub::after,.agentic-network-agent::before { display:none; } .agentic-network-rows { gap:9px; margin-top:12px; } .agentic-network-row { padding-top:0; } }
-  @media(max-width:800px) { .agentic-support { grid-template-columns:repeat(2,minmax(0,1fr)); } }
-  @media(max-width:480px) { .agentic-journey { padding:23px 17px; border-radius:24px; } .agentic-scene { min-height:335px; padding:22px 18px; } .agentic-scene-content { grid-template-columns:64px minmax(0,1fr); gap:15px; margin:22px 0; } .agentic-scene-icon { width:60px; height:60px; border-radius:18px; } .agentic-scene-icon svg { width:27px; height:27px; } .agentic-scene-icon::before { inset:-6px; border-radius:23px; } .agentic-flow-chip { font-size:9px; } .agentic-progress-dots { gap:5px; } .agentic-progress-dots button { width:7px; height:7px; } .agentic-progress-dots button.is-active { width:19px; } .agentic-support { grid-template-columns:1fr; } }
-  @media(max-width:480px) { .agentic-route { grid-template-columns:minmax(70px,.7fr) minmax(68px,1fr) minmax(70px,.7fr); gap:7px; padding:10px 8px; } .agentic-route-party strong { font-size:9px; } .agentic-route-channel { font-size:8px; } .agentic-route-status { font-size:8px; } }
-  @media(prefers-reduced-motion: reduce) { .agentic-scene,.agentic-scene-icon,.agentic-scene-icon::before,.agentic-flow-chip,.agentic-scene-progress span,.agentic-route-track i { animation:none !important; } .agentic-control-button,.agentic-progress-dots button { transition:none; } }
+  @media(max-width:900px) { .agentic-agent-orbit-item:nth-child(1) { --x:-250px; } .agentic-agent-orbit-item:nth-child(5) { --x:250px; } .agentic-agent-orbit-item:nth-child(6) { --x:-245px; } .agentic-agent-orbit-item:nth-child(10) { --x:255px; } .agentic-scene-layout { grid-template-columns:1fr; gap:6px; } .agentic-flow-visual { min-height:240px; } .agentic-agent-label { margin-left:0; } }
+  @media(max-width:620px) { .agentic-journey { padding:23px 17px; border-radius:24px; } .agentic-intro { min-height:320px; } .agentic-intro-ring { width:95%; height:270px; } .agentic-agent-orbit-item { max-width:145px; font-size:9px; white-space:normal; } .agentic-agent-orbit-item:nth-child(1) { --x:-110px; --y:-130px; } .agentic-agent-orbit-item:nth-child(2) { --x:0px; --y:-145px; } .agentic-agent-orbit-item:nth-child(3) { --x:108px; --y:-122px; } .agentic-agent-orbit-item:nth-child(4) { --x:-115px; --y:-82px; } .agentic-agent-orbit-item:nth-child(5) { --x:118px; --y:-75px; } .agentic-agent-orbit-item:nth-child(6) { --x:-110px; --y:83px; } .agentic-agent-orbit-item:nth-child(7) { --x:0px; --y:92px; } .agentic-agent-orbit-item:nth-child(8) { --x:110px; --y:85px; } .agentic-agent-orbit-item:nth-child(9) { --x:-72px; --y:137px; } .agentic-agent-orbit-item:nth-child(10) { --x:78px; --y:137px; } .agentic-flow-visual { min-height:205px; } .agentic-flow-source { width:31px; height:31px; } .agentic-flow-core { width:58px; height:58px; } .agentic-stage-copy h4 { font-size:23px; } .agentic-agent-label,.agentic-flowline,.agentic-communication { margin-left:0; } .agentic-flowline { margin-top:12px; } .agentic-communication { grid-template-columns:minmax(70px,.6fr) minmax(95px,1fr) minmax(85px,.7fr); gap:7px; } .agentic-party strong,.agentic-route-status { font-size:9px; } }
+  @media(prefers-reduced-motion: reduce) { .agentic-intro-core,.agentic-intro-ring,.agentic-agent-orbit-item,.agentic-story.is-entering,.agentic-flow-path,.agentic-flow-source,.agentic-flow-core,.agentic-flow-core::after,.agentic-stage-copy,.agentic-message-track svg { animation:none !important; } .agentic-intro,.agentic-story,.agentic-timeline-progress,.agentic-timeline-icon { transition:none; } }
   .story-copy { max-width:560px; }
   .story-eyebrow { margin-bottom:18px; font-size:11px; }
   .story-copy h3 { margin-bottom:14px; font-size:clamp(25px,3vw,38px); line-height:1.13; }
@@ -1183,7 +1205,7 @@ const CSS = `
     .hero-grid { grid-template-columns: 1fr; }
     .hero-image-panel { min-height: 0; }
     .hero-scene { height: 620px; min-height: 620px; }
-    .hero-image-panel { left:6%; top:24%; width:88%; height:66%; }
+    .hero-image-panel { left:4%; top:24%; width:92%; height:70%; }
     .workflow-grid { min-width: 1120px; gap: 30px; padding-inline: 24px; }
     .workflow-card { padding-inline: 11px; }
     .workflow-step-state { padding-inline: 9px; font-size: 10px; }
@@ -1600,13 +1622,13 @@ const AGENT_ROSTER = [
 function CommunicationPath({ route }) {
   const RouteIcon = route.icon
   return (
-    <div className="agentic-route" aria-label={`${route.from} to ${route.to} via ${route.channel}`}>
-      <div className="agentic-route-party"><small>FROM</small><strong>{route.from}</strong></div>
-      <div className="agentic-route-center">
-        <span className="agentic-route-channel"><RouteIcon size={13} />{route.channel}</span>
-        <span className="agentic-route-track" aria-hidden="true"><i><Send size={11} /></i></span>
+    <div className="agentic-communication" aria-label={`${route.from} to ${route.to} via ${route.channel}`}>
+      <div className="agentic-party"><small>FROM</small><strong>{route.from}</strong></div>
+      <div>
+        <div className="agentic-channel"><RouteIcon size={15} />{route.channel}</div>
+        <div className="agentic-message-track" aria-hidden="true"><Send size={22} /></div>
       </div>
-      <div className="agentic-route-party"><small>TO</small><strong>{route.to}</strong></div>
+      <div className="agentic-party"><small>TO</small><strong>{route.to}</strong></div>
       <div className="agentic-route-status">{route.status}</div>
     </div>
   )
@@ -1615,75 +1637,111 @@ function CommunicationPath({ route }) {
 function AgenticJourney() {
   const [activeIndex, setActiveIndex] = useState(0)
   const [isPaused, setIsPaused] = useState(false)
+  const [showStory, setShowStory] = useState(false)
+  const [isIntroLeaving, setIsIntroLeaving] = useState(false)
+  const timelineRef = useRef(null)
   const activeStep = AGENTIC_STEPS[activeIndex]
   const StepIcon = activeStep.icon
 
   useEffect(() => {
-    if (isPaused || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return undefined
+    const fadeTimer = window.setTimeout(() => setIsIntroLeaving(true), 3200)
+    const storyTimer = window.setTimeout(() => setShowStory(true), 3900)
+    return () => { window.clearTimeout(fadeTimer); window.clearTimeout(storyTimer) }
+  }, [])
+
+  useEffect(() => {
+    if (!showStory || isPaused || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return undefined
     const timer = window.setInterval(() => setActiveIndex(index => (index + 1) % AGENTIC_STEPS.length), 5200)
     return () => window.clearInterval(timer)
-  }, [isPaused])
+  }, [isPaused, showStory])
 
-  const move = (direction) => {
-    setActiveIndex(index => (index + direction + AGENTIC_STEPS.length) % AGENTIC_STEPS.length)
-    setIsPaused(true)
+  useEffect(() => {
+    if (!showStory || !timelineRef.current) return
+    const activeNode = timelineRef.current.querySelector('.agentic-timeline-step.is-active')
+    if (!activeNode) return
+    const container = timelineRef.current
+    const left = activeNode.offsetLeft - (container.clientWidth - activeNode.clientWidth) / 2
+    container.scrollTo({ left: Math.max(0, left), behavior: 'smooth' })
+  }, [activeIndex, showStory])
+
+  const goTo = (index, pause = true) => {
+    setActiveIndex((index + AGENTIC_STEPS.length) % AGENTIC_STEPS.length)
+    if (pause) setIsPaused(true)
   }
+  const move = direction => goTo(activeIndex + direction)
 
   return (
     <section className="agentic-journey" aria-labelledby="agentic-journey-title">
       <div className="agentic-journey-head">
-        <div>
-          <div className="agentic-journey-kicker"><Workflow size={15} /> Agentic workflow</div>
-          <h3 id="agentic-journey-title">One request. Followed all the way through.</h3>
-          <p>The workflow orchestrator connects specialist agents, application steps and human decisions. Watch one requirement move from intake to delivery and finance.</p>
-        </div>
-        <div className="agentic-orchestrator-tag"><i><Workflow size={17} /></i>Workflow orchestrator</div>
+        <div className="agentic-journey-kicker"><Workflow size={15} /> Agentic workflow</div>
+        <h3 id="agentic-journey-title">One request. Followed all the way through.</h3>
+        <p>From client request to trainer selection, interviews and delivery, TrainerSync keeps every requirement in one live workflow.<br />AI agents handle the handoffs; people review matches, client decisions and finance.</p>
       </div>
 
-      <div className="agentic-network" aria-label="Ten agent roles connected to the workflow orchestrator">
-        <div className="agentic-network-hub"><Workflow size={17} />Workflow orchestrator</div>
-        <div className="agentic-network-rows">
-          {[AGENT_ROSTER.slice(0, 5), AGENT_ROSTER.slice(5)].map((row, rowIndex) => (
-            <div className="agentic-network-row" key={`agent-row-${rowIndex}`}>
-              {row.map((agent) => <div className="agentic-network-agent" key={agent.name}><agent.icon size={15} />{agent.name}</div>)}
+      <div className={`agentic-intro${isIntroLeaving ? ' is-leaving' : ''}`} aria-label="Workflow orchestrator connecting ten specialist agents">
+        <div className="agentic-intro-ring" aria-hidden="true" />
+        <div className="agentic-agent-orbit" aria-hidden="true">
+          {AGENT_ROSTER.map(agent => {
+            const AgentIcon = agent.icon
+            return <div className="agentic-agent-orbit-item" key={agent.name}><AgentIcon size={15} /><span>{agent.name}</span></div>
+          })}
+        </div>
+        <div className="agentic-intro-core"><span className="agentic-intro-core-icon"><Workflow size={30} /></span><strong>Workflow orchestrator</strong></div>
+      </div>
+
+      {showStory && <div className="agentic-story is-entering">
+        <div className="agentic-timeline-wrap">
+          <div className="agentic-timeline-scroll" ref={timelineRef} aria-label="End-to-end requirement flow">
+            <div className="agentic-timeline" style={{ '--journey-progress': AGENTIC_STEPS.length > 1 ? activeIndex / (AGENTIC_STEPS.length - 1) : 0 }}>
+              <span className="agentic-timeline-progress" aria-hidden="true" />
+              {AGENTIC_STEPS.map((step, index) => {
+                const TimelineIcon = step.icon
+                return <button key={step.phase} type="button" className={`agentic-timeline-step${index === activeIndex ? ' is-active' : ''}${index < activeIndex ? ' is-complete' : ''}`} aria-label={`Show phase ${index + 1}: ${step.phase}`} aria-current={index === activeIndex ? 'step' : undefined} onClick={() => goTo(index)}><span className="agentic-timeline-icon"><TimelineIcon size={21} /></span><strong>{step.phase}</strong></button>
+              })}
             </div>
-          ))}
+          </div>
         </div>
-        <p className="agentic-network-note">The orchestrator routes work to relevant specialists as needed; agents do not all run in a fixed sequence.</p>
-      </div>
 
-      <div className="agentic-storyboard">
-        <div className={`agentic-scene${isPaused ? ' is-paused' : ''}`} key={activeIndex} aria-live="polite">
-          <div className="agentic-scene-top">
-            <span className="agentic-stage-label">PHASE {String(activeIndex + 1).padStart(2, '0')} · {activeStep.phase} · REQ-2048</span>
-            <span className="agentic-stage-result"><CheckCircle size={13} />{activeStep.result}</span>
-          </div>
-          <div className="agentic-scene-content">
-            <div className="agentic-scene-icon"><StepIcon size={34} /></div>
-            <div><h4>{activeStep.title}</h4><p>{activeStep.description}</p></div>
-          </div>
-          <div className="agentic-scene-flow">
-            {activeStep.chips.map((chip, index) => {
-              const ChipIcon = chip.icon
-              return <Fragment key={chip.label}>{index > 0 && <span className="agentic-flow-arrow"><ArrowRight size={14} /></span>}<span className="agentic-flow-chip"><ChipIcon size={14} />{chip.label}</span></Fragment>
+        <div className="agentic-scene-layout" key={activeIndex}>
+          <div className="agentic-flow-visual" aria-hidden="true">
+            <svg className="agentic-flow-svg" viewBox="0 0 600 270" preserveAspectRatio="none">
+              {[23, 79, 191, 247].map((sourceY, index) => {
+                const pathId = `agentic-stream-${activeIndex}-${index}`
+                const pathStyle = ['path-blue', 'path-sky', 'path-pink', 'path-lilac'][index]
+                return <g key={pathId}><path id={pathId} className={`agentic-flow-path ${pathStyle}`} d={`M 12 ${sourceY} C 145 ${sourceY}, 125 132, 300 135 S 462 135, 588 135`} /><circle r="4" className="agentic-flow-pulse"><animateMotion dur={`${2.4 + index * 0.24}s`} begin={`${index * -0.45}s`} repeatCount="indefinite"><mpath href={`#${pathId}`} /></animateMotion></circle></g>
+              })}
+            </svg>
+            {activeStep.chips.slice(0, 3).concat([{ icon: UserCheck, label: 'Human review' }]).map((item, index) => {
+              const SourceIcon = item.icon
+              return <span className="agentic-flow-source" key={`${item.label}-${index}`}><SourceIcon size={16} /></span>
             })}
+            <span className="agentic-flow-core"><StepIcon size={30} /></span>
+            <span className="agentic-flow-destination"><i><ArrowRight size={18} /></i><span>Next step</span></span>
           </div>
-          {[activeStep.route, activeStep.response].filter(Boolean).map((route, index) => <CommunicationPath key={`${route.channel}-${index}`} route={route} />)}
-          <div className="agentic-scene-progress" aria-hidden="true"><span /></div>
+          <div className="agentic-stage-copy">
+            <div className="agentic-stage-label">PHASE {String(activeIndex + 1).padStart(2, '0')} · {activeStep.phase} · REQ-2048</div>
+            <h4>{activeStep.title}</h4>
+            <p>{activeStep.description}</p>
+            <span className="agentic-result"><CheckCircle size={13} />{activeStep.result}</span>
+            <div className="agentic-agent-label"><small>Agent in this step</small><div className="agentic-agent-name"><Sparkles size={15} />{activeStep.agent}</div><p>{activeStep.owner}</p></div>
+          </div>
         </div>
+        <div className="agentic-flowline" aria-label="Actions in this phase">
+          {activeStep.chips.map((item, index) => {
+            const FlowIcon = item.icon
+            return <Fragment key={item.label}>{index > 0 && <span className="agentic-flow-link" aria-hidden="true" />}<span className="agentic-flow-node"><i className="agentic-flow-node-icon"><FlowIcon size={16} /></i>{item.label}</span></Fragment>
+          })}
+        </div>
+        {[activeStep.route, activeStep.response].filter(Boolean).map((route, index) => <CommunicationPath key={`${route.channel}-${index}`} route={route} />)}
 
-        <aside className="agentic-side" aria-label="Workflow agent and controls">
-          <div className="agentic-agent-label"><small>Specialist agent</small><div className="agentic-agent-name"><Sparkles size={15} />{activeStep.agent}</div><p>{activeStep.owner}</p></div>
-          <div className="agentic-crosscut"><ShieldCheck size={15} /><span><strong>Workflow Exception Review Agent</strong> monitors stalled or failed steps across the journey.</span></div>
-          <div>
-            <div className="agentic-progress-label"><span>Journey progress</span><span>{String(activeIndex + 1).padStart(2, '0')} / {String(AGENTIC_STEPS.length).padStart(2, '0')}</span></div>
-            <div className="agentic-progress-dots" role="group" aria-label="Choose workflow phase">
-              {AGENTIC_STEPS.map((step, index) => <button key={step.title} type="button" className={index === activeIndex ? 'is-active' : ''} aria-label={`Show phase ${index + 1}: ${step.title}`} aria-current={index === activeIndex ? 'step' : undefined} onClick={() => { setActiveIndex(index); setIsPaused(true) }} />)}
-            </div>
-          </div>
-          <div className="agentic-controls"><button className="agentic-control-button" type="button" onClick={() => move(-1)} aria-label="Previous phase"><ChevronLeft size={15} />Previous</button><button className="agentic-control-button" type="button" onClick={() => setIsPaused(paused => !paused)}>{isPaused ? <Play size={14} /> : <Pause size={14} />}{isPaused ? 'Play story' : 'Pause'}</button><button className="agentic-control-button" type="button" onClick={() => move(1)} aria-label="Next phase">Next<ChevronRight size={15} /></button></div>
-        </aside>
-      </div>
+        <div className="agentic-controls">
+          <button className="agentic-control-button" type="button" onClick={() => move(-1)} aria-label="Previous phase"><ChevronLeft size={15} />Previous</button>
+          <button className="agentic-control-button" type="button" onClick={() => setIsPaused(paused => !paused)}>{isPaused ? <Play size={14} /> : <Pause size={14} />}{isPaused ? 'Play story' : 'Pause story'}</button>
+          <button className="agentic-control-button" type="button" onClick={() => move(1)} aria-label="Next phase">Next<ChevronRight size={15} /></button>
+        </div>
+        <div className="agentic-progress-label"><span>Journey phase</span><span>{String(activeIndex + 1).padStart(2, '0')} / {String(AGENTIC_STEPS.length).padStart(2, '0')}</span></div>
+      </div>}
+
       <div className="agentic-support" aria-label="Connected TrainerSync workspaces">
         {[
           { icon: UserCheck, label: 'Client + trainer portals' },
@@ -1696,7 +1754,6 @@ function AgenticJourney() {
     </section>
   )
 }
-
 
 // ─── Integration logos ────────────────────────────────────────
 
