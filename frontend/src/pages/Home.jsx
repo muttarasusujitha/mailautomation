@@ -264,7 +264,7 @@ const CSS = `
   .hero-scene { position:relative; width:100%; height:clamp(620px,74vh,780px); min-height:clamp(620px,74vh,780px); perspective:1500px; isolation:isolate; overflow:visible; }
   .hero-person { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; object-position:61% center; border-radius:34px; box-shadow:0 30px 75px rgba(30,64,175,.2); }
   .hero-scene::after { content:''; position:absolute; inset:0; z-index:1; border-radius:34px; pointer-events:none; background:linear-gradient(90deg,rgba(245,249,255,.94) 0%,rgba(245,249,255,.44) 38%,rgba(37,99,235,.04) 76%),linear-gradient(0deg,rgba(29,78,216,.13),transparent 45%); }
-  .hero-image-panel { position:absolute; z-index:2; left:4%; top:26%; width:84%; height:66%; min-height:0; padding:17px 19px; border:2px solid rgba(255,255,255,.96); border-radius:25px; background:rgba(255,255,255,.98); box-shadow:0 24px 58px rgba(30,64,175,.2),0 0 0 1px rgba(37,99,235,.13),inset 0 1px 0 #fff; backdrop-filter:blur(8px); transform-style:preserve-3d; animation:dashboardDrift 8s ease-in-out infinite; }
+  .hero-image-panel { position:absolute; z-index:2; left:2%; top:26%; width:92%; height:72%; min-height:0; padding:17px 19px; border:2px solid rgba(255,255,255,.96); border-radius:25px; background:rgba(255,255,255,.98); box-shadow:0 24px 58px rgba(30,64,175,.2),0 0 0 1px rgba(37,99,235,.13),inset 0 1px 0 #fff; backdrop-filter:blur(8px); transform-style:preserve-3d; animation:dashboardDrift 8s ease-in-out infinite; }
   .hero-floating-match { position:absolute; z-index:4; left:2%; right:auto; top:4%; display:grid; gap:5px; width:204px; padding:15px 16px; border:1px solid rgba(255,255,255,.98); border-radius:18px; color:#16233A; background:rgba(255,255,255,.98); box-shadow:0 14px 34px rgba(30,64,175,.16); backdrop-filter:blur(8px); transform:translateZ(82px) rotateY(-4deg); animation:floatUp 5.2s ease-in-out infinite; }
   .hero-floating-match-label { display:flex; align-items:center; gap:7px; color:#2563EB; font-size:9px; font-weight:800; text-transform:uppercase; letter-spacing:.07em; }
   .hero-floating-match strong { font-size:13px; line-height:1.3; }
@@ -1183,7 +1183,7 @@ const CSS = `
     .hero-grid { grid-template-columns: 1fr; }
     .hero-image-panel { min-height: 0; }
     .hero-scene { height: 620px; min-height: 620px; }
-    .hero-image-panel { left:6%; top:24%; width:88%; height:66%; }
+    .hero-image-panel { left:4%; top:24%; width:92%; height:70%; }
     .workflow-grid { min-width: 1120px; gap: 30px; padding-inline: 24px; }
     .workflow-card { padding-inline: 11px; }
     .workflow-step-state { padding-inline: 9px; font-size: 10px; }
