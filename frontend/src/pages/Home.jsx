@@ -642,6 +642,37 @@ const CSS = `
     .story-copy { max-width:none; }
   }
   @media(max-width:480px) { .product-story, .product-story:nth-child(even) { padding:28px 22px; border-radius:23px; } .story-visual { padding:15px; } }
+  .feature-tour { width:min(1000px,100%); margin:0 auto 24px; padding:18px; gap:16px; border-width:1.5px; border-radius:20px; }
+  .feature-tour-nav { gap:6px; }
+  .feature-tour-nav h3 { font-size:clamp(21px,2.2vw,27px); }
+  .feature-tour-preview { min-height:260px; padding:15px; border-width:1.5px; border-radius:17px; }
+  .feature-tour-preview-head { margin-bottom:14px; }
+  .feature-tour-preview-title i { width:36px; height:36px; }
+  .feature-tour-records { gap:7px; }
+  .feature-tour-record { min-height:42px; padding:6px 9px; border-radius:10px; }
+  .feature-tour-record-icon { width:25px; height:25px; border-radius:8px; }
+  .feature-tour-progress { margin-top:14px; }
+  .product-stories { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:18px; max-width:1280px; margin:0 auto; }
+  .product-story { display:flex; flex-direction:column; gap:10px; min-height:0; height:auto; padding:20px; border-width:2px; border-radius:19px; }
+  .product-story:nth-child(even) .story-copy,.product-story:nth-child(even) .story-visual { order:initial; }
+  .product-story::before { left:20px; width:46px; height:5px; }
+  .story-eyebrow { margin-bottom:8px; }
+  .story-eyebrow b { width:25px; height:25px; border-radius:8px; }
+  .story-copy h3 { margin-bottom:7px; font-size:clamp(17px,1.45vw,21px); }
+  .story-solution-label { margin:0 0 3px; color:var(--story-color); font-size:9px; font-weight:850; letter-spacing:.1em; text-transform:uppercase; }
+  .story-copy > p { -webkit-line-clamp:3; margin-bottom:7px; font-size:11px; }
+  .story-points { gap:5px; }
+  .story-points li { font-size:10px; }
+  .story-points svg { width:12px; height:12px; }
+  .story-visual { margin-top:0; padding:9px; border-width:1px; border-radius:14px; }
+  .story-window-head { min-height:36px; padding-inline:9px; }
+  .story-data-row { min-height:31px; }
+  .story-data-icon { width:21px; height:21px; border-radius:7px; }
+  .story-data-main { gap:7px; }
+  .story-window-body { padding:2px 8px 5px; }
+  .story-bottom-note { margin-top:5px; font-size:7px; }
+  @media(max-width:900px) { .product-stories { grid-template-columns:1fr; max-width:720px; } .product-story { padding:22px; } .story-copy h3 { font-size:21px; } .feature-tour-preview { min-height:260px; } }
+  @media(max-width:620px) { .feature-tour { padding:16px; border-radius:18px; } .feature-tour-preview { min-height:240px; padding:13px; } .product-story { padding:18px; } }
 
   /* Workflow command center */
   .workflow-shell {
@@ -1485,6 +1516,7 @@ function ProductStory({ story }) {
       <div className="story-copy">
         <div className="story-eyebrow"><b>{story.number}</b>{story.eyebrow}</div>
         <h3>{story.title}</h3>
+        <div className="story-solution-label">How TrainerSync helps</div>
         <p>{story.desc}</p>
         <ul className="story-points">
           {story.points.map((point) => <li key={point}><CheckCircle size={15} />{point}</li>)}
