@@ -2,7 +2,7 @@
 // Professional SaaS Operations Home Page
 // Uses: lucide-react, react-router-dom, inline styles only (Tailwind-free for portability)
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, Fragment } from 'react'
 import PropTypes from 'prop-types'
 import { useNavigate } from 'react-router-dom'
 import BrandMark from '../components/BrandMark'
@@ -13,7 +13,9 @@ import {
   Inbox, FileText, UserCheck, PhoneCall,
   Layers,
   MailCheck,
-  LayoutDashboard
+  LayoutDashboard, Users, User, Workflow, BookOpen, ClipboardCheck,
+  Plane, Receipt, ChevronLeft, ChevronRight, ShieldCheck,
+  Mail, MessageCircle, Bus, Car
 } from 'lucide-react'
 
 // ─── Design Tokens ───────────────────────────────────────────
@@ -514,6 +516,87 @@ const CSS = `
   @media(max-width:800px) { .feature-tour { grid-template-columns:1fr; } .feature-tour-nav { grid-template-columns:repeat(2,minmax(0,1fr)); } .feature-tour-kicker,.feature-tour-nav h3,.feature-tour-nav p,.feature-tour-controls { grid-column:1/-1; } .feature-tour-preview { min-height:340px; } }
   @media(max-width:480px) { .feature-tour { padding:19px; border-radius:23px; } .feature-tour-nav { grid-template-columns:1fr; } .feature-tour-tab { padding:8px 10px; } .feature-tour-preview { min-height:330px; padding:18px; } .feature-tour-record { padding:10px; } .feature-tour-record-copy small { font-size:9px; } .feature-tour-record-status { padding:5px 7px; font-size:8px; } }
   @media(prefers-reduced-motion: reduce) { .feature-tour-preview,.feature-tour-record,.feature-tour-progress span { animation:none; } .feature-tour-preview { transform:none; } }
+  .agentic-journey { position:relative; margin-top:52px; padding:clamp(24px,4vw,54px); overflow:hidden; border:2px solid #BFDBFE; border-radius:32px; background:radial-gradient(ellipse at 82% 10%,rgba(191,219,254,.46),transparent 40%),linear-gradient(145deg,#fff 18%,#F1F7FF 100%); box-shadow:0 24px 64px rgba(37,99,235,.1),inset 0 1px 0 #fff; }
+  .agentic-journey::before { content:''; position:absolute; top:0; left:42px; width:118px; height:8px; border-radius:0 0 999px 999px; background:#2563EB; }
+  .agentic-journey-head { position:relative; display:flex; align-items:flex-end; justify-content:space-between; gap:24px; margin-bottom:28px; }
+  .agentic-journey-kicker { display:flex; align-items:center; gap:8px; color:#2563EB; font-size:11px; font-weight:850; letter-spacing:.12em; text-transform:uppercase; }
+  .agentic-journey-head h3 { margin:10px 0 8px; color:#0F172A; font-size:clamp(26px,3.4vw,42px); line-height:1.08; letter-spacing:-.045em; }
+  .agentic-journey-head p { max-width:690px; margin:0; color:#52627A; font-size:14px; line-height:1.65; }
+  .agentic-orchestrator-tag { display:inline-flex; flex:0 0 auto; align-items:center; gap:9px; padding:11px 14px; border:1px solid #BFDBFE; border-radius:999px; background:rgba(255,255,255,.88); color:#1D4ED8; font-size:11px; font-weight:800; box-shadow:0 6px 18px rgba(37,99,235,.08); }
+  .agentic-orchestrator-tag i { display:grid; place-items:center; width:31px; height:31px; border-radius:10px; background:#EFF6FF; font-style:normal; }
+  .agentic-network { position:relative; margin:4px 0 24px; padding:18px 18px 20px; border:1px solid #D5E6FF; border-radius:22px; background:rgba(255,255,255,.72); }
+  .agentic-network-hub { position:relative; z-index:1; display:flex; align-items:center; justify-content:center; gap:9px; width:max-content; max-width:100%; min-height:42px; margin:0 auto; padding:8px 15px; border:1.5px solid #93C5FD; border-radius:999px; background:#EFF6FF; color:#1D4ED8; font-size:11px; font-weight:850; box-shadow:0 7px 18px rgba(37,99,235,.1); }
+  .agentic-network-hub svg { flex:0 0 auto; }
+  .agentic-network-hub::after { content:''; position:absolute; top:100%; left:50%; width:2px; height:18px; background:#93C5FD; }
+  .agentic-network-rows { display:grid; gap:20px; margin-top:18px; }
+  .agentic-network-row { position:relative; display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:9px; padding-top:12px; }
+  .agentic-network-row::before { content:''; position:absolute; top:0; left:10%; right:10%; height:2px; background:#BFDBFE; }
+  .agentic-network-row:first-child::after { content:''; position:absolute; top:100%; left:50%; width:2px; height:20px; background:#93C5FD; }
+  .agentic-network-agent { position:relative; display:flex; align-items:center; gap:8px; min-width:0; min-height:44px; padding:9px 10px; border:1px solid #DCEBFF; border-radius:12px; background:rgba(255,255,255,.96); color:#334155; font-size:10px; font-weight:750; line-height:1.25; box-shadow:0 4px 12px rgba(30,64,175,.045); }
+  .agentic-network-agent::before { content:''; position:absolute; top:-10px; left:50%; width:1.5px; height:10px; background:#93C5FD; }
+  .agentic-network-agent svg { flex:0 0 auto; color:#2563EB; }
+  .agentic-network-note { margin:12px 0 0; color:#718096; text-align:center; font-size:10px; line-height:1.5; }
+  .agentic-storyboard { display:grid; grid-template-columns:minmax(0,1.25fr) minmax(250px,.75fr); gap:24px; align-items:stretch; }
+  .agentic-scene { position:relative; display:flex; flex-direction:column; justify-content:space-between; min-height:355px; padding:clamp(22px,3vw,38px); overflow:hidden; border:2px solid #D5E6FF; border-radius:24px; background:linear-gradient(145deg,rgba(255,255,255,.96),rgba(244,249,255,.94)); box-shadow:0 18px 42px rgba(30,64,175,.08); animation:agenticSceneIn .55s cubic-bezier(.2,.8,.2,1) both; }
+  @keyframes agenticSceneIn { from { opacity:0; transform:translateY(12px) scale(.992); } to { opacity:1; transform:translateY(0) scale(1); } }
+  .agentic-scene::after { content:''; position:absolute; top:0; bottom:0; left:0; width:5px; background:linear-gradient(#60A5FA,#2563EB); }
+  .agentic-scene-top { display:flex; justify-content:space-between; align-items:center; gap:12px; }
+  .agentic-stage-label { color:#1D4ED8; font-size:10px; font-weight:850; letter-spacing:.12em; text-transform:uppercase; }
+  .agentic-stage-result { display:inline-flex; align-items:center; gap:6px; padding:7px 10px; border-radius:999px; background:#EAFBF3; color:#087443; font-size:10px; font-weight:800; }
+  .agentic-scene-content { display:grid; grid-template-columns:92px minmax(0,1fr); align-items:center; gap:22px; margin:26px 0; }
+  .agentic-scene-icon { position:relative; display:grid; place-items:center; width:82px; height:82px; border:2px solid #BFDBFE; border-radius:24px; background:linear-gradient(145deg,#fff,#EAF3FF); color:#2563EB; box-shadow:0 13px 30px rgba(37,99,235,.13); animation:agenticIconArrive .7s cubic-bezier(.2,.8,.2,1) both; }
+  .agentic-scene-icon::before { content:''; position:absolute; inset:-8px; border:1px solid rgba(59,130,246,.25); border-radius:29px; animation:agenticOrbit 3.6s ease-in-out infinite; }
+  @keyframes agenticIconArrive { from { opacity:0; transform:scale(.78) rotate(-8deg); } to { opacity:1; transform:scale(1) rotate(0); } }
+  @keyframes agenticOrbit { 0%,100% { transform:scale(.96); opacity:.42; } 50% { transform:scale(1.06); opacity:.9; } }
+  .agentic-scene-content h4 { margin:0 0 9px; color:#0F172A; font-size:clamp(21px,2.4vw,30px); line-height:1.12; letter-spacing:-.035em; }
+  .agentic-scene-content p { max-width:620px; margin:0; color:#52627A; font-size:13px; line-height:1.65; }
+  .agentic-scene-flow { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+  .agentic-flow-chip { display:inline-flex; align-items:center; gap:7px; min-height:36px; padding:8px 11px; border:1px solid #DCEBFF; border-radius:12px; background:#fff; color:#334155; font-size:10px; font-weight:750; box-shadow:0 5px 14px rgba(30,64,175,.05); animation:agenticChipIn .42s ease both; }
+  .agentic-flow-chip:nth-child(2) { animation-delay:.08s; } .agentic-flow-chip:nth-child(3) { animation-delay:.16s; }
+  .agentic-flow-chip svg { color:#2563EB; }
+  @keyframes agenticChipIn { from { opacity:0; transform:translateY(6px); } to { opacity:1; transform:translateY(0); } }
+  .agentic-flow-arrow { display:grid; place-items:center; color:#60A5FA; }
+  .agentic-route { display:grid; grid-template-columns:minmax(112px,.72fr) minmax(120px,1fr) minmax(112px,.72fr); align-items:center; gap:12px; margin-top:19px; padding:12px 13px; border:1px solid #DCEBFF; border-radius:15px; background:rgba(255,255,255,.86); }
+  .agentic-route-party { display:grid; gap:4px; min-width:0; }
+  .agentic-route-party small { color:#8292AA; font-size:8px; font-weight:850; letter-spacing:.1em; text-transform:uppercase; }
+  .agentic-route-party strong { overflow:hidden; color:#26364D; font-size:10px; text-overflow:ellipsis; white-space:nowrap; }
+  .agentic-route-center { display:grid; justify-items:center; gap:6px; min-width:0; }
+  .agentic-route-channel { display:inline-flex; align-items:center; gap:5px; color:#1D4ED8; font-size:9px; font-weight:850; white-space:nowrap; }
+  .agentic-route-track { position:relative; display:flex; align-items:center; width:100%; height:12px; }
+  .agentic-route-track::before { content:''; width:100%; height:2px; border-radius:99px; background:#BFDBFE; }
+  .agentic-route-track i { position:absolute; left:0; display:grid; place-items:center; width:19px; height:19px; border:1px solid #BFDBFE; border-radius:7px; background:#fff; color:#2563EB; box-shadow:0 3px 8px rgba(37,99,235,.12); animation:agenticDispatch 2.1s ease-in-out infinite; }
+  @keyframes agenticDispatch { 0% { left:0; opacity:.65; } 55% { opacity:1; } 100% { left:calc(100% - 19px); opacity:.75; } }
+  .agentic-route-status { grid-column:1/-1; margin-top:1px; color:#64748B; text-align:center; font-size:9px; font-weight:700; }
+  .agentic-scene.is-paused .agentic-route-track i { animation-play-state:paused; }
+  .agentic-scene-progress { height:4px; overflow:hidden; margin-top:18px; border-radius:99px; background:#E5EDF8; }
+  .agentic-scene-progress span { display:block; width:100%; height:100%; border-radius:inherit; background:linear-gradient(90deg,#60A5FA,#2563EB); transform:scaleX(0); transform-origin:left; animation:agenticSceneProgress 5.2s linear both; }
+  @keyframes agenticSceneProgress { to { transform:scaleX(1); } }
+  .agentic-scene.is-paused .agentic-scene-progress span { animation-play-state:paused; }
+  .agentic-side { display:flex; flex-direction:column; justify-content:space-between; gap:18px; padding:22px; border:1px solid #D5E6FF; border-radius:22px; background:rgba(255,255,255,.76); }
+  .agentic-agent-label { display:grid; gap:8px; }
+  .agentic-agent-label small { color:#7B8BA4; font-size:9px; font-weight:850; letter-spacing:.12em; text-transform:uppercase; }
+  .agentic-agent-name { display:flex; align-items:center; gap:9px; color:#1E293B; font-size:13px; font-weight:800; }
+  .agentic-agent-name svg { color:#2563EB; }
+  .agentic-agent-label p { margin:0; color:#64748B; font-size:11px; line-height:1.55; }
+  .agentic-crosscut { display:flex; align-items:center; gap:8px; padding:10px 11px; border:1px solid #DCEBFF; border-radius:12px; background:#F8FBFF; color:#475569; font-size:10px; line-height:1.45; }
+  .agentic-crosscut svg { flex:0 0 auto; color:#2563EB; }
+  .agentic-progress-label { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:9px; color:#52627A; font-size:10px; font-weight:750; }
+  .agentic-progress-dots { display:flex; align-items:center; gap:6px; }
+  .agentic-progress-dots button { width:9px; height:9px; padding:0; border:0; border-radius:99px; background:#CBD5E1; cursor:pointer; transition:width .22s ease,background .22s ease,box-shadow .22s ease; }
+  .agentic-progress-dots button.is-active { width:26px; background:#2563EB; box-shadow:0 0 0 4px #DBEAFE; }
+  .agentic-controls { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+  .agentic-control-button { display:inline-flex; align-items:center; justify-content:center; gap:7px; min-height:38px; padding:8px 12px; border:1px solid #BFDBFE; border-radius:11px; background:#fff; color:#1D4ED8; font:inherit; font-size:11px; font-weight:800; cursor:pointer; transition:background .18s ease,transform .18s ease; }
+  .agentic-control-button:hover { background:#EFF6FF; transform:translateY(-1px); }
+  .agentic-control-button:focus-visible,.agentic-progress-dots button:focus-visible { outline:3px solid #93C5FD; outline-offset:3px; }
+  .agentic-controls span { color:#64748B; font-size:10px; font-weight:750; }
+  .agentic-support { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:10px; margin-top:18px; }
+  .agentic-support-item { display:flex; align-items:center; gap:8px; min-width:0; padding:11px 12px; border:1px solid #DCEBFF; border-radius:13px; background:rgba(255,255,255,.78); color:#475569; font-size:10px; font-weight:750; }
+  .agentic-support-item svg { flex:0 0 auto; color:#2563EB; }
+  @media(max-width:800px) { .agentic-journey-head { align-items:flex-start; flex-direction:column; } .agentic-storyboard { grid-template-columns:1fr; } .agentic-scene { min-height:320px; } .agentic-side { gap:16px; } .agentic-network-row { grid-template-columns:repeat(2,minmax(0,1fr)); } .agentic-network-row::before,.agentic-network-row:first-child::after,.agentic-network-hub::after,.agentic-network-agent::before { display:none; } .agentic-network-rows { gap:9px; margin-top:12px; } .agentic-network-row { padding-top:0; } }
+  @media(max-width:800px) { .agentic-support { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+  @media(max-width:480px) { .agentic-journey { padding:23px 17px; border-radius:24px; } .agentic-scene { min-height:335px; padding:22px 18px; } .agentic-scene-content { grid-template-columns:64px minmax(0,1fr); gap:15px; margin:22px 0; } .agentic-scene-icon { width:60px; height:60px; border-radius:18px; } .agentic-scene-icon svg { width:27px; height:27px; } .agentic-scene-icon::before { inset:-6px; border-radius:23px; } .agentic-flow-chip { font-size:9px; } .agentic-progress-dots { gap:5px; } .agentic-progress-dots button { width:7px; height:7px; } .agentic-progress-dots button.is-active { width:19px; } .agentic-support { grid-template-columns:1fr; } }
+  @media(max-width:480px) { .agentic-route { grid-template-columns:minmax(70px,.7fr) minmax(68px,1fr) minmax(70px,.7fr); gap:7px; padding:10px 8px; } .agentic-route-party strong { font-size:9px; } .agentic-route-channel { font-size:8px; } .agentic-route-status { font-size:8px; } }
+  @media(prefers-reduced-motion: reduce) { .agentic-scene,.agentic-scene-icon,.agentic-scene-icon::before,.agentic-flow-chip,.agentic-scene-progress span,.agentic-route-track i { animation:none !important; } .agentic-control-button,.agentic-progress-dots button { transition:none; } }
   .story-copy { max-width:560px; }
   .story-eyebrow { margin-bottom:18px; font-size:11px; }
   .story-copy h3 { margin-bottom:14px; font-size:clamp(25px,3vw,38px); line-height:1.13; }
@@ -1485,6 +1568,135 @@ function FeatureTour({ stories }) {
   )
 }
 
+const AGENTIC_STEPS = [
+  { phase: 'CLIENT REQUEST', title: 'A client request arrives', description: 'Email or portal details become a separate requirement, routed as proposal or confirmed work from the information provided.', icon: Inbox, result: 'Requirement created', agent: 'Client Requirement Agent', owner: 'Automation organizes the request; staff can correct extracted details and verify its route.', chips: [{ icon: User, label: 'Client request' }, { icon: Inbox, label: 'Requirement parsed' }, { icon: MailCheck, label: 'Eligible auto-ack' }], route: { from: 'Client', to: 'TrainerSync team', channel: 'Gmail / client portal', icon: Mail, status: 'Inbound request linked to its requirement' }, response: { from: 'TrainerSync team', to: 'Client', channel: 'Gmail auto-ack', icon: Mail, status: 'Acknowledgement sent only when eligible; send status tracked' } },
+  { phase: 'CLIENT LEAD SEARCH', title: 'Public search finds client requirement leads', description: 'Search public LinkedIn results for training requirement posts, then verify the source and decide whether to add a lead.', icon: Search, result: 'Lead ready for review', agent: 'Client Requirement Agent', owner: 'Staff verifies public leads; the system does not send LinkedIn messages.', chips: [{ icon: Search, label: 'LinkedIn search' }, { icon: FileText, label: 'Requirement post' }, { icon: UserCheck, label: 'Staff verifies' }], route: { from: 'Public LinkedIn', to: 'Staff review', channel: 'Search result', icon: Search, status: 'Lead saved for review; no LinkedIn message sent' } },
+  { phase: 'TRAINER SOURCING', title: 'Resume and public sources find trainers', description: 'Parse uploaded resumes and search public LinkedIn or Naukri profiles; authorized Resdex exports can be imported for review.', icon: Users, result: 'Trainer sources organized', agent: 'Resume Evidence Agent', owner: 'Parsed details and public-source matches stay reviewable before staff uses them.', chips: [{ icon: FileText, label: 'Resume evidence' }, { icon: Search, label: 'LinkedIn + Naukri' }, { icon: Inbox, label: 'Resdex import' }], route: { from: 'Resume / public source', to: 'Trainer profile review', channel: 'Profile evidence', icon: FileText, status: 'Extracted fields can be corrected before saving' } },
+  { phase: 'MATCHING', title: 'Suitable trainers are ranked', description: 'Skills, experience, rate and availability help rank eligible profiles against this requirement.', icon: Search, result: 'Matches ranked', agent: 'Trainer Matching Agent', owner: 'Matching assists the team; staff checks the evidence and fit.', chips: [{ icon: Search, label: 'Requirement criteria' }, { icon: Users, label: 'Trainer profiles' }, { icon: ShieldCheck, label: 'Ranked for review' }] },
+  { phase: 'STAFF SHORTLIST', title: 'A person chooses whom to shortlist', description: 'The team reviews the ranked trainers and saves its shortlist for this requirement.', icon: UserCheck, result: 'Staff shortlisted', agent: 'Trainer Matching Agent', owner: 'A staff member makes the shortlist decision.', chips: [{ icon: Users, label: 'Trainer profiles' }, { icon: UserCheck, label: 'Staff selects' }, { icon: ShieldCheck, label: 'Shortlist saved' }] },
+  { phase: 'OUTREACH + REPLIES', title: 'Trainer outreach is sent; replies return to the team', description: 'Ollama can draft a requirement-aware email. The trainer receives the message and replies; the thread records the actual send and reply states.', icon: Send, result: 'Message status tracked', agent: 'Outreach Agent', owner: 'Drafting is not sending. Delivery status comes from the configured email or WhatsApp provider.', chips: [{ icon: FileText, label: 'Ollama draft' }, { icon: Send, label: 'Team sends email' }, { icon: Reply, label: 'Trainer replies' }], route: { from: 'Operations team', to: 'Trainer', channel: 'Gmail', icon: Mail, status: 'Email sent / failed status recorded' }, response: { from: 'Trainer', to: 'Operations team', channel: 'Gmail reply', icon: Reply, status: 'Interest, availability or decline linked to the trainer thread' } },
+  { phase: 'CLIENT DECISION + INTERVIEW', title: 'The client chooses; interview steps follow', description: 'The team shares reviewed trainer profiles with the client. The client chooses a slot, then interview details and outcomes stay linked to the decision.', icon: Calendar, result: 'Interview status tracked', agent: 'Interview Scheduling Agent', owner: 'The client decides; Meet, calendar alarms, WhatsApp reminders and assistant joining depend on configured integrations.', chips: [{ icon: User, label: 'Client reviews' }, { icon: UserCheck, label: 'Client selects' }, { icon: Calendar, label: 'Meet + reminders' }], route: { from: 'TrainerSync team', to: 'Client', channel: 'Email / client portal', icon: Mail, status: 'Reviewed trainer profiles and available slots shared' }, response: { from: 'Client', to: 'TrainerSync team', channel: 'Client decision', icon: UserCheck, status: 'Selection and chosen interview slot recorded' } },
+  { phase: 'TOC + CURRICULUM', title: 'A curriculum-based ToC is prepared and checked', description: 'Ollama-assisted generation can use stored domain knowledge; quality checks validate coverage and duration, with fallback content when needed.', icon: BookOpen, result: 'ToC ready for review', agent: 'Curriculum Quality Agent', owner: 'Generated content is reviewed; dates and schedule details come from application data.', chips: [{ icon: BookOpen, label: 'Knowledge + ToC' }, { icon: ShieldCheck, label: 'Quality validation' }, { icon: UserCheck, label: 'Staff review' }] },
+  { phase: 'LAB + COMMERCIAL', title: 'Lab and training costs are calculated', description: 'The lab estimate uses resource and pricing inputs; commercial analysis applies the training pricing rules for the requirement.', icon: FileText, result: 'Estimates ready', agent: 'Commercial Agent', owner: 'Formula-based figures and missing inputs are available for staff review.', chips: [{ icon: Search, label: 'Resource plan' }, { icon: FileText, label: 'Lab cost sheet' }, { icon: ShieldCheck, label: 'Commercial review' }] },
+  { phase: 'PURCHASE ORDERS', title: 'PO documents are reviewed and sent to the trainer', description: 'The client PO is checked against its source; the team prepares a named trainer PO PDF, then tracks the Gmail send result.', icon: FileText, result: 'PO workflow tracked', agent: 'Payment Control Agent', owner: 'Source values need staff review; PDF creation, approval and email delivery have separate states.', chips: [{ icon: Search, label: 'Client PO review' }, { icon: FileText, label: 'Trainer_PO_REQ-2048.pdf' }, { icon: Mail, label: 'Gmail to trainer' }], route: { from: 'Finance team', to: 'Trainer', channel: 'Gmail · Trainer_PO_REQ-2048.pdf', icon: Mail, status: 'Email send result recorded; verify delivery separately' }, response: { from: 'Client', to: 'Finance team', channel: 'Client PO document', icon: FileText, status: 'Received PO stays linked for verification and approval' } },
+  { phase: 'OFFLINE TRAVEL + GROUP', title: 'Approved travel is booked externally and shared', description: 'When the client authorizes travel and finance approves it, a booking agent records the external itinerary. If requested and configured, the team shares it in the client–trainer–delivery WhatsApp group.', icon: Plane, result: 'Travel and sharing tracked', agent: 'Travel Logistics Agent', owner: 'Live ticket purchase is disabled. Flight, bus and car arrangements are recorded after an external human booking; WhatsApp group creation depends on Meta access and client request.', chips: [{ icon: Plane, label: 'Flight option' }, { icon: Bus, label: 'Bus option' }, { icon: Car, label: 'Car transfer' }, { icon: MessageCircle, label: 'WhatsApp group' }], route: { from: 'Booking agent', to: 'Client · Trainer · Team', channel: 'WhatsApp group', icon: MessageCircle, status: 'Share booking details after external booking; group requires authorization + Meta setup' } },
+  { phase: 'LMS + ASSESSMENTS', title: 'Study materials and student results stay together', description: 'LMS staff organize documents and attempts; Ollama can suggest marks from readable submissions, then a trainer reviews and records final scores.', icon: ClipboardCheck, result: 'Grades reviewable', agent: 'Curriculum Quality Agent', owner: 'AI scores are provisional until trainer review; records retain attempt and grade history.', chips: [{ icon: BookOpen, label: 'Study materials' }, { icon: ClipboardCheck, label: 'Student answers' }, { icon: UserCheck, label: 'Trainer grades' }], route: { from: 'Learner / LMS team', to: 'Trainer', channel: 'Assessment workspace', icon: ClipboardCheck, status: 'Answers and provisional marks; trainer records final grade' } },
+  { phase: 'INVOICE + DELIVERY', title: 'A named invoice is emailed to the client', description: 'The team creates an invoice PDF tied to the requirement, sends it to the client, and tracks send status separately from delivery or receipt confirmation.', icon: Receipt, result: 'Finance status recorded', agent: 'Payment Control Agent', owner: 'Invoice creation, approval, email send and delivery outcome are distinct states.', chips: [{ icon: FileText, label: 'Invoice_REQ-2048.pdf' }, { icon: Mail, label: 'Gmail to client' }, { icon: MailCheck, label: 'Send / delivery status' }], route: { from: 'Finance team', to: 'Client', channel: 'Gmail · Invoice_REQ-2048.pdf', icon: Mail, status: 'Send result tracked; email delivery/receipt is a separate outcome' }, response: { from: 'Client', to: 'Finance team', channel: 'Client reply / receipt', icon: Reply, status: 'Receipt or reply shown only when the mailbox/provider reports it' } },
+]
+
+const AGENT_ROSTER = [
+  { name: 'Client Requirement Agent', icon: Inbox },
+  { name: 'Trainer Matching Agent', icon: Users },
+  { name: 'Outreach Agent', icon: Send },
+  { name: 'Commercial Agent', icon: FileText },
+  { name: 'Interview Scheduling Agent', icon: Calendar },
+  { name: 'Exception Review Agent', icon: ShieldCheck },
+  { name: 'Curriculum Quality Agent', icon: BookOpen },
+  { name: 'Resume Evidence Agent', icon: Search },
+  { name: 'Travel Logistics Agent', icon: Plane },
+  { name: 'Payment Control Agent', icon: Receipt },
+]
+
+function CommunicationPath({ route }) {
+  const RouteIcon = route.icon
+  return (
+    <div className="agentic-route" aria-label={`${route.from} to ${route.to} via ${route.channel}`}>
+      <div className="agentic-route-party"><small>FROM</small><strong>{route.from}</strong></div>
+      <div className="agentic-route-center">
+        <span className="agentic-route-channel"><RouteIcon size={13} />{route.channel}</span>
+        <span className="agentic-route-track" aria-hidden="true"><i><Send size={11} /></i></span>
+      </div>
+      <div className="agentic-route-party"><small>TO</small><strong>{route.to}</strong></div>
+      <div className="agentic-route-status">{route.status}</div>
+    </div>
+  )
+}
+
+function AgenticJourney() {
+  const [activeIndex, setActiveIndex] = useState(0)
+  const [isPaused, setIsPaused] = useState(false)
+  const activeStep = AGENTIC_STEPS[activeIndex]
+  const StepIcon = activeStep.icon
+
+  useEffect(() => {
+    if (isPaused || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return undefined
+    const timer = window.setInterval(() => setActiveIndex(index => (index + 1) % AGENTIC_STEPS.length), 5200)
+    return () => window.clearInterval(timer)
+  }, [isPaused])
+
+  const move = (direction) => {
+    setActiveIndex(index => (index + direction + AGENTIC_STEPS.length) % AGENTIC_STEPS.length)
+    setIsPaused(true)
+  }
+
+  return (
+    <section className="agentic-journey" aria-labelledby="agentic-journey-title">
+      <div className="agentic-journey-head">
+        <div>
+          <div className="agentic-journey-kicker"><Workflow size={15} /> Agentic workflow</div>
+          <h3 id="agentic-journey-title">One request. Followed all the way through.</h3>
+          <p>The workflow orchestrator connects specialist agents, application steps and human decisions. Watch one requirement move from intake to delivery and finance.</p>
+        </div>
+        <div className="agentic-orchestrator-tag"><i><Workflow size={17} /></i>Workflow orchestrator</div>
+      </div>
+
+      <div className="agentic-network" aria-label="Ten agent roles connected to the workflow orchestrator">
+        <div className="agentic-network-hub"><Workflow size={17} />Workflow orchestrator</div>
+        <div className="agentic-network-rows">
+          {[AGENT_ROSTER.slice(0, 5), AGENT_ROSTER.slice(5)].map((row, rowIndex) => (
+            <div className="agentic-network-row" key={`agent-row-${rowIndex}`}>
+              {row.map((agent) => <div className="agentic-network-agent" key={agent.name}><agent.icon size={15} />{agent.name}</div>)}
+            </div>
+          ))}
+        </div>
+        <p className="agentic-network-note">The orchestrator routes work to relevant specialists as needed; agents do not all run in a fixed sequence.</p>
+      </div>
+
+      <div className="agentic-storyboard">
+        <div className={`agentic-scene${isPaused ? ' is-paused' : ''}`} key={activeIndex} aria-live="polite">
+          <div className="agentic-scene-top">
+            <span className="agentic-stage-label">PHASE {String(activeIndex + 1).padStart(2, '0')} · {activeStep.phase} · REQ-2048</span>
+            <span className="agentic-stage-result"><CheckCircle size={13} />{activeStep.result}</span>
+          </div>
+          <div className="agentic-scene-content">
+            <div className="agentic-scene-icon"><StepIcon size={34} /></div>
+            <div><h4>{activeStep.title}</h4><p>{activeStep.description}</p></div>
+          </div>
+          <div className="agentic-scene-flow">
+            {activeStep.chips.map((chip, index) => {
+              const ChipIcon = chip.icon
+              return <Fragment key={chip.label}>{index > 0 && <span className="agentic-flow-arrow"><ArrowRight size={14} /></span>}<span className="agentic-flow-chip"><ChipIcon size={14} />{chip.label}</span></Fragment>
+            })}
+          </div>
+          {[activeStep.route, activeStep.response].filter(Boolean).map((route, index) => <CommunicationPath key={`${route.channel}-${index}`} route={route} />)}
+          <div className="agentic-scene-progress" aria-hidden="true"><span /></div>
+        </div>
+
+        <aside className="agentic-side" aria-label="Workflow agent and controls">
+          <div className="agentic-agent-label"><small>Specialist agent</small><div className="agentic-agent-name"><Sparkles size={15} />{activeStep.agent}</div><p>{activeStep.owner}</p></div>
+          <div className="agentic-crosscut"><ShieldCheck size={15} /><span><strong>Workflow Exception Review Agent</strong> monitors stalled or failed steps across the journey.</span></div>
+          <div>
+            <div className="agentic-progress-label"><span>Journey progress</span><span>{String(activeIndex + 1).padStart(2, '0')} / {String(AGENTIC_STEPS.length).padStart(2, '0')}</span></div>
+            <div className="agentic-progress-dots" role="group" aria-label="Choose workflow phase">
+              {AGENTIC_STEPS.map((step, index) => <button key={step.title} type="button" className={index === activeIndex ? 'is-active' : ''} aria-label={`Show phase ${index + 1}: ${step.title}`} aria-current={index === activeIndex ? 'step' : undefined} onClick={() => { setActiveIndex(index); setIsPaused(true) }} />)}
+            </div>
+          </div>
+          <div className="agentic-controls"><button className="agentic-control-button" type="button" onClick={() => move(-1)} aria-label="Previous phase"><ChevronLeft size={15} />Previous</button><button className="agentic-control-button" type="button" onClick={() => setIsPaused(paused => !paused)}>{isPaused ? <Play size={14} /> : <Pause size={14} />}{isPaused ? 'Play story' : 'Pause'}</button><button className="agentic-control-button" type="button" onClick={() => move(1)} aria-label="Next phase">Next<ChevronRight size={15} /></button></div>
+        </aside>
+      </div>
+      <div className="agentic-support" aria-label="Connected TrainerSync workspaces">
+        {[
+          { icon: UserCheck, label: 'Client + trainer portals' },
+          { icon: Users, label: 'Trainer applications + opportunities' },
+          { icon: PhoneCall, label: 'Voice assistant' },
+          { icon: MailCheck, label: 'WhatsApp groups + email logs' },
+          { icon: LayoutDashboard, label: 'Operations + analytics' },
+        ].map((item) => <div className="agentic-support-item" key={item.label}><item.icon size={15} />{item.label}</div>)}
+      </div>
+    </section>
+  )
+}
+
 
 // ─── Integration logos ────────────────────────────────────────
 
@@ -1746,6 +1958,7 @@ export default function Home({ user, onLogout }) {
           <div className="product-stories">
             {PRODUCT_STORIES.map((story) => <ProductStory key={story.number} story={story} />)}
           </div>
+          <AgenticJourney />
         </div>
       </section>
 
