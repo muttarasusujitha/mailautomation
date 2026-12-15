@@ -1888,51 +1888,54 @@ export default function Home({ user, onLogout }) {
             <div className="fade-up" style={{ animationDelay: '0s', marginBottom: 14 }}>
               <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, background: T.surface, border: `1px solid ${T.border}`, borderRadius: 100, padding: '5px 14px', boxShadow: T.shadow }}>
                 <div className="live-ping">
-                  <div style={{ width: 6, height: 6, borderRadius: '50%', background: T.green, position: 'relative', zIndex: 1, display: 'block' }} />
+                  <div style={{ width: 6, height: 6, borderRadius: '50%', background: T.brand, position: 'relative', zIndex: 1, display: 'block' }} />
                 </div>
                 <span style={{ fontSize: 12.5, fontWeight: 700, color: T.brandDark }}>
-                  Client requests · trainer matching · delivery operations
+                  THE ALL-IN-ONE AI TRAINING OPERATIONS PLATFORM
                 </span>
               </div>
             </div>
 
             {/* Headline */}
-            <h1 className="fade-up" style={{ animationDelay: '0.07s', fontSize: 'clamp(2.35rem, 4.8vw, 3.85rem)', fontWeight: 800, lineHeight: 1.02, letterSpacing: '-0.045em', color: '#0F172A', marginBottom: 18, maxWidth: 670 }}>
-              From client request<br />
-              <span style={{ color: T.brand, fontSize: '0.92em' }}>to training delivered.</span>
+            <h1 className="fade-up" style={{ animationDelay: '0.07s', fontSize: 'clamp(2.15rem, 4vw, 3.4rem)', fontWeight: 800, lineHeight: 1.04, letterSpacing: '-0.045em', color: '#0F172A', marginBottom: 16, maxWidth: 700 }}>
+              Everything Training Needs.<br />
+              <span style={{ color: T.brand }}>One Intelligent Platform.</span>
             </h1>
 
-            <p className="fade-up" style={{ animationDelay: '0.14s', fontSize: 16.5, color: '#475569', lineHeight: 1.65, marginBottom: 22, maxWidth: 560 }}>
-              TrainerSync turns client emails into separate, trackable requirements, then connects resume parsing, public trainer search, staff shortlisting, client replies, interviews, course assessments and finance in one workspace.
+            <p className="fade-up" style={{ animationDelay: '0.14s', fontSize: 15.5, color: '#475569', lineHeight: 1.58, marginBottom: 18, maxWidth: 610 }}>
+              From the first client enquiry to successful training delivery, TrainerSync connects people, automates workflows and simplifies complex training operations — all in one place.
             </p>
 
-            {/* Checklist */}
-            <ul className="fade-up" style={{ animationDelay: '0.18s', listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 20, paddingLeft: 0 }}>
+            {/* Platform capabilities */}
+            <ul className="fade-up" style={{ animationDelay: '0.18s', listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 15, paddingLeft: 0 }}>
               {[
-                { text: 'Parse client emails and keep a separate pipeline for every requirement', icon: Layers, color: '#EA580C' },
-                { text: 'Parse resumes, search public LinkedIn results and review ranked trainer matches', icon: Brain, color: '#2563EB' },
-                { text: 'Automate eligible client acknowledgements; use Ollama to draft trainer replies and ToCs', icon: Sparkles, color: '#3B82F6' },
-                { text: 'Coordinate client decisions, Meet links, calendar invites and WhatsApp reminders', icon: Calendar, color: '#3B82F6' },
-                { text: 'Manage LMS materials, student assessments, trainer grading and records', icon: FileText, color: '#059669' },
-                { text: 'Track PO, invoice and offline logistics; travel reservations remain sandbox-only', icon: FileText, color: '#059669' },
+                { title: 'AI-Powered Intelligence', text: 'Trainer discovery, resume parsing, skill matching and intelligent communication.', icon: Brain, color: '#2563EB' },
+                { title: 'End-to-End Automation', text: 'Client requests, trainer outreach, response tracking, approvals, interviews and scheduling.', icon: Workflow, color: '#38BDF8' },
+                { title: 'Complete Training Management', text: 'Learning management, assessments, trainer grading, attendance and training records.', icon: BookOpen, color: '#D946EF' },
+                { title: 'Business Operations', text: 'Client and trainer portals, travel coordination, purchase orders, invoices and financial tracking.', icon: Receipt, color: '#0EA5A4' },
               ].map((item) => (
-                <li key={item.text} style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                  <div style={{ width: 20, height: 20, borderRadius: 6, background: `${item.color}15`, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                    <item.icon size={11} color={item.color} />
+                <li key={item.title} style={{ display: 'flex', alignItems: 'flex-start', gap: 10 }}>
+                  <div style={{ width: 22, height: 22, marginTop: 1, borderRadius: 7, background: `${item.color}14`, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                    <item.icon size={13} color={item.color} />
                   </div>
-                  <span style={{ fontSize: 13, lineHeight: 1.4, color: '#334155', fontWeight: 500 }}>{item.text}</span>
+                  <span style={{ display: 'grid', gap: 2, fontSize: 12.5, lineHeight: 1.42, color: '#52627A' }}>
+                    <strong style={{ color: '#17233B', fontSize: 13, fontWeight: 750 }}>{item.title}</strong>
+                    <span>{item.text}</span>
+                  </span>
                 </li>
               ))}
             </ul>
 
+            <p className="fade-up" style={{ animationDelay: '0.21s', margin: '0 0 16px', color: '#1D4ED8', fontSize: 12.5, fontWeight: 800, letterSpacing: '.01em' }}>
+              One Platform. Multiple AI Agents. Complete Training Control.
+            </p>
+
             {/* CTAs */}
             <div className="fade-up" style={{ animationDelay: '0.24s', display: 'flex', gap: 9, flexWrap: 'wrap', marginBottom: 20 }}>
               <button onClick={() => navigate(user ? portalPath : '/client-login')} className="btn-primary" style={{ padding: '10px 18px', fontSize: 13.5 }}>
-                <LayoutDashboard size={14} /> {user ? portalLabel : 'Client workspace'}
+                <LayoutDashboard size={14} /> {user ? portalLabel : 'Explore Client Workspace'}
               </button>
-              {user
-                ? <a href="#workflow" className="btn-secondary" style={{ padding: '10px 17px', fontSize: 13.5, textDecoration: 'none' }}><Play size={13} /> See how it works</a>
-                : <button onClick={() => navigate('/trainer-login')} className="btn-secondary" style={{ padding: '10px 17px', fontSize: 13.5 }}><UserCheck size={14} /> Trainer portal</button>}
+              <button onClick={() => navigate('/trainer-login')} className="btn-secondary" style={{ padding: '10px 17px', fontSize: 13.5 }}><UserCheck size={14} /> Trainer Portal</button>
             </div>
 
           </div>
