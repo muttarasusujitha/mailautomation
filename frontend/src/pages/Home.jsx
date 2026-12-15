@@ -7,7 +7,7 @@ import PropTypes from 'prop-types'
 import { useNavigate } from 'react-router-dom'
 import BrandMark from '../components/BrandMark'
 import {
-  ArrowRight, CheckCircle, Play, Reply, Search,
+  ArrowRight, CheckCircle, Play, Pause, Reply, Search,
   Brain,
   Filter, Send, Calendar, Sparkles,
   Inbox, FileText, UserCheck, PhoneCall,
@@ -473,6 +473,45 @@ const CSS = `
   .product-story:nth-child(4) { animation-delay:.24s; }
   .product-story:nth-child(5) { animation-delay:.32s; }
   .product-story:nth-child(6) { animation-delay:.4s; }
+  .feature-tour { display:grid; grid-template-columns:minmax(250px,.72fr) minmax(0,1.28fr); gap:28px; align-items:stretch; margin:0 0 34px; padding:clamp(24px,3.2vw,42px); border:2px solid #BFDBFE; border-radius:30px; background:radial-gradient(ellipse at 90% 0%,rgba(191,219,254,.42),transparent 48%),linear-gradient(140deg,#fff,#F5F9FF 75%); box-shadow:0 22px 58px rgba(37,99,235,.09),inset 0 1px 0 #fff; }
+  .feature-tour-nav { display:grid; align-content:center; gap:8px; }
+  .feature-tour-kicker { display:flex; align-items:center; gap:8px; margin-bottom:8px; color:#2563EB; font-size:11px; font-weight:800; letter-spacing:.12em; text-transform:uppercase; }
+  .feature-tour-nav h3 { margin:0 0 10px; color:#0F172A; font-size:clamp(23px,2.5vw,32px); line-height:1.12; letter-spacing:-.04em; }
+  .feature-tour-nav p { margin:0 0 15px; color:#64748B; font-size:13px; line-height:1.6; }
+  .feature-tour-tab { width:100%; display:flex; align-items:center; gap:11px; padding:10px 12px; border:1px solid transparent; border-radius:12px; background:transparent; color:#475569; text-align:left; cursor:pointer; font:inherit; transition:background .2s ease,border-color .2s ease,transform .2s ease,color .2s ease; }
+  .feature-tour-tab:hover { background:#fff; border-color:#DBEAFE; transform:translateX(3px); }
+  .feature-tour-tab.is-active { border-color:var(--tour-outline); background:#fff; color:#0F172A; box-shadow:0 5px 16px rgba(37,99,235,.08); }
+  .feature-tour-tab b { display:grid; place-items:center; width:30px; height:30px; flex:0 0 auto; border-radius:10px; color:var(--tour-color); background:var(--tour-soft); font-size:10px; }
+  .feature-tour-tab span { font-size:12px; font-weight:750; }
+  .feature-tour-controls { display:flex; align-items:center; gap:12px; margin-top:10px; color:#64748B; font-size:11px; }
+  .feature-tour-toggle { display:inline-flex; align-items:center; gap:7px; padding:8px 11px; border:1px solid #BFDBFE; border-radius:999px; background:#fff; color:#1D4ED8; font:inherit; font-weight:750; cursor:pointer; }
+  .feature-tour-toggle:hover { background:#EFF6FF; }
+  .feature-tour-preview { position:relative; display:flex; flex-direction:column; justify-content:center; min-height:430px; padding:clamp(18px,3vw,34px); overflow:hidden; border:2px solid var(--tour-outline); border-radius:24px; background:linear-gradient(145deg,#fff,var(--tour-soft) 145%); box-shadow:0 18px 42px rgba(15,23,42,.1),inset 0 1px 0 #fff; transform-style:preserve-3d; animation:featurePreviewFloat 6s ease-in-out infinite; }
+  @keyframes featurePreviewFloat { 0%,100% { transform:perspective(1400px) rotateY(-1.5deg) translateY(0); } 50% { transform:perspective(1400px) rotateY(1deg) translateY(-6px); } }
+  .feature-tour-preview::before { content:''; position:absolute; top:0; left:28px; width:72px; height:7px; border-radius:0 0 999px 999px; background:var(--tour-color); }
+  .feature-tour-preview-head { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:23px; }
+  .feature-tour-preview-title { display:flex; align-items:center; gap:12px; color:#0F172A; font-size:15px; font-weight:800; }
+  .feature-tour-preview-title i { display:grid; place-items:center; width:42px; height:42px; border:1px solid var(--tour-outline); border-radius:13px; background:var(--tour-soft); color:var(--tour-color); font-style:normal; }
+  .feature-tour-preview-head small { color:#64748B; font-size:10px; font-weight:750; letter-spacing:.08em; text-transform:uppercase; }
+  .feature-tour-records { display:grid; gap:11px; }
+  .feature-tour-record { display:flex; align-items:center; justify-content:space-between; gap:14px; min-height:66px; padding:12px 14px; border:1px solid rgba(148,163,184,.2); border-left:4px solid var(--tour-color); border-radius:14px; background:rgba(255,255,255,.88); box-shadow:0 8px 22px rgba(30,64,175,.06); animation:featureRecordIn .45s cubic-bezier(.2,.8,.2,1) both; }
+  .feature-tour-record:nth-child(2) { animation-delay:.08s; }
+  .feature-tour-record:nth-child(3) { animation-delay:.16s; }
+  @keyframes featureRecordIn { from { opacity:0; transform:translateY(11px) scale(.985); } to { opacity:1; transform:translateY(0) scale(1); } }
+  .feature-tour-record-main { display:flex; align-items:center; gap:11px; min-width:0; }
+  .feature-tour-record-icon { display:grid; place-items:center; width:34px; height:34px; flex:0 0 auto; border-radius:11px; color:var(--tour-color); background:var(--tour-soft); }
+  .feature-tour-record-copy { display:grid; gap:4px; min-width:0; }
+  .feature-tour-record-copy strong { overflow:hidden; color:#1E293B; font-size:12px; text-overflow:ellipsis; white-space:nowrap; }
+  .feature-tour-record-copy small { overflow:hidden; color:#64748B; font-size:10px; text-overflow:ellipsis; white-space:nowrap; }
+  .feature-tour-record-status { padding:6px 9px; border-radius:999px; background:var(--tour-soft); color:var(--tour-color); font-size:9px; font-weight:800; white-space:nowrap; }
+  .feature-tour-progress { height:4px; overflow:hidden; margin-top:22px; border-radius:999px; background:rgba(148,163,184,.2); }
+  .feature-tour-progress span { display:block; width:100%; height:100%; border-radius:inherit; background:var(--tour-color); transform:scaleX(0); transform-origin:left; animation:featureTourProgress 6s linear both; }
+  .feature-tour.is-paused .feature-tour-progress span { animation-play-state:paused; }
+  @keyframes featureTourProgress { to { transform:scaleX(1); } }
+  .feature-tour-preview-caption { display:flex; justify-content:space-between; gap:10px; margin-top:11px; color:#64748B; font-size:10px; }
+  @media(max-width:800px) { .feature-tour { grid-template-columns:1fr; } .feature-tour-nav { grid-template-columns:repeat(2,minmax(0,1fr)); } .feature-tour-kicker,.feature-tour-nav h3,.feature-tour-nav p,.feature-tour-controls { grid-column:1/-1; } .feature-tour-preview { min-height:340px; } }
+  @media(max-width:480px) { .feature-tour { padding:19px; border-radius:23px; } .feature-tour-nav { grid-template-columns:1fr; } .feature-tour-tab { padding:8px 10px; } .feature-tour-preview { min-height:330px; padding:18px; } .feature-tour-record { padding:10px; } .feature-tour-record-copy small { font-size:9px; } .feature-tour-record-status { padding:5px 7px; font-size:8px; } }
+  @media(prefers-reduced-motion: reduce) { .feature-tour-preview,.feature-tour-record,.feature-tour-progress span { animation:none; } .feature-tour-preview { transform:none; } }
   .story-copy { max-width:560px; }
   .story-eyebrow { margin-bottom:18px; font-size:11px; }
   .story-copy h3 { margin-bottom:14px; font-size:clamp(25px,3vw,38px); line-height:1.13; }
@@ -1368,6 +1407,81 @@ function ProductStory({ story }) {
   )
 }
 
+function FeatureTour({ stories }) {
+  const [activeIndex, setActiveIndex] = useState(0)
+  const [isPaused, setIsPaused] = useState(false)
+  const activeStory = stories[activeIndex]
+  const TourIcon = activeStory.rows[0]?.icon || Sparkles
+
+  useEffect(() => {
+    if (isPaused || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return undefined
+    const timer = window.setInterval(() => {
+      setActiveIndex((current) => (current + 1) % stories.length)
+    }, 6000)
+    return () => window.clearInterval(timer)
+  }, [isPaused, stories.length])
+
+  const selectFeature = (index) => {
+    setActiveIndex(index)
+    setIsPaused(true)
+  }
+
+  return (
+    <div className={`feature-tour${isPaused ? ' is-paused' : ''}`}>
+      <div className="feature-tour-nav" role="group" aria-label="Explore platform capabilities">
+        <div className="feature-tour-kicker"><Sparkles size={15} /> Platform capabilities</div>
+        <h3>One workspace. Every step of delivery.</h3>
+        <p>Explore how each capability supports a client requirement from intake through delivery operations.</p>
+        {stories.map((story, index) => (
+          <button
+            className={`feature-tour-tab${index === activeIndex ? ' is-active' : ''}`}
+            key={story.number}
+            type="button"
+            aria-pressed={index === activeIndex}
+            aria-controls="feature-tour-panel"
+            style={{ '--tour-color': story.color, '--tour-soft': story.soft, '--tour-outline': story.outline }}
+            onClick={() => selectFeature(index)}
+          >
+            <b>{story.number}</b><span>{story.eyebrow}</span>
+          </button>
+        ))}
+        <div className="feature-tour-controls">
+          <button className="feature-tour-toggle" type="button" onClick={() => setIsPaused((paused) => !paused)} aria-label={isPaused ? 'Resume automatic feature tour' : 'Pause automatic feature tour'}>
+            {isPaused ? <Play size={13} /> : <Pause size={13} />}{isPaused ? 'Resume tour' : 'Pause tour'}
+          </button>
+          <span>{String(activeIndex + 1).padStart(2, '0')} / {String(stories.length).padStart(2, '0')}</span>
+        </div>
+      </div>
+      <div
+        id="feature-tour-panel"
+        className="feature-tour-preview"
+        key={activeStory.number}
+        role="region"
+        aria-label={`${activeStory.eyebrow} feature preview`}
+        style={{ '--tour-color': activeStory.color, '--tour-soft': activeStory.soft, '--tour-outline': activeStory.outline }}
+      >
+        <div className="feature-tour-preview-head">
+          <div className="feature-tour-preview-title"><i><TourIcon size={20} /></i><span>{activeStory.panelTitle}</span></div>
+          <small>WORKSPACE PREVIEW</small>
+        </div>
+        <div className="feature-tour-records">
+          {activeStory.rows.map((row) => (
+            <div className="feature-tour-record" key={row.name}>
+              <div className="feature-tour-record-main">
+                <span className="feature-tour-record-icon"><row.icon size={16} /></span>
+                <span className="feature-tour-record-copy"><strong>{row.name}</strong><small>{row.detail}</small></span>
+              </div>
+              <span className="feature-tour-record-status">{row.score || row.status}</span>
+            </div>
+          ))}
+        </div>
+        <div className="feature-tour-progress" aria-hidden="true"><span key={`${activeStory.number}-${isPaused ? 'paused' : 'playing'}`} /></div>
+        <div className="feature-tour-preview-caption"><span>{activeStory.panelMeta}</span><span>Then explore the full feature details below ↓</span></div>
+      </div>
+    </div>
+  )
+}
+
 
 // ─── Integration logos ────────────────────────────────────────
 
@@ -1625,6 +1739,7 @@ export default function Home({ user, onLogout }) {
             sub="Explore the connected tools teams use to move each requirement from intake through trainer selection, delivery and finance."
             center
           />
+          <FeatureTour stories={PRODUCT_STORIES} />
           <div className="product-stories">
             {PRODUCT_STORIES.map((story) => <ProductStory key={story.number} story={story} />)}
           </div>
