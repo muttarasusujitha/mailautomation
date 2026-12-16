@@ -358,6 +358,46 @@ async def trainer_course_documents(course_id: str, x_authenticated_user_id: str 
     return {'items': [item async for item in cursor]}
 
 
+@router.post('/learning-portal/courses/{course_id}/documents')
+async def trainer_upload_course_document(course_id: str, category: str = Form(...), title: str = Form(default=''),
+                                         learner_id: str = Form(default=''), assessment_id: str = Form(default=''),
+                                         file: UploadFile = File(...), x_authenticated_user_id: str = Header(default=''),
+                                         db=Depends(get_db)):
+    user = await _trainer(x_authenticated_user_id)
+    course = await _owned_course(db, course_id, user['user_id'])
+    allowed = {'course_material', 'student_record', 'assessment_report', 'trainer_report', 'other'}
+    if category not in allowed:
+        raise HTTPException(400, 'Choose a valid document category')
+    if learner_id and not await db['learning_learners'].find_one({
+        'learner_id': learner_id, 'course_id': course_id, 'trainer_user_id': user['user_id']
+    }):
+        raise HTTPException(404, 'Learner not found in this course')
+    if assessment_id and not await db['learning_assessments'].find_one({
+        'assessment_id': assessment_id, 'course_id': course_id, 'trainer_user_id': user['user_id']
+    }):
+        raise HTTPException(404, 'Assessment not found in this course')
+    filename = _text(file.filename, 'Filename', 240, True)
+    raw = await file.read(MAX_ASSESSMENT_UPLOAD_BYTES + 1)
+    if not raw or len(raw) > MAX_ASSESSMENT_UPLOAD_BYTES:
+        raise HTTPException(413, 'Course documents must be between 1 byte and 20 MB')
+    document_id = 'DOC-' + secrets.token_hex(7).upper()
+    bucket = AsyncIOMotorGridFSBucket(db, bucket_name='learning_course_documents')
+    gridfs_id = await bucket.upload_from_stream(filename, raw, metadata={
+        'course_id': course_id, 'trainer_user_id': user['user_id'],
+        'document_id': document_id, 'uploaded_by': user['user_id'],
+    })
+    document = {
+        'document_id': document_id, 'course_id': course_id, 'trainer_user_id': user['user_id'],
+        'uploaded_by': user['user_id'], 'category': category,
+        'title': _text(title or filename, 'Document title', 180, True),
+        'learner_id': learner_id, 'assessment_id': assessment_id, 'filename': filename,
+        'content_type': file.content_type or mimetypes.guess_type(filename)[0] or 'application/octet-stream',
+        'size_bytes': len(raw), 'gridfs_id': str(gridfs_id), 'created_at': datetime.utcnow(),
+    }
+    await db['learning_documents'].insert_one(document)
+    return {'document': _safe(document), 'course': {'course_id': course['course_id']}}
+
+
 @router.get('/learning-portal/documents/{document_id}/file')
 async def trainer_download_document(document_id: str, x_authenticated_user_id: str = Header(default=''), db=Depends(get_db)):
     user = await _trainer(x_authenticated_user_id)
