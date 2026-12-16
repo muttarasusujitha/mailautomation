@@ -35,6 +35,8 @@ function lazyWithRetry(importer) {
 const ResetPassword = lazyWithRetry(() => import('./pages/ResetPassword'))
 const Login = lazyWithRetry(() => import('./pages/Login'))
 const Home = lazyWithRetry(() => import('./pages/Home'))
+const Solutions = lazyWithRetry(() => import('./pages/Solutions'))
+const Features = lazyWithRetry(() => import('./pages/Features'))
 const Contact = lazyWithRetry(() => import('./pages/Contact'))
 const Feedback = lazyWithRetry(() => import('./pages/Feedback'))
 const Dashboard = lazyWithRetry(() => import('./pages/Dashboard'))
@@ -146,6 +148,8 @@ export default function App() {
           <Route path="/client-portal" element={<PrivateRoute isLoggedIn={isLoggedIn} user={user} clientOnly><ClientPortal user={user} onLogout={handleLogout} /></PrivateRoute>} />
           <Route path="/reset-password" element={user?.role === 'trainer' ? <Navigate to="/trainer-portal" replace /> : user?.role === 'client' ? <Navigate to="/client-portal" replace /> : <ResetPassword />} />
           <Route path="/home" element={<Home user={user} onLogout={isLoggedIn ? handleLogout : undefined} />} />
+          <Route path="/solutions" element={<Solutions user={user} onLogout={isLoggedIn ? handleLogout : undefined} />} />
+          <Route path="/features" element={<Features user={user} onLogout={isLoggedIn ? handleLogout : undefined} />} />
           <Route path="/" element={<Home user={user} onLogout={isLoggedIn ? handleLogout : undefined} />} />
           <Route path="/contact" element={user?.role === 'trainer' ? <Navigate to="/trainer-portal" replace /> : user?.role === 'client' ? <Navigate to="/client-portal" replace /> : <Contact />} />
           <Route path="/feedback" element={user?.role === 'trainer' ? <Navigate to="/trainer-portal" replace /> : user?.role === 'client' ? <Navigate to="/client-portal" replace /> : <Feedback />} />

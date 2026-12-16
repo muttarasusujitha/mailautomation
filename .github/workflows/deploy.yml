@@ -86,6 +86,7 @@ jobs:
           - email-service
           - notification-service
           - trainer-service
+          - assessment-runner
           - intelligence-service
           - document-service
           - scheduler-service
@@ -200,6 +201,9 @@ jobs:
             context: .
           - image: trainer-service
             dockerfile: microservices/services/trainer-service/Dockerfile
+            context: .
+          - image: assessment-runner
+            dockerfile: microservices/services/assessment-runner/Dockerfile
             context: .
           - image: intelligence-service
             dockerfile: microservices/services/intelligence-service/Dockerfile
@@ -374,6 +378,8 @@ jobs:
           RAZORPAY_WEBHOOK_SECRET: ${{ secrets.RAZORPAY_WEBHOOK_SECRET }}
           TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
           SECRET_KEY: ${{ secrets.SECRET_KEY }}
+          ASSESSMENT_RUNNER_URL: ${{ vars.ASSESSMENT_RUNNER_URL }}
+          ASSESSMENT_RUNNER_TOKEN: ${{ secrets.ASSESSMENT_RUNNER_TOKEN }}
         run: |
           set -euo pipefail
           umask 077
@@ -461,6 +467,11 @@ jobs:
           set_env GOOGLE_CALENDAR_ID "$GOOGLE_CALENDAR_ID"
           set_env GOOGLE_CALENDAR_TIMEZONE "$GOOGLE_CALENDAR_TIMEZONE"
           set_env FRONTEND_URL "$FRONTEND_URL"
+          # The assessment executor runs on a separate sandbox host. Keep its
+          # private endpoint and shared token in GitHub deployment settings;
+          # blank values leave coding auto-grading safely unavailable.
+          set_env ASSESSMENT_RUNNER_URL "$ASSESSMENT_RUNNER_URL"
+          set_env ASSESSMENT_RUNNER_TOKEN "$ASSESSMENT_RUNNER_TOKEN"
           # LinkedIn runs in intelligence-service with a persistent account volume.
           # Enabling the runtime does not prove that its saved login is valid.
           set_env LINKEDIN_BOT_ENABLED "true"

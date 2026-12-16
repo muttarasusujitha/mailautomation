@@ -1,0 +1,116 @@
+# Isolated coding-assessment runner
+
+This service executes trainer-authored coding checks against student
+uploads. It must run on a **dedicated sandbox host**, separate from TrainerSync
+application and database hosts. Do not add this service or its Docker socket to
+the production application Compose stack.
+
+## Host requirements
+
+- A dedicated EC2 instance or equivalent with no application data or credentials.
+- Docker Engine with the `runsc` (gVisor) runtime installed and registered.
+- Preloaded execution images for each enabled language, referenced by immutable
+  `@sha256:` digest. Do not permit the runner to pull arbitrary images.
+- Host firewall/security group permits TCP 8120 only from the TrainerSync
+  application security group. Do not expose the port publicly. Set
+  `ASSESSMENT_RUNNER_BIND_ADDRESS` to the runner host's private VPC address;
+  Compose defaults to loopback if it is omitted.
+- `ASSESSMENT_RUNNER_TOKEN` is a unique random secret with at least 32 characters;
+  set the same value in trainer-service and this runner, using deployment secrets.
+
+The runner uses the host Docker socket to create short-lived sandboxes. That
+socket grants host-level control, so the dedicated host boundary is mandatory.
+Each student process runs in a new container with `runsc`, no network, no
+credentials, a read-only root filesystem, a non-root user, dropped Linux
+capabilities, resource limits, bounded logs, and forced cleanup.
+
+## Configuration
+
+- `ASSESSMENT_RUNNER_TOKEN`: shared service token; required.
+- `ASSESSMENT_SANDBOX_RUNTIME`: must be `runsc`; no fallback runtime is allowed.
+- Optional image variables for enabled runtimes, each locally available and
+  pinned by digest: `ASSESSMENT_RUNNER_PYTHON_IMAGE`,
+  `ASSESSMENT_RUNNER_BASH_IMAGE`, `ASSESSMENT_RUNNER_NODE_IMAGE`,
+  `ASSESSMENT_RUNNER_TYPESCRIPT_IMAGE`, `ASSESSMENT_RUNNER_JAVA_IMAGE`,
+  `ASSESSMENT_RUNNER_GO_IMAGE`, `ASSESSMENT_RUNNER_C_IMAGE`,
+  `ASSESSMENT_RUNNER_CPP_IMAGE`, and `ASSESSMENT_RUNNER_RUST_IMAGE`.
+
+## TrainerSync deployment connection
+
+The normal production Compose stack does not start this service. CI builds and
+publishes the runner application image, while the runner itself must be deployed
+separately on the dedicated sandbox host. After that host is hardened and its
+private network rule allows only the TrainerSync application host, configure:
+
+- GitHub Actions repository variable `ASSESSMENT_RUNNER_URL` to the runner's
+  private `http://<private-address>:8120` endpoint.
+- GitHub Actions repository secret `ASSESSMENT_RUNNER_TOKEN` to the same unique
+  32-character-or-longer token configured on the sandbox host.
+
+The deployment workflow writes these values into the application host's
+protected `microservices/.env`. Leaving them blank keeps coding assessment
+publishing blocked and grading unavailable; it does not silently fall back to
+AI scoring or run student code on the application host. Before enabling a
+language, verify its `/health?language=<name>` endpoint reports `ready` from the
+TrainerSync network. The runner's general `/health` check requires at least one
+runtime image, while a coding assessment requires its specific language image.
+
+Initial language packs support Python, Bash, JavaScript, TypeScript, Java, Go,
+C, C++17, and Rust for self-contained standard-input/output tasks. Each enabled
+language needs a preloaded immutable image containing its runtime and, for
+compiled languages, its compiler. External dependency downloads are disabled.
+Multi-module projects, arbitrary package installation, and ecosystem tooling are
+not included in these starter packs.
+
+Python assessments may instead attach an instructor-authored grader script. The
+script must define `grade(project_dir)` and return one item per configured scored
+check, for example:
+
+```python
+from pathlib import Path
+import importlib.util
+
+def grade(project_dir):
+    # Example assignment contract: solution.py defines add(a, b).
+    path = Path(project_dir) / "solution.py"
+    if not path.is_file():
+        return [
+            {"case_id": "case-1", "passed": False, "message": "solution.py is missing"},
+            {"case_id": "case-2", "passed": False, "message": "solution.py is missing"},
+        ]
+    spec = importlib.util.spec_from_file_location("student_solution", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    checks = [("case-1", lambda: module.add(2, 3) == 5),
+              ("case-2", lambda: module.add(-2, 3) == 1)]
+    results = []
+    for case_id, check in checks:
+        try:
+            results.append({"case_id": case_id, "passed": bool(check()), "message": "assertion evaluated"})
+        except Exception as exc:
+            results.append({"case_id": case_id, "passed": False, "message": type(exc).__name__})
+    return results
+```
+
+Only the script's boolean `passed` result is used for scoring; point values and
+check IDs come from the saved assessment. The script is limited to 64 KB, runs
+inside the same gVisor sandbox as the submission, has no network or credentials,
+and has an 8-second execution limit. It must use the Python standard library and
+return exactly one result per configured check. Script errors or malformed
+results leave the attempt unscored. Custom scripts currently grade Python
+submissions; other runtimes use fixed input/output checks.
+
+Docker, Kubernetes, Terraform, SQL databases, and cloud-specific assessments need
+dedicated offline validators and safe fixtures; they must not receive cloud
+credentials, connect to live clusters, or run infrastructure apply operations.
+Add these as constrained validator types rather than allowing trainer-provided
+shell commands or arbitrary images.
+
+## Execution endpoint
+
+`POST /internal/v1/execute` accepts a multipart `spec` JSON value and one
+`submission` file. Standard checks use fixed language commands, piped input, and
+exact expected output/exit-code comparisons. The Python script mode executes the
+trainer-authored grader in the same restricted sandbox and validates its
+structured pass/fail result IDs; it does not run that script on the application
+host. Responses contain bounded output, per-check points, and an overall score.

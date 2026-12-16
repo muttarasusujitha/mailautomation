@@ -1,0 +1,178 @@
+import { Link, useNavigate } from 'react-router-dom'
+import {
+  ArrowRight, BookOpenCheck, BriefcaseBusiness, CalendarCheck2,
+  ClipboardList, FileCheck2, Mail, Plane, Search, Send, ShieldCheck, Sparkles,
+  UsersRound, Workflow,
+} from 'lucide-react'
+import BrandMark from '../components/BrandMark'
+
+const teams = [
+  { icon: BriefcaseBusiness, title: 'Training operations', description: 'Keep each client requirement in its own workspace, from intake and matching through delivery and finance.' },
+  { icon: UsersRound, title: 'LMS teams', description: 'Organize study materials, student submissions, assessment reports and course records for trainer review.' },
+  { icon: BookOpenCheck, title: 'Trainers', description: 'Review course work, add learning materials and see the assessment results for your delivery.' },
+  { icon: CheckCircle2, title: 'Clients', description: 'Follow shortlisted trainers, interviews, decisions, confirmed work, purchase orders and invoices.' },
+]
+
+const workflow = [
+  { icon: Mail, number: '01', title: 'Capture the requirement', description: 'Parse client enquiries into distinct, trackable requirements. Staff confirm the batch classification and details.' },
+  { icon: Search, number: '02', title: 'Find and review trainers', description: 'Parse resumes, search public LinkedIn results and rank profiles against skills and availability for staff review.' },
+  { icon: Sparkles, number: '03', title: 'Coordinate outreach', description: 'Use Ollama to draft eligible acknowledgements, trainer replies and ToCs for staff review before sending.' },
+  { icon: CalendarCheck2, number: '04', title: 'Schedule and confirm', description: 'Coordinate client choices, interview slots, Meet links, calendar invites and WhatsApp reminders.' },
+  { icon: ClipboardList, number: '05', title: 'Deliver and assess', description: 'Share study materials, collect student assessment documents and track scores and trainer grading.' },
+  { icon: FileCheck2, number: '06', title: 'Close the commercial loop', description: 'Track purchase orders, invoice status and offline training logistics against the requirement.' },
+]
+
+const capabilities = [
+  ['Requirement workflows', 'Separate pipeline and status history for every client request.'],
+  ['Trainer sourcing', 'Resume parsing, public LinkedIn search and shortlist review.'],
+  ['AI-assisted drafting', 'Ollama-assisted mail and ToC drafts with staff review.'],
+  ['Assessment validation', 'Question-specific deterministic checks for supported coding tasks; written grading remains subject to trainer review.'],
+  ['Travel coordination', 'Sandbox reservation flow for comparing and sharing itinerary details. Live ticket purchases are disabled.'],
+  ['Documents and finance', 'Course records, purchase orders and invoice status linked to delivery work.'],
+]
+
+const networkNodes = [
+  { key: 'request', x: 13, y: 18, icon: Mail, title: 'Client requirement', detail: 'Email intake', tone: 'sky' },
+  { key: 'resume', x: 42, y: 11, icon: FileCheck2, title: 'Resume evidence', detail: 'Profile parsing', tone: 'blue' },
+  { key: 'linkedin', x: 84, y: 19, icon: Search, title: 'LinkedIn search', detail: 'Trainer discovery', tone: 'violet' },
+  { key: 'matching', x: 86, y: 51, icon: UsersRound, title: 'Match & shortlist', detail: 'Human review', tone: 'sky' },
+  { key: 'outreach', x: 77, y: 81, icon: Send, title: 'Outreach', detail: 'Ollama drafts', tone: 'violet' },
+  { key: 'interview', x: 48, y: 91, icon: CalendarCheck2, title: 'Interview', detail: 'Meet & reminders', tone: 'blue' },
+  { key: 'learning', x: 17, y: 79, icon: BookOpenCheck, title: 'LMS & assessment', detail: 'Materials · grading', tone: 'sky' },
+  { key: 'finance', x: 13, y: 49, icon: ClipboardList, title: 'PO & invoice', detail: 'Finance tracking', tone: 'violet' },
+]
+
+const networkTone = {
+  sky: { edge: '#0284C7', tile: 'border-sky-200 bg-sky-50 text-sky-700' },
+  blue: { edge: '#2563EB', tile: 'border-blue-200 bg-blue-50 text-blue-700' },
+  violet: { edge: '#9333EA', tile: 'border-fuchsia-200 bg-fuchsia-50 text-fuchsia-700' },
+}
+
+function AgentNetwork() {
+  return <div className="relative mx-auto w-full max-w-xl overflow-hidden rounded-[1.75rem] border border-blue-200 bg-white shadow-[0_30px_80px_-38px_rgba(37,99,235,.34)]" aria-label="Animated TrainerSync workflow graph">
+    <style>{`.solutions-network-grid{background-color:#fff;background-image:linear-gradient(rgba(37,99,235,.055) 1px,transparent 1px),linear-gradient(90deg,rgba(37,99,235,.055) 1px,transparent 1px);background-size:36px 36px}.solutions-flow{stroke-dasharray:8 8;animation:solutionsFlow 2.8s linear infinite}.solutions-node{animation:solutionsNodeGlow 4s ease-in-out infinite}.solutions-node:nth-of-type(2n){animation-delay:1s}@keyframes solutionsFlow{to{stroke-dashoffset:-64}}@keyframes solutionsNodeGlow{0%,100%{filter:drop-shadow(0 0 0 rgba(56,189,248,0))}50%{filter:drop-shadow(0 0 10px rgba(56,189,248,.38))}}@media(prefers-reduced-motion:reduce){.solutions-flow,.solutions-node{animation:none!important}.solutions-motion{display:none}}`}</style>
+    <div className="flex items-center justify-between border-b border-blue-100 bg-white/90 px-4 py-3 sm:px-5">
+      <span className="flex items-center gap-2 text-[11px] font-bold tracking-wide text-slate-900 sm:text-xs"><span className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-600 text-white"><Workflow size={16} /></span> TrainerSync workflow map</span>
+      <span className="inline-flex items-center gap-1.5 rounded-full border border-blue-200 bg-blue-50 px-2.5 py-1 text-[9px] font-bold uppercase tracking-[.12em] text-blue-700 sm:text-[10px]"><span className="h-1.5 w-1.5 rounded-full bg-blue-500" /> Connected flow</span>
+    </div>
+    <div className="solutions-network-grid relative aspect-[1.17/1] min-h-[390px] sm:min-h-[430px]">
+      <svg className="absolute inset-0 h-full w-full" viewBox="0 0 800 680" preserveAspectRatio="none" aria-hidden="true">
+        <defs><linearGradient id="solutionsLine" x1="0" y1="0" x2="1" y2="1"><stop stopColor="#38BDF8" /><stop offset=".52" stopColor="#3B82F6" /><stop offset="1" stopColor="#C084FC" /></linearGradient><filter id="solutionsGlow"><feGaussianBlur stdDeviation="3" result="blur" /><feMerge><feMergeNode in="blur" /><feMergeNode in="SourceGraphic" /></feMerge></filter></defs>
+        <g fill="none" strokeWidth="3.5" strokeLinecap="round">
+          <path d="M400 340 C300 280 210 190 104 122" stroke="#38BDF8" strokeOpacity=".82" /><path d="M400 340 C400 245 350 160 336 75" stroke="#2563EB" strokeOpacity=".78" />
+          <path d="M400 340 C500 255 590 175 672 129" stroke="#8B5CF6" strokeOpacity=".78" /><path d="M400 340 C520 335 605 340 688 347" stroke="#0EA5E9" strokeOpacity=".8" />
+          <path d="M400 340 C515 430 585 505 616 551" stroke="#D946EF" strokeOpacity=".74" /><path d="M400 340 C405 440 390 535 384 619" stroke="#3B82F6" strokeOpacity=".82" />
+          <path d="M400 340 C285 425 205 510 136 537" stroke="#06B6D4" strokeOpacity=".8" /><path d="M400 340 C285 340 195 338 104 333" stroke="#6366F1" strokeOpacity=".8" />
+          <path d="M104 122 C175 100 245 83 336 75 C475 63 600 92 672 129 C746 168 750 270 688 347 C670 444 655 516 616 551 C551 617 473 632 384 619 C283 605 193 568 136 537 C75 500 62 402 104 333 C135 250 135 180 104 122" stroke="url(#solutionsLine)" strokeOpacity=".34" strokeWidth="2.5" />
+        </g>
+        <path id="solutions-agent-route" className="solutions-flow" d="M104 122 C175 100 245 83 336 75 C475 63 600 92 672 129 C746 168 750 270 688 347 C670 444 655 516 616 551 C551 617 473 632 384 619 C283 605 193 568 136 537 C75 500 62 402 104 333 C135 250 135 180 104 122" fill="none" stroke="#2563EB" strokeWidth="4.5" filter="url(#solutionsGlow)" />
+        <g className="solutions-motion" filter="url(#solutionsGlow)"><circle r="5" fill="#E0F2FE"><animateMotion dur="13s" repeatCount="indefinite"><mpath href="#solutions-agent-route" /></animateMotion></circle><circle r="3" fill="#C084FC"><animateMotion dur="13s" begin="-6.5s" repeatCount="indefinite"><mpath href="#solutions-agent-route" /></animateMotion></circle></g>
+        {networkNodes.map(node => <circle key={`dot-${node.key}`} cx={`${node.x * 8}`} cy={`${node.y * 6.8}`} r="4" fill={networkTone[node.tone].edge} />)}
+        <circle cx="400" cy="340" r="9" fill="#BAE6FD" filter="url(#solutionsGlow)" />
+      </svg>
+      {networkNodes.map(({ key, x, y, icon: Icon, title, detail, tone }, index) => <div key={key} className="solutions-node absolute -translate-x-1/2 -translate-y-1/2" style={{ left: `${x}%`, top: `${y}%`, animationDelay: `${index * 260}ms` }}>
+        <div className={`mx-auto flex h-8 w-8 items-center justify-center rounded-xl border shadow-[0_4px_24px_-10px_rgba(96,165,250,.8)] sm:h-10 sm:w-10 ${networkTone[tone].tile}`}><Icon size={16} className="sm:hidden" /><Icon size={19} className="hidden sm:block" /></div>
+        <div className="mt-1.5 w-[92px] text-center sm:mt-2 sm:w-[122px]"><p className="text-[9px] font-bold leading-3 text-slate-900 sm:text-[11px] sm:leading-4">{title}</p><p className="mt-0.5 text-[8px] leading-3 text-slate-600 sm:text-[9px]">{detail}</p></div>
+      </div>)}
+      <div className="absolute left-1/2 top-1/2 z-10 flex -translate-x-1/2 -translate-y-1/2 flex-col items-center">
+        <span className="flex h-12 w-12 items-center justify-center rounded-2xl border border-blue-200/70 bg-blue-600 text-white shadow-[0_0_34px_rgba(59,130,246,.55)] sm:h-14 sm:w-14"><Workflow size={23} /></span>
+        <span className="mt-1.5 rounded-full border border-blue-200 bg-white/95 px-2.5 py-1 text-[8px] font-extrabold tracking-wide text-blue-800 shadow-sm sm:text-[9px]">WORKFLOW ORCHESTRATOR</span>
+      </div>
+    </div>
+    <div className="flex items-center justify-between gap-3 border-t border-blue-100 bg-white px-4 py-3 sm:px-5"><p className="flex items-center gap-2 text-[9px] leading-4 text-slate-600 sm:text-[10px]"><ShieldCheck size={14} className="shrink-0 text-blue-600" /> AI supports the work; people approve decisions.</p><span className="shrink-0 text-[8px] font-bold uppercase tracking-[.14em] text-blue-600 sm:text-[9px]">Request → delivery</span></div>
+  </div>
+}
+
+export default function Solutions({ user, onLogout }) {
+  const navigate = useNavigate()
+  const workspace = user?.role === 'trainer' ? '/trainer-portal' : user?.role === 'client' ? '/client-portal' : '/dashboard'
+
+  return <main className="min-h-screen bg-[#F7FAFF] text-slate-950">
+    <style>{`@keyframes solutionsRise{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:translateY(0)}}.solutions-reveal{animation:solutionsRise .75s cubic-bezier(.2,.7,.2,1) both}@media(prefers-reduced-motion:reduce){.solutions-reveal{animation:none!important;transition:none!important}}`}</style>
+    <header className="sticky top-0 z-30 border-b border-blue-100/80 bg-white/90 backdrop-blur-xl">
+      <div className="mx-auto flex h-[68px] max-w-7xl items-center justify-between px-5 sm:px-8">
+        <BrandMark size="sm" onClick={() => navigate('/home')} />
+        <nav aria-label="Main navigation" className="hidden items-center gap-1 md:flex">
+          <Link to="/home" className="rounded-lg px-3 py-2 text-sm font-medium text-slate-600 hover:bg-blue-50 hover:text-blue-700">Home</Link>
+          <Link to="/solutions" aria-current="page" className="rounded-lg bg-blue-50 px-3 py-2 text-sm font-semibold text-blue-700">Solutions</Link>
+          <Link to="/features" className="rounded-lg px-3 py-2 text-sm font-medium text-slate-600 hover:bg-blue-50 hover:text-blue-700">Features</Link>
+          <Link to="/contact" className="rounded-lg px-3 py-2 text-sm font-medium text-slate-600 hover:bg-blue-50 hover:text-blue-700">Contact</Link>
+        </nav>
+        <div className="flex items-center gap-2">
+          <button onClick={() => navigate(user ? workspace : '/login')} className="rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:-translate-y-0.5 hover:bg-blue-700">
+            {user ? 'Open workspace' : 'Staff sign in'} <ArrowRight className="ml-1 inline" size={15} />
+          </button>
+          {user && onLogout && <button onClick={onLogout} className="hidden rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-600 hover:border-blue-200 hover:text-blue-700 sm:inline-flex">Sign out</button>}
+        </div>
+      </div>
+      <nav aria-label="Mobile navigation" className="flex items-center gap-2 border-t border-blue-50 px-5 py-2 md:hidden">
+        <Link to="/home" className="rounded-lg px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-blue-50">Home</Link>
+        <Link to="/solutions" aria-current="page" className="rounded-lg bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700">Solutions</Link>
+        <Link to="/features" className="rounded-lg px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-blue-50">Features</Link>
+        <Link to="/contact" className="rounded-lg px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-blue-50">Contact</Link>
+      </nav>
+    </header>
+
+    <section className="relative isolate overflow-hidden border-b border-blue-100 bg-[linear-gradient(125deg,#f8fbff_4%,#eaf3ff_58%,#f7fbff_100%)]">
+      <div className="pointer-events-none absolute -right-28 -top-40 h-[460px] w-[460px] rounded-full bg-blue-200/40 blur-3xl" />
+      <div className="pointer-events-none absolute left-[38%] top-24 h-72 w-72 rounded-full bg-sky-100/70 blur-3xl" />
+      <div className="relative mx-auto grid max-w-7xl items-center gap-12 px-5 py-20 sm:px-8 lg:grid-cols-[1.05fr_.95fr] lg:py-24">
+        <div className="solutions-reveal">
+          <div className="inline-flex items-center gap-2 rounded-full border border-blue-200 bg-white/90 px-3.5 py-2 text-xs font-bold tracking-wide text-blue-700 shadow-sm"><Workflow size={15} /> SOLUTIONS FOR TRAINING OPERATIONS</div>
+          <h1 className="mt-6 max-w-3xl text-4xl font-extrabold leading-[1.05] tracking-[-.045em] sm:text-5xl lg:text-6xl">Training work, connected <span className="bg-gradient-to-r from-blue-600 to-sky-500 bg-clip-text text-transparent">from request to delivery.</span></h1>
+          <p className="mt-6 max-w-2xl text-lg leading-8 text-slate-600">TrainerSync brings client requirements, trainer sourcing, communication, course assessments and finance into one traceable workflow.</p>
+          <div className="mt-8 flex flex-wrap gap-3">
+            <button onClick={() => navigate(user ? workspace : '/client-login')} className="rounded-xl bg-blue-600 px-5 py-3 text-sm font-bold text-white shadow-lg shadow-blue-600/20 transition hover:-translate-y-0.5 hover:bg-blue-700">Explore the workspace <ArrowRight className="ml-2 inline" size={16} /></button>
+            <a href="#teams" className="rounded-xl border border-blue-200 bg-white/90 px-5 py-3 text-sm font-bold text-slate-700 transition hover:border-blue-400 hover:text-blue-700">Find your team</a>
+          </div>
+        </div>
+
+        <div className="solutions-reveal relative mx-auto w-full max-w-xl" style={{ animationDelay: '120ms' }}><div className="absolute inset-8 rounded-[2.5rem] bg-blue-400/25 blur-3xl" /><AgentNetwork /></div>
+      </div>
+    </section>
+
+    <section id="teams" className="mx-auto max-w-7xl scroll-mt-24 px-5 py-16 sm:px-8 lg:py-20">
+      <div className="max-w-2xl"><p className="text-xs font-extrabold uppercase tracking-[.18em] text-blue-700">By team</p><h2 className="mt-3 text-3xl font-extrabold tracking-[-.04em] sm:text-4xl">A clearer view for everyone involved.</h2><p className="mt-4 leading-7 text-slate-600">Give each team a focused place in the same training delivery process.</p></div>
+      <div className="mt-9 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        {teams.map(({ icon: Icon, title, description }, index) => <article key={title} className="group relative overflow-hidden rounded-2xl border border-blue-100 bg-white p-5 shadow-[0_5px_24px_-18px_rgba(15,23,42,.32)] transition duration-300 hover:-translate-y-1 hover:border-blue-300 hover:shadow-[0_20px_38px_-26px_rgba(37,99,235,.45)]">
+          <span className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-blue-600 via-sky-400 to-blue-200 opacity-70 transition group-hover:opacity-100" />
+          <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-blue-50 text-blue-700 transition group-hover:bg-blue-600 group-hover:text-white"><Icon size={20} /></span>
+          <h3 className="mt-5 font-bold text-slate-950">{title}</h3><p className="mt-2 text-sm leading-6 text-slate-600">{description}</p>
+          <a href="#capabilities" className="mt-5 inline-flex items-center gap-1 text-xs font-bold text-blue-700">Explore capabilities <ArrowRight size={13} /></a>
+        </article>)}
+      </div>
+    </section>
+
+    <section className="border-y border-blue-100 bg-white">
+      <div className="mx-auto grid max-w-7xl gap-12 px-5 py-16 sm:px-8 lg:grid-cols-[.75fr_1.25fr] lg:py-20">
+        <div className="lg:sticky lg:top-28 lg:self-start"><p className="text-xs font-extrabold uppercase tracking-[.18em] text-blue-700">By workflow</p><h2 className="mt-3 text-3xl font-extrabold tracking-[-.04em] sm:text-4xl">Move each requirement forward with context.</h2><p className="mt-4 leading-7 text-slate-600">Keep the request, people, documents and status connected as work moves across teams.</p><div className="mt-7 inline-flex items-center gap-2 rounded-full border border-blue-100 bg-blue-50/70 px-4 py-2 text-xs font-bold text-blue-800"><Workflow size={15} /> One trackable pipeline per request</div></div>
+        <div className="relative space-y-3 before:absolute before:bottom-8 before:left-[22px] before:top-8 before:w-[2px] before:bg-gradient-to-b before:from-blue-600 before:via-sky-400 before:to-emerald-400">
+          {workflow.map(({ icon: Icon, number, title, description }, index) => <article key={number} className="group relative flex gap-4 rounded-2xl p-4 transition duration-300 hover:bg-blue-50/70 sm:gap-5 sm:p-5">
+            <span className="relative z-10 flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-blue-200 bg-white text-blue-700 shadow-sm transition group-hover:border-blue-600 group-hover:bg-blue-600 group-hover:text-white"><Icon size={19} /></span>
+            <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><span className="text-[11px] font-extrabold tracking-[.16em] text-blue-500">STEP {number}</span><h3 className="font-bold text-slate-950">{title}</h3></div><p className="mt-1.5 max-w-2xl text-sm leading-6 text-slate-600">{description}</p></div>
+            <ArrowRight className="mt-2 hidden shrink-0 text-blue-300 transition group-hover:translate-x-1 group-hover:text-blue-600 sm:block" size={17} />
+          </article>)}
+        </div>
+      </div>
+    </section>
+
+    <section id="capabilities" className="mx-auto max-w-7xl scroll-mt-24 px-5 py-16 sm:px-8 lg:py-20">
+      <div className="flex flex-wrap items-end justify-between gap-5"><div className="max-w-2xl"><p className="text-xs font-extrabold uppercase tracking-[.18em] text-blue-700">By capability</p><h2 className="mt-3 text-3xl font-extrabold tracking-[-.04em] sm:text-4xl">The operations behind the workflow.</h2></div><p className="max-w-md text-sm leading-6 text-slate-600">AI helps with parsing, matching and drafts. Team members retain control of shortlist, selection, grading and approvals.</p></div>
+      <div className="mt-8 divide-y divide-blue-100 border-y border-blue-100">
+        {capabilities.map(([title, description], index) => <div key={title} className="group grid gap-2 py-5 transition hover:px-2 sm:grid-cols-[54px_220px_1fr] sm:items-center">
+          <span className="text-xs font-extrabold tracking-[.16em] text-blue-300">0{index + 1}</span><h3 className="font-bold text-slate-900">{title}</h3><p className="text-sm leading-6 text-slate-600">{description}</p>
+        </div>)}
+      </div>
+    </section>
+
+    <section className="px-5 pb-16 sm:px-8 lg:pb-20">
+      <div className="mx-auto flex max-w-7xl flex-col items-start justify-between gap-6 overflow-hidden rounded-[2rem] bg-gradient-to-r from-blue-700 via-blue-600 to-sky-500 px-6 py-9 text-white shadow-[0_22px_70px_-32px_rgba(37,99,235,.65)] sm:flex-row sm:items-center sm:px-10 sm:py-11">
+        <div><div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-[.16em] text-blue-100"><Sparkles size={15} /> Ready to explore</div><h2 className="mt-3 text-2xl font-extrabold tracking-[-.035em] sm:text-3xl">Bring your training workflow together.</h2><p className="mt-2 max-w-2xl text-sm leading-6 text-blue-50">Open the workspace to explore the tools available to your team.</p></div>
+        <button onClick={() => navigate(user ? workspace : '/client-login')} className="shrink-0 rounded-xl bg-white px-5 py-3 text-sm font-bold text-blue-700 shadow-sm transition hover:-translate-y-0.5 hover:shadow-lg">Open TrainerSync <ArrowRight className="ml-2 inline" size={15} /></button>
+      </div>
+      <p className="mx-auto mt-4 flex max-w-7xl items-center justify-center gap-2 text-center text-xs text-slate-500"><Plane size={14} className="text-blue-600" /> Travel booking shown in a sandbox flow; live purchases are disabled.</p>
+    </section>
+
+    <footer className="border-t border-blue-100 bg-white px-5 py-6 sm:px-8"><div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4"><BrandMark size="sm" onClick={() => navigate('/home')} /><span className="text-xs text-slate-500">TrainerSync · Clahan Technologies</span><Link to="/home" className="text-sm font-semibold text-blue-700 hover:text-blue-900">Back to home</Link></div></footer>
+  </main>
+}

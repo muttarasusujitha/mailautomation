@@ -100,6 +100,8 @@ Thumbs.db
 !/frontend/src/pages/PartnerOpportunities.jsx
 !/frontend/src/pages/TravelBookings.jsx
 !/frontend/src/pages/LmsTeamPortal.jsx
+!/frontend/src/pages/Solutions.jsx
+!/frontend/src/pages/Features.jsx
 
 # Logs and runtime
 .scannerwork/

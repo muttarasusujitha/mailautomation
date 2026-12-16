@@ -1,0 +1,37 @@
+# Deploy on a dedicated isolated runner EC2 only. Never combine with
+# docker-compose.yml on the production application host.
+services:
+  assessment-runner:
+    image: ghcr.io/muttarasusujitha/trainersync/assessment-runner:latest
+    build:
+      context: ..
+      dockerfile: microservices/services/assessment-runner/Dockerfile
+    restart: unless-stopped
+    init: true
+    group_add:
+      - "${DOCKER_SOCKET_GID:?Set DOCKER_SOCKET_GID to the host Docker socket group ID}"
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m,noexec,nosuid,nodev
+    ports:
+      - "${ASSESSMENT_RUNNER_BIND_ADDRESS:-127.0.0.1}:8120:8120"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:rw
+    environment:
+      ASSESSMENT_RUNNER_TOKEN: ${ASSESSMENT_RUNNER_TOKEN:?Set a unique runner token}
+      ASSESSMENT_SANDBOX_RUNTIME: runsc
+      ASSESSMENT_RUNNER_PYTHON_IMAGE: ${ASSESSMENT_RUNNER_PYTHON_IMAGE:-}
+      ASSESSMENT_RUNNER_BASH_IMAGE: ${ASSESSMENT_RUNNER_BASH_IMAGE:-}
+      ASSESSMENT_RUNNER_NODE_IMAGE: ${ASSESSMENT_RUNNER_NODE_IMAGE:-}
+      ASSESSMENT_RUNNER_TYPESCRIPT_IMAGE: ${ASSESSMENT_RUNNER_TYPESCRIPT_IMAGE:-}
+      ASSESSMENT_RUNNER_JAVA_IMAGE: ${ASSESSMENT_RUNNER_JAVA_IMAGE:-}
+      ASSESSMENT_RUNNER_GO_IMAGE: ${ASSESSMENT_RUNNER_GO_IMAGE:-}
+      ASSESSMENT_RUNNER_C_IMAGE: ${ASSESSMENT_RUNNER_C_IMAGE:-}
+      ASSESSMENT_RUNNER_CPP_IMAGE: ${ASSESSMENT_RUNNER_CPP_IMAGE:-}
+      ASSESSMENT_RUNNER_RUST_IMAGE: ${ASSESSMENT_RUNNER_RUST_IMAGE:-}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8120/health', timeout=3).read()"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
