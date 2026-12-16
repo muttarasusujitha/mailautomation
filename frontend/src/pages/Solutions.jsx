@@ -1,6 +1,6 @@
 import { Link, useNavigate } from 'react-router-dom'
 import {
-  ArrowRight, BookOpenCheck, BriefcaseBusiness, CalendarCheck2,
+  ArrowRight, BookOpenCheck, BriefcaseBusiness, CalendarCheck2, CheckCircle2,
   ClipboardList, FileCheck2, Mail, Plane, Search, Send, ShieldCheck, Sparkles,
   UsersRound, Workflow,
 } from 'lucide-react'
