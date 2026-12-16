@@ -15,7 +15,7 @@ import {
   MailCheck,
   LayoutDashboard, Users, User, Workflow, BookOpen, ClipboardCheck,
   Plane, Receipt, ChevronLeft, ChevronRight, ShieldCheck,
-  Mail, MessageCircle, Bus, Car
+  Mail, MessageCircle, Bus, Car, Ticket, Share2
 } from 'lucide-react'
 
 // ─── Design Tokens ───────────────────────────────────────────
@@ -1217,6 +1217,82 @@ const CSS = `
     text-align: center;
   }
 
+  /* LinkedIn sourcing story: two public discovery streams merge into staff review. */
+  .linkedin-sourcing { position:relative; overflow:hidden; padding:54px 24px 48px; background:radial-gradient(ellipse at 50% 0%,rgba(191,219,254,.38),transparent 54%),linear-gradient(180deg,#F7FAFF,#fff); }
+  .linkedin-sourcing-inner { width:min(1480px,100%); margin:0 auto; }
+  .linkedin-sourcing-heading { max-width:900px; margin:0 auto 12px; text-align:center; }
+  .linkedin-sourcing-kicker { display:inline-flex; align-items:center; gap:9px; margin-bottom:11px; color:#2563EB; font-size:11px; font-weight:850; letter-spacing:.12em; text-transform:uppercase; }
+  .linkedin-sourcing-title { margin:0 0 10px; color:#0F172A; font-family:'Plus Jakarta Sans',system-ui,sans-serif; font-size:clamp(26px,3.2vw,42px); line-height:1.08; letter-spacing:-.045em; }
+  .linkedin-sourcing-intro { max-width:780px; margin:0 auto; color:#52627A; font-size:14px; line-height:1.65; }
+  .linkedin-brand-mark { display:inline-grid; place-items:center; flex:0 0 auto; width:46px; height:46px; border-radius:12px; background:#0A66C2; box-shadow:0 6px 18px rgba(10,102,194,.22); }
+  .linkedin-brand-mark svg { width:67%; height:67%; }
+  .linkedin-flow-scene { position:relative; min-height:300px; margin:4px auto 0; }
+  .linkedin-flow-svg { position:absolute; inset:0; width:100%; height:100%; overflow:visible; }
+  .linkedin-flow-path-glow { fill:none; stroke-width:11; stroke-linecap:round; opacity:.17; filter:blur(2px); }
+  .linkedin-flow-path { fill:none; stroke-width:2.5; stroke-dasharray:8 12; stroke-linecap:round; animation:linkedinFlowDash 1.35s linear infinite; }
+  .linkedin-flow-client { stroke:#0A66C2; }
+  .linkedin-flow-trainer { stroke:#60A5FA; animation-delay:-.5s; }
+  .linkedin-flow-merge { stroke:#E879B9; animation-delay:-.85s; }
+  .linkedin-flow-continue { stroke:#2563EB; animation-delay:-.25s; }
+  @keyframes linkedinFlowDash { to { stroke-dashoffset:-40; } }
+  .linkedin-flow-junction { fill:#fff; stroke:#2563EB; stroke-width:3; filter:drop-shadow(0 0 8px rgba(37,99,235,.42)); }
+  .linkedin-flow-node { position:absolute; z-index:2; display:flex; align-items:center; gap:12px; max-width:290px; color:#17233B; }
+  .linkedin-flow-node-copy { display:grid; gap:5px; }
+  .linkedin-flow-node-copy strong { color:#17233B; font-size:14px; line-height:1.25; }
+  .linkedin-flow-node-copy small { color:#64748B; font-size:11px; line-height:1.4; }
+  .linkedin-flow-client-node { top:16%; left:1%; }
+  .linkedin-flow-trainer-node { bottom:14%; left:1%; }
+  .linkedin-flow-match-node { top:50%; left:53%; transform:translate(-50%,-50%); align-items:center; max-width:260px; }
+  .linkedin-flow-match-icon { display:grid; place-items:center; width:62px; height:62px; flex:0 0 auto; border:2px solid #60A5FA; border-radius:50%; color:#1D4ED8; background:linear-gradient(145deg,#fff,#EFF6FF); box-shadow:0 0 0 10px rgba(219,234,254,.65),0 8px 25px rgba(37,99,235,.15); animation:linkedinHubPulse 2.6s ease-in-out infinite; }
+  @keyframes linkedinHubPulse { 50% { box-shadow:0 0 0 15px rgba(219,234,254,.35),0 10px 30px rgba(37,99,235,.22); } }
+  .linkedin-flow-review-node { top:50%; right:1%; transform:translateY(-50%); }
+  .linkedin-flow-review-icon { display:grid; place-items:center; width:48px; height:48px; flex:0 0 auto; border:1px solid #BFDBFE; border-radius:50%; color:#2563EB; background:#fff; box-shadow:0 6px 20px rgba(37,99,235,.1); }
+  .linkedin-sourcing-foot { display:flex; justify-content:center; flex-wrap:wrap; gap:10px 28px; margin-top:-4px; color:#52627A; font-size:11px; font-weight:700; }
+  .linkedin-sourcing-foot span { display:inline-flex; align-items:center; gap:7px; }
+  .linkedin-sourcing-foot svg { color:#2563EB; }
+  @media(max-width:900px) { .linkedin-flow-scene { min-height:330px; } .linkedin-flow-client-node,.linkedin-flow-trainer-node { max-width:235px; } .linkedin-flow-node-copy strong { font-size:12px; } .linkedin-flow-node-copy small { font-size:10px; } .linkedin-flow-match-node { left:53%; max-width:220px; } .linkedin-flow-review-node { max-width:210px; } }
+  @media(max-width:620px) { .linkedin-sourcing { padding:38px 20px 36px; } .linkedin-sourcing-intro { font-size:12px; } .linkedin-flow-scene { display:grid; grid-template-columns:1fr; gap:18px; min-height:0; margin-top:23px; } .linkedin-flow-svg { display:none; } .linkedin-flow-node { position:relative; inset:auto; transform:none; max-width:none; } .linkedin-flow-node-copy strong { font-size:13px; } .linkedin-flow-node-copy small { font-size:10px; } .linkedin-flow-match-node { margin:2px 0; } .linkedin-flow-match-icon { width:50px; height:50px; } .linkedin-flow-review-icon { width:42px; height:42px; } .linkedin-sourcing-foot { justify-content:flex-start; margin-top:18px; font-size:10px; } }
+  @media(prefers-reduced-motion: reduce) { .linkedin-flow-path,.linkedin-flow-match-icon { animation:none !important; } }
+  .travel-agent-flow { position:relative; overflow:hidden; padding:52px 24px 44px; background:linear-gradient(180deg,#fff,#F4F8FF 52%,#fff); }
+  .travel-agent-inner { width:min(1480px,100%); margin:0 auto; }
+  .travel-agent-heading { max-width:850px; margin:0 auto 5px; text-align:center; }
+  .travel-agent-kicker { display:inline-flex; align-items:center; gap:8px; margin-bottom:10px; color:#2563EB; font-size:11px; font-weight:850; letter-spacing:.12em; text-transform:uppercase; }
+  .travel-agent-title { margin:0 0 10px; color:#0F172A; font-family:'Plus Jakarta Sans',system-ui,sans-serif; font-size:clamp(25px,3vw,40px); line-height:1.1; letter-spacing:-.04em; }
+  .travel-agent-intro { max-width:760px; margin:0 auto; color:#52627A; font-size:13px; line-height:1.6; }
+  .travel-agent-scene { position:relative; min-height:300px; margin:2px auto 0; }
+  .travel-agent-svg { position:absolute; inset:0; width:100%; height:100%; overflow:visible; }
+  .travel-path-glow { fill:none; stroke-width:12; stroke-linecap:round; opacity:.16; filter:blur(2px); }
+  .travel-path { fill:none; stroke-width:2.5; stroke-dasharray:8 12; stroke-linecap:round; animation:travelDash 1.25s linear infinite; }
+  .travel-path-main { stroke:#60A5FA; }
+  .travel-path-trainer { stroke:#2563EB; animation-delay:-.35s; }
+  .travel-path-client { stroke:#E879B9; animation-delay:-.75s; }
+  @keyframes travelDash { to { stroke-dashoffset:-40; } }
+  .travel-node { position:absolute; z-index:2; display:flex; align-items:center; gap:10px; max-width:245px; color:#17233B; }
+  .travel-node-copy { display:grid; gap:4px; }
+  .travel-node-copy strong { color:#17233B; font-size:12px; line-height:1.25; }
+  .travel-node-copy small { color:#64748B; font-size:10px; line-height:1.4; }
+  .travel-agent-source { top:50%; left:0; transform:translateY(-50%); }
+  .travel-agent-source-icon { display:grid; place-items:center; width:50px; height:50px; flex:0 0 auto; border:1.5px solid #93C5FD; border-radius:50%; color:#1D4ED8; background:#fff; box-shadow:0 0 0 7px #DBEAFE,0 7px 20px rgba(37,99,235,.12); animation:travelSearchPulse 2.4s ease-in-out infinite; }
+  @keyframes travelSearchPulse { 50% { box-shadow:0 0 0 12px rgba(219,234,254,.5),0 8px 24px rgba(37,99,235,.2); } }
+  .travel-search-node { top:50%; left:22%; transform:translateY(-50%); }
+  .travel-options-node { top:50%; left:43%; transform:translate(-50%,-50%); display:grid; justify-items:center; gap:12px; max-width:none; text-align:center; }
+  .travel-options-icons { display:flex; align-items:center; justify-content:center; gap:15px; }
+  .travel-option { display:grid; justify-items:center; gap:5px; color:#2563EB; font-size:9px; font-weight:800; }
+  .travel-option i { display:grid; place-items:center; width:36px; height:36px; border:1px solid #BFDBFE; border-radius:50%; background:rgba(255,255,255,.9); font-style:normal; animation:travelOptionFloat 3s ease-in-out infinite; }
+  .travel-option:nth-child(2) i { animation-delay:-1s; color:#60A5FA; }
+  .travel-option:nth-child(3) i { animation-delay:-2s; color:#E879B9; }
+  @keyframes travelOptionFloat { 50% { transform:translateY(-5px); box-shadow:0 7px 18px rgba(37,99,235,.12); } }
+  .travel-ticket-node { top:50%; left:67%; transform:translateY(-50%); }
+  .travel-ticket-icon { display:grid; place-items:center; width:48px; height:48px; flex:0 0 auto; border:1.5px solid #BFDBFE; border-radius:15px; color:#2563EB; background:#fff; box-shadow:0 7px 22px rgba(37,99,235,.1); }
+  .travel-share-node { top:50%; right:0; transform:translateY(-50%); display:grid; gap:14px; max-width:210px; }
+  .travel-recipient { display:flex; align-items:center; gap:8px; color:#334155; font-size:10px; font-weight:800; white-space:nowrap; }
+  .travel-recipient-icon { display:grid; place-items:center; width:32px; height:32px; border:1px solid #BFDBFE; border-radius:50%; color:#2563EB; background:#fff; }
+  .travel-sandbox-note { display:flex; justify-content:center; align-items:center; gap:8px; margin-top:-3px; color:#52627A; font-size:10px; font-weight:750; text-align:center; }
+  .travel-sandbox-note svg { color:#2563EB; }
+  @media(max-width:1050px) { .travel-node-copy strong { font-size:11px; } .travel-node-copy small { font-size:9px; } .travel-options-node { left:45%; } .travel-search-node { left:20%; } .travel-ticket-node { left:67%; } .travel-share-node { max-width:185px; } .travel-options-icons { gap:9px; } }
+  @media(max-width:700px) { .travel-agent-flow { padding:38px 20px 34px; } .travel-agent-scene { display:grid; grid-template-columns:1fr; gap:20px; min-height:0; margin-top:24px; } .travel-agent-svg { display:none; } .travel-node { position:relative; inset:auto; transform:none; max-width:none; } .travel-options-node { justify-items:start; text-align:left; } .travel-options-icons { justify-content:flex-start; } .travel-share-node { display:flex; flex-wrap:wrap; gap:12px; } .travel-node-copy strong { font-size:12px; } .travel-node-copy small { font-size:10px; } .travel-sandbox-note { justify-content:flex-start; margin-top:14px; font-size:9px; } }
+  @media(prefers-reduced-motion: reduce) { .travel-path,.travel-agent-source-icon,.travel-option i { animation:none !important; } }
+
   /* Pipeline step */
   .pipe-step-active { animation: borderAnim 2s ease-in-out infinite; }
 
@@ -1770,6 +1846,122 @@ function AgenticJourney() {
 
 
 // ─── Workflow Flow ────────────────────────────────────────────
+function LinkedInMark({ size = 46 }) {
+  return (
+    <span className="linkedin-brand-mark" style={{ width: size, height: size, borderRadius: Math.round(size * 0.22) }} aria-hidden="true">
+      <svg viewBox="0 0 24 24" focusable="false">
+        <path fill="#fff" d="M20.45 20.45h-3.55v-5.57c0-1.33-.03-3.04-1.85-3.04-1.85 0-2.14 1.45-2.14 2.94v5.67H9.35V9h3.42v1.56h.05c.47-.9 1.64-1.85 3.37-1.85 3.6 0 4.27 2.37 4.27 5.46v6.28ZM5.34 7.43a2.06 2.06 0 1 1 0-4.12 2.06 2.06 0 0 1 0 4.12ZM7.12 20.45H3.55V9h3.57v11.45ZM22.22 0H1.77C.79 0 0 .77 0 1.73v20.54C0 23.23.79 24 1.77 24h20.45c.98 0 1.78-.77 1.78-1.73V1.73C24 .77 23.2 0 22.22 0Z" />
+      </svg>
+    </span>
+  )
+}
+
+function LinkedInSourcingFlow() {
+  return (
+    <section className="linkedin-sourcing" id="linkedin-sourcing" aria-labelledby="linkedin-sourcing-title">
+      <div className="linkedin-sourcing-inner">
+        <div className="linkedin-sourcing-heading">
+          <div className="linkedin-sourcing-kicker"><LinkedInMark size={24} /> LinkedIn sourcing</div>
+          <h2 className="linkedin-sourcing-title" id="linkedin-sourcing-title">Find training requests. Find the trainers to deliver them.</h2>
+          <p className="linkedin-sourcing-intro">TrainerSync discovers public LinkedIn posts where organizations are seeking training, and searches public trainer profiles by domain and skills. Each source flows into its own reviewable record before staff shortlist or contact anyone.</p>
+        </div>
+
+        <div className="linkedin-flow-scene" role="img" aria-label="Public LinkedIn client posts and trainer profiles flow separately into TrainerSync matching, then to staff verification and shortlisting">
+          <svg className="linkedin-flow-svg" viewBox="0 0 1400 400" preserveAspectRatio="none" aria-hidden="true">
+            <path className="linkedin-flow-path-glow" stroke="#0A66C2" d="M250 100 C430 100 500 170 740 200" />
+            <path className="linkedin-flow-path linkedin-flow-client" d="M250 100 C430 100 500 170 740 200" />
+            <path className="linkedin-flow-path-glow" stroke="#60A5FA" d="M250 300 C430 300 500 230 740 200" />
+            <path className="linkedin-flow-path linkedin-flow-trainer" d="M250 300 C430 300 500 230 740 200" />
+            <path className="linkedin-flow-path-glow" stroke="#E879B9" d="M740 200 C920 200 1030 200 1290 200" />
+            <path className="linkedin-flow-path linkedin-flow-merge" d="M740 200 C920 200 1030 200 1290 200" />
+            <circle className="linkedin-flow-junction" cx="740" cy="200" r="8" />
+            <circle className="linkedin-flow-junction" cx="1290" cy="200" r="6" />
+          </svg>
+
+          <div className="linkedin-flow-node linkedin-flow-client-node">
+            <LinkedInMark />
+            <span className="linkedin-flow-node-copy"><strong>Client training requests</strong><small>Public posts seeking training</small></span>
+          </div>
+          <div className="linkedin-flow-node linkedin-flow-trainer-node">
+            <LinkedInMark />
+            <span className="linkedin-flow-node-copy"><strong>Trainer profile search</strong><small>Public profiles matched by skills and domain</small></span>
+          </div>
+          <div className="linkedin-flow-node linkedin-flow-match-node">
+            <span className="linkedin-flow-match-icon"><Workflow size={28} /></span>
+            <span className="linkedin-flow-node-copy"><strong>TrainerSync matching</strong><small>Separate leads and profiles, connected for review</small></span>
+          </div>
+          <div className="linkedin-flow-node linkedin-flow-review-node">
+            <span className="linkedin-flow-review-icon"><UserCheck size={24} /></span>
+            <span className="linkedin-flow-node-copy"><strong>Staff verify and shortlist</strong><small>People make the sourcing and outreach decisions</small></span>
+          </div>
+        </div>
+
+        <div className="linkedin-sourcing-foot">
+          <span><CheckCircle size={14} /> Public results only</span>
+          <span><CheckCircle size={14} /> Client leads stay separate by request</span>
+          <span><CheckCircle size={14} /> Staff verify before action</span>
+        </div>
+      </div>
+    </section>
+  )
+}
+
+function TravelAgentFlow() {
+  return (
+    <section className="travel-agent-flow" id="travel-logistics" aria-labelledby="travel-agent-title">
+      <div className="travel-agent-inner">
+        <div className="travel-agent-heading">
+          <div className="travel-agent-kicker"><Plane size={15} /> Travel Logistics Agent</div>
+          <h2 className="travel-agent-title" id="travel-agent-title">Search routes. Prepare tickets. Share the itinerary.</h2>
+          <p className="travel-agent-intro">After travel is authorized, the agent compares transport options, prepares the reservation details, and shares the itinerary with both the trainer and client.</p>
+        </div>
+        <div className="travel-agent-scene" role="img" aria-label="Travel logistics agent searches routes and transport options, prepares a sandbox ticket reservation, then shares the itinerary with trainer and client">
+          <svg className="travel-agent-svg" viewBox="0 0 1400 400" preserveAspectRatio="none" aria-hidden="true">
+            <path className="travel-path-glow" stroke="#60A5FA" d="M110 200 C190 200 245 200 315 200" />
+            <path className="travel-path travel-path-main" d="M110 200 C190 200 245 200 315 200" />
+            <path className="travel-path-glow" stroke="#2563EB" d="M420 200 C500 200 550 200 610 200" />
+            <path className="travel-path travel-path-main" d="M420 200 C500 200 550 200 610 200" />
+            <path className="travel-path-glow" stroke="#60A5FA" d="M790 200 C865 200 920 200 990 200" />
+            <path className="travel-path travel-path-main" d="M790 200 C865 200 920 200 990 200" />
+            <path className="travel-path-glow" stroke="#2563EB" d="M1080 200 C1160 200 1160 125 1300 125" />
+            <path className="travel-path travel-path-trainer" d="M1080 200 C1160 200 1160 125 1300 125" />
+            <path className="travel-path-glow" stroke="#E879B9" d="M1080 200 C1160 200 1160 275 1300 275" />
+            <path className="travel-path travel-path-client" d="M1080 200 C1160 200 1160 275 1300 275" />
+            <circle className="linkedin-flow-junction" cx="1080" cy="200" r="7" />
+          </svg>
+
+          <div className="travel-node travel-agent-source">
+            <span className="travel-agent-source-icon"><Plane size={22} /></span>
+            <span className="travel-node-copy"><strong>Travel Logistics Agent</strong><small>Authorized dates and route</small></span>
+          </div>
+          <div className="travel-node travel-search-node">
+            <span className="travel-agent-source-icon"><Search size={21} /></span>
+            <span className="travel-node-copy"><strong>Search transport</strong><small>Compare route and schedule</small></span>
+          </div>
+          <div className="travel-node travel-options-node">
+            <span className="travel-options-icons" aria-label="Flight, bus, and car options">
+              <span className="travel-option"><i><Plane size={17} /></i>Flight</span>
+              <span className="travel-option"><i><Bus size={17} /></i>Bus</span>
+              <span className="travel-option"><i><Car size={17} /></i>Car</span>
+            </span>
+            <span className="travel-node-copy"><strong>Compare options</strong><small>Choose the requested transport</small></span>
+          </div>
+          <div className="travel-node travel-ticket-node">
+            <span className="travel-ticket-icon"><Ticket size={22} /></span>
+            <span className="travel-node-copy"><strong>Prepare ticket details</strong><small>Reservation and itinerary</small></span>
+          </div>
+          <div className="travel-node travel-share-node">
+            <span className="travel-node-copy"><strong><Share2 size={14} /> Share itinerary</strong></span>
+            <span className="travel-recipient"><i className="travel-recipient-icon"><User size={16} /></i>Trainer</span>
+            <span className="travel-recipient"><i className="travel-recipient-icon"><Users size={16} /></i>Client</span>
+          </div>
+        </div>
+        <div className="travel-sandbox-note"><ShieldCheck size={13} />Sandbox booking flow only. Live ticket purchases are disabled.</div>
+      </div>
+    </section>
+  )
+}
+
 function HeroImagePanel() {
   return (
     <div className="hero-scene" role="group" aria-label="TrainerSync training operations preview">
@@ -2015,6 +2207,9 @@ export default function Home({ user, onLogout }) {
           </div>
         </div>
       </section>
+
+      <LinkedInSourcingFlow />
+      <TravelAgentFlow />
 
       <section id="features" style={{ background: 'linear-gradient(180deg, #F8FBFF, #EEF5FF 52%, #F8FBFF)', borderTop: `1px solid ${T.border}`, borderBottom: `1px solid ${T.border}`, padding: '76px 28px 88px' }}>
         <div style={{ maxWidth: 1440, margin: '0 auto' }}>
