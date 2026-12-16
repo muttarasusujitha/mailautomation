@@ -1,7 +1,7 @@
 import { Link, useNavigate } from 'react-router-dom'
 import {
   ArrowRight, BookOpenCheck, BriefcaseBusiness, CalendarCheck2, CheckCircle2,
-  ClipboardList, FileCheck2, Mail, Plane, Search, Send, ShieldCheck, Sparkles,
+  ClipboardList, FileCheck2, Mail, Plane, Search, Send, Sparkles,
   UsersRound, Workflow,
 } from 'lucide-react'
 import BrandMark from '../components/BrandMark'
@@ -48,14 +48,37 @@ const networkTone = {
   violet: { edge: '#9333EA', tile: 'border-fuchsia-200 bg-fuchsia-50 text-fuchsia-700' },
 }
 
-function AgentNetwork() {
-  return <div className="relative mx-auto w-full max-w-xl overflow-hidden rounded-[1.75rem] border border-blue-200 bg-white shadow-[0_30px_80px_-38px_rgba(37,99,235,.34)]" aria-label="Animated TrainerSync workflow graph">
-    <style>{`.solutions-network-grid{background-color:#fff;background-image:linear-gradient(rgba(37,99,235,.055) 1px,transparent 1px),linear-gradient(90deg,rgba(37,99,235,.055) 1px,transparent 1px);background-size:36px 36px}.solutions-flow{stroke-dasharray:8 8;animation:solutionsFlow 2.8s linear infinite}.solutions-node{animation:solutionsNodeGlow 4s ease-in-out infinite}.solutions-node:nth-of-type(2n){animation-delay:1s}@keyframes solutionsFlow{to{stroke-dashoffset:-64}}@keyframes solutionsNodeGlow{0%,100%{filter:drop-shadow(0 0 0 rgba(56,189,248,0))}50%{filter:drop-shadow(0 0 10px rgba(56,189,248,.38))}}@media(prefers-reduced-motion:reduce){.solutions-flow,.solutions-node{animation:none!important}.solutions-motion{display:none}}`}</style>
-    <div className="flex items-center justify-between border-b border-blue-100 bg-white/90 px-4 py-3 sm:px-5">
-      <span className="flex items-center gap-2 text-[11px] font-bold tracking-wide text-slate-900 sm:text-xs"><span className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-600 text-white"><Workflow size={16} /></span> TrainerSync workflow map</span>
-      <span className="inline-flex items-center gap-1.5 rounded-full border border-blue-200 bg-blue-50 px-2.5 py-1 text-[9px] font-bold uppercase tracking-[.12em] text-blue-700 sm:text-[10px]"><span className="h-1.5 w-1.5 rounded-full bg-blue-500" /> Connected flow</span>
+const teamTone = ['#2563EB', '#06B6D4', '#9333EA', '#0284C7']
+
+function TeamNetwork() {
+  return <div className="relative mt-10 md:h-[470px]">
+    <style>{`.team-flow-line{stroke-dasharray:10 10;animation:solutionsFlow 3.6s linear infinite}.team-flow-node{animation:solutionsNodeGlow 4s ease-in-out infinite}@media(prefers-reduced-motion:reduce){.team-flow-line,.team-flow-node{animation:none!important}}`}</style>
+    <svg className="pointer-events-none absolute inset-0 hidden h-full w-full md:block" viewBox="0 0 1000 470" preserveAspectRatio="none" aria-hidden="true">
+      <defs><linearGradient id="teamFlowColor" x1="0" y1="0" x2="1" y2="1"><stop stopColor="#2563EB"/><stop offset=".45" stopColor="#38BDF8"/><stop offset="1" stopColor="#D946EF"/></linearGradient></defs>
+      <g fill="none" stroke="url(#teamFlowColor)" strokeWidth="5" strokeLinecap="round" opacity=".8">
+        <path className="team-flow-line" d="M500 235 C410 185 330 130 210 92"/><path className="team-flow-line" d="M500 235 C590 185 670 130 790 92"/>
+        <path className="team-flow-line" d="M500 235 C410 285 330 340 210 378"/><path className="team-flow-line" d="M500 235 C590 285 670 340 790 378"/>
+        <path d="M210 92 C330 30 670 30 790 92 M210 378 C330 440 670 440 790 378" strokeWidth="2" opacity=".25"/>
+      </g>
+      <g className="team-flow-node"><circle cx="500" cy="235" r="20" fill="#fff" stroke="#2563EB" strokeWidth="5"/><circle cx="500" cy="235" r="6" fill="#38BDF8"/></g>
+    </svg>
+    <div className="relative mb-8 flex items-center gap-3 border-b border-blue-100 pb-5 md:absolute md:left-1/2 md:top-1/2 md:z-10 md:mb-0 md:-translate-x-1/2 md:-translate-y-1/2 md:border-0 md:bg-[#F7FAFF] md:px-5 md:py-3">
+      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border-2 border-blue-500 bg-white text-blue-700 shadow-[0_0_28px_rgba(37,99,235,.2)]"><Workflow size={21}/></span>
+      <span><strong className="block text-sm font-extrabold text-slate-950">Training workflow</strong><span className="text-xs text-slate-500">One connected workspace</span></span>
     </div>
-    <div className="solutions-network-grid relative aspect-[1.17/1] min-h-[390px] sm:min-h-[430px]">
+    <div className="relative grid gap-8 before:absolute before:bottom-5 before:left-[21px] before:top-5 before:w-[3px] before:bg-gradient-to-b before:from-blue-600 before:via-sky-400 before:to-fuchsia-400 md:static md:block md:before:hidden">
+      {teams.map(({ icon: Icon, title, description }, index) => <article key={title} className={`relative flex gap-4 pl-1 md:absolute md:w-[290px] md:pl-0 ${index === 0 ? 'md:left-[4%] md:top-[7%]' : index === 1 ? 'md:right-[4%] md:top-[7%]' : index === 2 ? 'md:bottom-[7%] md:left-[4%]' : 'md:bottom-[7%] md:right-[4%]'}`}>
+        <span className="relative z-10 flex h-11 w-11 shrink-0 items-center justify-center rounded-full border-2 bg-white shadow-[0_0_0_7px_#F7FAFF]" style={{ borderColor: teamTone[index], color: teamTone[index] }}><Icon size={19}/></span>
+        <div className="pt-0.5"><h3 className="font-bold text-slate-950">{title}</h3><p className="mt-1 max-w-xs text-sm leading-6 text-slate-600">{description}</p><a href="#capabilities" className="mt-2 inline-flex items-center gap-1 text-xs font-bold text-blue-700 hover:text-blue-900">Explore capabilities <ArrowRight size={13}/></a></div>
+      </article>)}
+    </div>
+  </div>
+}
+
+function AgentNetwork() {
+  return <div className="relative mx-auto w-full max-w-xl" aria-label="Animated TrainerSync workflow graph">
+    <style>{`.solutions-network-grid{background-color:#fff;background-image:linear-gradient(rgba(37,99,235,.055) 1px,transparent 1px),linear-gradient(90deg,rgba(37,99,235,.055) 1px,transparent 1px);background-size:36px 36px}.solutions-flow{stroke-dasharray:8 8;animation:solutionsFlow 2.8s linear infinite}.solutions-node{animation:solutionsNodeGlow 4s ease-in-out infinite}.solutions-node:nth-of-type(2n){animation-delay:1s}@keyframes solutionsFlow{to{stroke-dashoffset:-64}}@keyframes solutionsNodeGlow{0%,100%{filter:drop-shadow(0 0 0 rgba(56,189,248,0))}50%{filter:drop-shadow(0 0 10px rgba(56,189,248,.38))}}@media(prefers-reduced-motion:reduce){.solutions-flow,.solutions-node{animation:none!important}.solutions-motion{display:none}}`}</style>
+    <div className="solutions-network-grid relative aspect-[1.17/1] min-h-[390px] overflow-hidden sm:min-h-[430px]">
       <svg className="absolute inset-0 h-full w-full" viewBox="0 0 800 680" preserveAspectRatio="none" aria-hidden="true">
         <defs><linearGradient id="solutionsLine" x1="0" y1="0" x2="1" y2="1"><stop stopColor="#38BDF8" /><stop offset=".52" stopColor="#3B82F6" /><stop offset="1" stopColor="#C084FC" /></linearGradient><filter id="solutionsGlow"><feGaussianBlur stdDeviation="3" result="blur" /><feMerge><feMergeNode in="blur" /><feMergeNode in="SourceGraphic" /></feMerge></filter></defs>
         <g fill="none" strokeWidth="3.5" strokeLinecap="round">
@@ -79,7 +102,6 @@ function AgentNetwork() {
         <span className="mt-1.5 rounded-full border border-blue-200 bg-white/95 px-2.5 py-1 text-[8px] font-extrabold tracking-wide text-blue-800 shadow-sm sm:text-[9px]">WORKFLOW ORCHESTRATOR</span>
       </div>
     </div>
-    <div className="flex items-center justify-between gap-3 border-t border-blue-100 bg-white px-4 py-3 sm:px-5"><p className="flex items-center gap-2 text-[9px] leading-4 text-slate-600 sm:text-[10px]"><ShieldCheck size={14} className="shrink-0 text-blue-600" /> AI supports the work; people approve decisions.</p><span className="shrink-0 text-[8px] font-bold uppercase tracking-[.14em] text-blue-600 sm:text-[9px]">Request → delivery</span></div>
   </div>
 }
 
@@ -133,14 +155,7 @@ export default function Solutions({ user, onLogout }) {
 
     <section id="teams" className="mx-auto max-w-7xl scroll-mt-24 px-5 py-16 sm:px-8 lg:py-20">
       <div className="max-w-2xl"><p className="text-xs font-extrabold uppercase tracking-[.18em] text-blue-700">By team</p><h2 className="mt-3 text-3xl font-extrabold tracking-[-.04em] sm:text-4xl">A clearer view for everyone involved.</h2><p className="mt-4 leading-7 text-slate-600">Give each team a focused place in the same training delivery process.</p></div>
-      <div className="mt-9 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        {teams.map(({ icon: Icon, title, description }, index) => <article key={title} className="group relative overflow-hidden rounded-2xl border border-blue-100 bg-white p-5 shadow-[0_5px_24px_-18px_rgba(15,23,42,.32)] transition duration-300 hover:-translate-y-1 hover:border-blue-300 hover:shadow-[0_20px_38px_-26px_rgba(37,99,235,.45)]">
-          <span className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-blue-600 via-sky-400 to-blue-200 opacity-70 transition group-hover:opacity-100" />
-          <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-blue-50 text-blue-700 transition group-hover:bg-blue-600 group-hover:text-white"><Icon size={20} /></span>
-          <h3 className="mt-5 font-bold text-slate-950">{title}</h3><p className="mt-2 text-sm leading-6 text-slate-600">{description}</p>
-          <a href="#capabilities" className="mt-5 inline-flex items-center gap-1 text-xs font-bold text-blue-700">Explore capabilities <ArrowRight size={13} /></a>
-        </article>)}
-      </div>
+      <TeamNetwork />
     </section>
 
     <section className="border-y border-blue-100 bg-white">
