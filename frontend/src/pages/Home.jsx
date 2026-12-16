@@ -15,7 +15,7 @@ import {
   MailCheck,
   LayoutDashboard, Users, User, Workflow, BookOpen, ClipboardCheck,
   Plane, Receipt, ChevronLeft, ChevronRight, ShieldCheck,
-  Mail, MessageCircle, Bus, Car, Ticket, Share2
+  Mail, MessageCircle, Bus, Car, Ticket, Share2, MapPin
 } from 'lucide-react'
 
 // ─── Design Tokens ───────────────────────────────────────────
@@ -1259,7 +1259,7 @@ const CSS = `
   .travel-agent-kicker { display:inline-flex; align-items:center; gap:8px; margin-bottom:10px; color:#2563EB; font-size:11px; font-weight:850; letter-spacing:.12em; text-transform:uppercase; }
   .travel-agent-title { margin:0 0 10px; color:#0F172A; font-family:'Plus Jakarta Sans',system-ui,sans-serif; font-size:clamp(25px,3vw,40px); line-height:1.1; letter-spacing:-.04em; }
   .travel-agent-intro { max-width:760px; margin:0 auto; color:#52627A; font-size:13px; line-height:1.6; }
-  .travel-agent-scene { position:relative; min-height:300px; margin:2px auto 0; }
+  .travel-agent-scene { position:relative; min-height:350px; margin:2px auto 0; }
   .travel-agent-svg { position:absolute; inset:0; width:100%; height:100%; overflow:visible; }
   .travel-path-glow { fill:none; stroke-width:12; stroke-linecap:round; opacity:.16; filter:blur(2px); }
   .travel-path { fill:none; stroke-width:2.5; stroke-dasharray:8 12; stroke-linecap:round; animation:travelDash 1.25s linear infinite; }
@@ -1271,7 +1271,7 @@ const CSS = `
   .travel-node-copy { display:grid; gap:4px; }
   .travel-node-copy strong { color:#17233B; font-size:12px; line-height:1.25; }
   .travel-node-copy small { color:#64748B; font-size:10px; line-height:1.4; }
-  .travel-agent-source { top:50%; left:0; transform:translateY(-50%); }
+  .travel-agent-source { top:50%; left:1.5%; transform:translateY(-50%); }
   .travel-agent-source-icon { display:grid; place-items:center; width:50px; height:50px; flex:0 0 auto; border:1.5px solid #93C5FD; border-radius:50%; color:#1D4ED8; background:#fff; box-shadow:0 0 0 7px #DBEAFE,0 7px 20px rgba(37,99,235,.12); animation:travelSearchPulse 2.4s ease-in-out infinite; }
   @keyframes travelSearchPulse { 50% { box-shadow:0 0 0 12px rgba(219,234,254,.5),0 8px 24px rgba(37,99,235,.2); } }
   .travel-search-node { top:50%; left:22%; transform:translateY(-50%); }
@@ -1284,14 +1284,36 @@ const CSS = `
   @keyframes travelOptionFloat { 50% { transform:translateY(-5px); box-shadow:0 7px 18px rgba(37,99,235,.12); } }
   .travel-ticket-node { top:50%; left:67%; transform:translateY(-50%); }
   .travel-ticket-icon { display:grid; place-items:center; width:48px; height:48px; flex:0 0 auto; border:1.5px solid #BFDBFE; border-radius:15px; color:#2563EB; background:#fff; box-shadow:0 7px 22px rgba(37,99,235,.1); }
-  .travel-share-node { top:50%; right:0; transform:translateY(-50%); display:grid; gap:14px; max-width:210px; }
-  .travel-recipient { display:flex; align-items:center; gap:8px; color:#334155; font-size:10px; font-weight:800; white-space:nowrap; }
-  .travel-recipient-icon { display:grid; place-items:center; width:32px; height:32px; border:1px solid #BFDBFE; border-radius:50%; color:#2563EB; background:#fff; }
+  .travel-share-node { top:50%; right:1%; transform:translateY(-50%); display:grid; gap:9px; width:276px; max-width:276px; padding:12px; border:1px solid #CFE0FB; border-radius:16px; background:rgba(255,255,255,.96); box-shadow:0 14px 38px rgba(36,79,151,.13); animation:travelChatArrive .7s .45s both cubic-bezier(.2,.8,.2,1); }
+  @keyframes travelChatArrive { from { opacity:0; transform:translate(18px,-50%) scale(.97); } to { opacity:1; transform:translate(0,-50%) scale(1); } }
+  .travel-chat-header { display:flex; align-items:center; gap:9px; padding-bottom:9px; border-bottom:1px solid #E7EEF8; }
+  .travel-chat-group-avatar { position:relative; display:grid; place-items:center; width:38px; height:38px; flex:0 0 auto; border-radius:13px; color:#fff; background:linear-gradient(140deg,#1D4ED8,#60A5FA); }
+  .travel-chat-group-avatar::after { position:absolute; right:-3px; bottom:-3px; width:11px; height:11px; border:2px solid #fff; border-radius:50%; background:#22C55E; content:''; }
+  .travel-chat-heading { display:grid; gap:3px; min-width:0; }
+  .travel-chat-heading strong { color:#17233B; font-size:10px; }
+  .travel-chat-heading small { color:#71819B; font-size:8px; }
+  .travel-chat-channel { display:inline-flex; align-items:center; gap:4px; margin-left:auto; color:#15803D; font-size:8px; font-weight:800; white-space:nowrap; }
+  .travel-chat-route { display:flex; align-items:center; gap:8px; padding:7px 8px; border-radius:10px; color:#2563EB; background:#EFF6FF; }
+  .travel-chat-route-copy { display:grid; gap:2px; }
+  .travel-chat-route-copy strong { color:#1E3A5F; font-size:9px; }
+  .travel-chat-route-copy small { color:#71819B; font-size:8px; }
+  .travel-chat-message { width:94%; padding:8px; border:1px solid #E4EAF1; border-radius:4px 12px 12px 12px; background:#F8FAFC; animation:travelMessageArrive .55s 1s both ease-out; }
+  @keyframes travelMessageArrive { from { opacity:0; transform:translateY(8px); } to { opacity:1; transform:translateY(0); } }
+  .travel-chat-sender { display:block; margin-bottom:3px; color:#2563EB; font-size:8px; font-weight:850; }
+  .travel-chat-message p { margin:0 0 7px; color:#475569; font-size:8px; line-height:1.4; }
+  .travel-ticket-share { display:flex; align-items:center; gap:7px; padding:7px; border:1px solid #D5E4FB; border-radius:9px; color:#2563EB; background:#fff; animation:travelTicketGlow 2.8s 1.5s ease-in-out infinite; }
+  @keyframes travelTicketGlow { 50% { box-shadow:0 0 0 4px rgba(96,165,250,.12); border-color:#93C5FD; } }
+  .travel-ticket-share-copy { display:grid; gap:3px; min-width:0; }
+  .travel-ticket-share-copy strong { color:#17233B; font-size:8px; }
+  .travel-ticket-share-copy small { color:#71819B; font-size:7px; }
+  .travel-chat-delivery { display:flex; align-items:center; justify-content:flex-end; gap:4px; margin-top:5px; color:#64748B; font-size:7px; }
+  .travel-chat-delivery svg { color:#22A7A1; }
   .travel-sandbox-note { display:flex; justify-content:center; align-items:center; gap:8px; margin-top:-3px; color:#52627A; font-size:10px; font-weight:750; text-align:center; }
   .travel-sandbox-note svg { color:#2563EB; }
-  @media(max-width:1050px) { .travel-node-copy strong { font-size:11px; } .travel-node-copy small { font-size:9px; } .travel-options-node { left:45%; } .travel-search-node { left:20%; } .travel-ticket-node { left:67%; } .travel-share-node { max-width:185px; } .travel-options-icons { gap:9px; } }
-  @media(max-width:700px) { .travel-agent-flow { padding:38px 20px 34px; } .travel-agent-scene { display:grid; grid-template-columns:1fr; gap:20px; min-height:0; margin-top:24px; } .travel-agent-svg { display:none; } .travel-node { position:relative; inset:auto; transform:none; max-width:none; } .travel-options-node { justify-items:start; text-align:left; } .travel-options-icons { justify-content:flex-start; } .travel-share-node { display:flex; flex-wrap:wrap; gap:12px; } .travel-node-copy strong { font-size:12px; } .travel-node-copy small { font-size:10px; } .travel-sandbox-note { justify-content:flex-start; margin-top:14px; font-size:9px; } }
-  @media(prefers-reduced-motion: reduce) { .travel-path,.travel-agent-source-icon,.travel-option i { animation:none !important; } }
+  @media(max-width:1050px) { .travel-node-copy strong { font-size:11px; } .travel-node-copy small { font-size:9px; } .travel-options-node { left:45%; } .travel-search-node { left:20%; } .travel-ticket-node { left:67%; } .travel-options-icons { gap:9px; } }
+  @media(max-width:900px) { .travel-agent-scene { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:22px 30px; min-height:0; margin-top:26px; align-items:center; } .travel-agent-svg { display:none; } .travel-node { position:relative; inset:auto; transform:none; max-width:none; } .travel-options-node { justify-items:start; text-align:left; } .travel-options-icons { justify-content:flex-start; } .travel-share-node { grid-column:1 / -1; justify-self:center; width:min(420px,100%); max-width:none; } }
+  @media(max-width:700px) { .travel-agent-flow { padding:38px 20px 34px; } .travel-agent-scene { grid-template-columns:1fr; gap:20px; } .travel-share-node { grid-column:auto; width:min(360px,100%); justify-self:start; } .travel-node-copy strong { font-size:12px; } .travel-node-copy small { font-size:10px; } .travel-sandbox-note { justify-content:flex-start; margin-top:14px; font-size:9px; } }
+  @media(prefers-reduced-motion: reduce) { .travel-path,.travel-agent-source-icon,.travel-option i,.travel-share-node,.travel-chat-message,.travel-ticket-share { animation:none !important; } }
 
   /* Pipeline step */
   .pipe-step-active { animation: borderAnim 2s ease-in-out infinite; }
@@ -1915,7 +1937,7 @@ function TravelAgentFlow() {
           <h2 className="travel-agent-title" id="travel-agent-title">Search routes. Prepare tickets. Share the itinerary.</h2>
           <p className="travel-agent-intro">After travel is authorized, the agent compares transport options, prepares the reservation details, and shares the itinerary with both the trainer and client.</p>
         </div>
-        <div className="travel-agent-scene" role="img" aria-label="Travel logistics agent searches routes and transport options, prepares a sandbox ticket reservation, then shares the itinerary with trainer and client">
+        <div className="travel-agent-scene" role="group" aria-label="Travel logistics route search and itinerary sharing example">
           <svg className="travel-agent-svg" viewBox="0 0 1400 400" preserveAspectRatio="none" aria-hidden="true">
             <path className="travel-path-glow" stroke="#60A5FA" d="M110 200 C190 200 245 200 315 200" />
             <path className="travel-path travel-path-main" d="M110 200 C190 200 245 200 315 200" />
@@ -1950,10 +1972,26 @@ function TravelAgentFlow() {
             <span className="travel-ticket-icon"><Ticket size={22} /></span>
             <span className="travel-node-copy"><strong>Prepare ticket details</strong><small>Reservation and itinerary</small></span>
           </div>
-          <div className="travel-node travel-share-node">
-            <span className="travel-node-copy"><strong><Share2 size={14} /> Share itinerary</strong></span>
-            <span className="travel-recipient"><i className="travel-recipient-icon"><User size={16} /></i>Trainer</span>
-            <span className="travel-recipient"><i className="travel-recipient-icon"><Users size={16} /></i>Client</span>
+          <div className="travel-node travel-share-node" aria-label="Example WhatsApp group itinerary share to client and trainer">
+            <div className="travel-chat-header">
+              <span className="travel-chat-group-avatar"><Users size={18} /></span>
+              <span className="travel-chat-heading"><strong>Training travel group</strong><small>Client · Trainer · Operations</small></span>
+              <span className="travel-chat-channel"><MessageCircle size={12} /> WhatsApp</span>
+            </div>
+            <div className="travel-chat-route">
+              <MapPin size={15} />
+              <span className="travel-chat-route-copy"><strong>Bengaluru → Hyderabad</strong><small>Example route · 12–14 Jan</small></span>
+            </div>
+            <div className="travel-chat-message">
+              <span className="travel-chat-sender">Travel Logistics Agent</span>
+              <p>Proposed travel details are ready for the trainer and client to review.</p>
+              <div className="travel-ticket-share">
+                <Ticket size={19} />
+                <span className="travel-ticket-share-copy"><strong>Flight itinerary</strong><small>Example ticket · pending approval</small></span>
+                <Share2 size={13} />
+              </div>
+              <span className="travel-chat-delivery">Shared with Client and Trainer <CheckCircle size={10} /></span>
+            </div>
           </div>
         </div>
         <div className="travel-sandbox-note"><ShieldCheck size={13} />Sandbox booking flow only. Live ticket purchases are disabled.</div>
