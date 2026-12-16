@@ -1,0 +1,21 @@
+{
+  "pack_id": "python-unit-converter-v1",
+  "title": "Python Unit Converter",
+  "source_course": "Python · Numbers, Strings and Type Conversion",
+  "source_dataset": "microservices/services/trainer-service/app/datasets_levels/python.json",
+  "entrypoint": "converter.py",
+  "language": "python",
+  "grading_mode": "python_script",
+  "prompt": "Write converter.py as a command-line program. It reads one line containing a number and a unit: km, mi, kg, or lb. Convert to the paired unit (km↔mi, kg↔lb), print only the converted value rounded to exactly two decimal places followed by a space and the target unit. For invalid numbers or unknown units, exit non-zero and print a concise error without a traceback.",
+  "checks": [
+    {"case_id": "case-1", "title": "Kilometres to miles", "points": 2},
+    {"case_id": "case-2", "title": "Kilograms to pounds", "points": 2},
+    {"case_id": "case-3", "title": "Miles to kilometres", "points": 1},
+    {"case_id": "case-4", "title": "Pounds to kilograms", "points": 1},
+    {"case_id": "case-5", "title": "Zero and two-decimal formatting", "points": 1},
+    {"case_id": "case-6", "title": "Reject non-numeric input without traceback", "points": 1},
+    {"case_id": "case-7", "title": "Reject unknown units without traceback", "points": 1}
+  ],
+  "maximum_score": 9,
+  "rubric": "Score is the sum of passed executable checks. This pack clarifies the original lab's input/output contract so the checks are deterministic; it does not award points for code appearance alone."
+}

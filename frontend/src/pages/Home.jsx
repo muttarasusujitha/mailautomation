@@ -2093,8 +2093,9 @@ export default function Home({ user, onLogout }) {
 
   const NAV_LINKS = [
     ['Workflow', '#workflow'],
-    ['Platform features', '#features'],
+    ['Features', '/features'],
     ['Pipeline', '#pipeline'],
+    ['Solutions', '/solutions'],
   ]
 
   return (
@@ -2119,9 +2120,10 @@ export default function Home({ user, onLogout }) {
 
         {/* Desktop nav */}
         <div className="hide-mobile" style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-          {NAV_LINKS.map(([label, href]) => (
-            <a key={label} href={href} className="nav-link">{label}</a>
-          ))}
+          {NAV_LINKS.map(([label, href]) => href.startsWith('#')
+            ? <a key={label} href={href} className="nav-link">{label}</a>
+            : <button key={label} type="button" onClick={() => navigate(href)} className="nav-link" style={{ border: 0, background: 'transparent', cursor: 'pointer', fontFamily: 'inherit' }}>{label}</button>
+          )}
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -2283,7 +2285,7 @@ export default function Home({ user, onLogout }) {
             </div>
 
             {[
-              { title: 'Platform', links: ['Dashboard', 'AI Matching', 'Pipeline', 'Analytics', 'Client Inbox'] },
+              { title: 'Platform', links: ['Dashboard', 'AI Matching', 'Pipeline', 'Analytics', 'Client Inbox', 'Solutions', 'Features'] },
               { title: 'Company', links: ['About', 'Contact', 'Privacy Policy', 'Terms', 'Support'] },
             ].map(({ title, links }) => (
               <div key={title}>
@@ -2293,7 +2295,7 @@ export default function Home({ user, onLogout }) {
                     <li key={l}>
                       <button style={{ fontSize: 13, color: '#475569', cursor: 'pointer', transition: 'color 0.15s', background: 'none', border: 'none', padding: 0, font: 'inherit' }}
                         onMouseEnter={e => e.target.style.color = T.brand}
-                        onMouseLeave={e => e.target.style.color = '#475569'}>{l}</button>
+                        onMouseLeave={e => e.target.style.color = '#475569'} onClick={() => { if (l === 'Solutions') navigate('/solutions'); if (l === 'Features') navigate('/features') }}>{l}</button>
                     </li>
                   ))}
                 </ul>

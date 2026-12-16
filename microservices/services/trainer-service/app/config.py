@@ -21,6 +21,8 @@ class Settings(BaseSettings):
     CORE_API_URL: str = "http://core-api:8001"
     AUTH_SERVICE_URL: str = "http://auth-service:8008"
     INTERNAL_SERVICE_TOKEN: str = ""
+    ASSESSMENT_RUNNER_URL: str = ""
+    ASSESSMENT_RUNNER_TOKEN: str = ""
     CURRICULUM_S3_BUCKET: str = "trainersync-toc-datasets-856114195130-eu-north-1"
     CURRICULUM_S3_KEY: str = "toc-datasets/current.zip"
     RESUME_S3_BUCKET: str = "trainersync-toc-datasets-856114195130-eu-north-1"
