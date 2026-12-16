@@ -32,20 +32,22 @@ const capabilities = [
 ]
 
 const networkNodes = [
-  { key: 'request', x: 13, y: 18, icon: Mail, title: 'Client requirement', detail: 'Email intake', tone: 'sky' },
+  { key: 'request', x: 13, y: 18, icon: Mail, title: 'Client request', detail: 'Email intake', tone: 'amber' },
   { key: 'resume', x: 42, y: 11, icon: FileCheck2, title: 'Resume evidence', detail: 'Profile parsing', tone: 'blue' },
   { key: 'linkedin', x: 84, y: 19, icon: Search, title: 'LinkedIn search', detail: 'Trainer discovery', tone: 'violet' },
   { key: 'matching', x: 86, y: 51, icon: UsersRound, title: 'Match & shortlist', detail: 'Human review', tone: 'sky' },
   { key: 'outreach', x: 77, y: 81, icon: Send, title: 'Outreach', detail: 'Ollama drafts', tone: 'violet' },
   { key: 'interview', x: 48, y: 91, icon: CalendarCheck2, title: 'Interview', detail: 'Meet & reminders', tone: 'blue' },
-  { key: 'learning', x: 17, y: 79, icon: BookOpenCheck, title: 'LMS & assessment', detail: 'Materials · grading', tone: 'sky' },
-  { key: 'finance', x: 13, y: 49, icon: ClipboardList, title: 'PO & invoice', detail: 'Finance tracking', tone: 'violet' },
+  { key: 'learning', x: 17, y: 79, icon: BookOpenCheck, title: 'LMS & assessment', detail: 'Materials · grading', tone: 'lime' },
+  { key: 'finance', x: 13, y: 49, icon: ClipboardList, title: 'PO & invoice', detail: 'Finance tracking', tone: 'amber' },
 ]
 
 const networkTone = {
-  sky: { edge: '#0284C7', tile: 'border-sky-200 bg-sky-50 text-sky-700' },
-  blue: { edge: '#2563EB', tile: 'border-blue-200 bg-blue-50 text-blue-700' },
-  violet: { edge: '#9333EA', tile: 'border-fuchsia-200 bg-fuchsia-50 text-fuchsia-700' },
+  sky: { edge: '#0284C7', tile: 'border-sky-500 text-sky-700' },
+  blue: { edge: '#2563EB', tile: 'border-blue-600 text-blue-700' },
+  violet: { edge: '#9333EA', tile: 'border-fuchsia-500 text-fuchsia-700' },
+  amber: { edge: '#EAB308', tile: 'border-yellow-500 text-yellow-700' },
+  lime: { edge: '#65A30D', tile: 'border-lime-600 text-lime-700' },
 }
 
 const teamTone = ['#2563EB', '#06B6D4', '#9333EA', '#0284C7']
@@ -80,12 +82,12 @@ function AgentNetwork() {
     <style>{`.solutions-network-grid{background:transparent}.solutions-flow{stroke-dasharray:8 8;animation:solutionsFlow 2.8s linear infinite}.solutions-node{animation:solutionsNodeGlow 4s ease-in-out infinite}.solutions-node:nth-of-type(2n){animation-delay:1s}@keyframes solutionsFlow{to{stroke-dashoffset:-64}}@keyframes solutionsNodeGlow{0%,100%{filter:drop-shadow(0 0 0 rgba(56,189,248,0))}50%{filter:drop-shadow(0 0 10px rgba(56,189,248,.38))}}@media(prefers-reduced-motion:reduce){.solutions-flow,.solutions-node{animation:none!important}.solutions-motion{display:none}}`}</style>
     <div className="solutions-network-grid relative aspect-[1.17/1] min-h-[390px] overflow-hidden sm:min-h-[430px]">
       <svg className="absolute inset-0 h-full w-full" viewBox="0 0 800 680" preserveAspectRatio="none" aria-hidden="true">
-        <defs><linearGradient id="solutionsLine" x1="0" y1="0" x2="1" y2="1"><stop stopColor="#38BDF8" /><stop offset=".52" stopColor="#3B82F6" /><stop offset="1" stopColor="#C084FC" /></linearGradient><filter id="solutionsGlow"><feGaussianBlur stdDeviation="3" result="blur" /><feMerge><feMergeNode in="blur" /><feMergeNode in="SourceGraphic" /></feMerge></filter></defs>
+        <defs><linearGradient id="solutionsLine" x1="0" y1="0" x2="1" y2="1"><stop stopColor="#EAB308" /><stop offset=".28" stopColor="#2563EB" /><stop offset=".58" stopColor="#9333EA" /><stop offset=".82" stopColor="#65A30D" /><stop offset="1" stopColor="#EAB308" /></linearGradient><filter id="solutionsGlow"><feGaussianBlur stdDeviation="3" result="blur" /><feMerge><feMergeNode in="blur" /><feMergeNode in="SourceGraphic" /></feMerge></filter></defs>
         <g fill="none" strokeWidth="3.5" strokeLinecap="round">
-          <path d="M400 340 C300 280 210 190 104 122" stroke="#38BDF8" strokeOpacity=".82" /><path d="M400 340 C400 245 350 160 336 75" stroke="#2563EB" strokeOpacity=".78" />
-          <path d="M400 340 C500 255 590 175 672 129" stroke="#8B5CF6" strokeOpacity=".78" /><path d="M400 340 C520 335 605 340 688 347" stroke="#0EA5E9" strokeOpacity=".8" />
-          <path d="M400 340 C515 430 585 505 616 551" stroke="#D946EF" strokeOpacity=".74" /><path d="M400 340 C405 440 390 535 384 619" stroke="#3B82F6" strokeOpacity=".82" />
-          <path d="M400 340 C285 425 205 510 136 537" stroke="#06B6D4" strokeOpacity=".8" /><path d="M400 340 C285 340 195 338 104 333" stroke="#6366F1" strokeOpacity=".8" />
+          <path d="M400 340 C300 280 210 190 104 122" stroke="#EAB308" strokeOpacity=".96" /><path d="M400 340 C400 245 350 160 336 75" stroke="#2563EB" strokeOpacity=".96" />
+          <path d="M400 340 C500 255 590 175 672 129" stroke="#9333EA" strokeOpacity=".96" /><path d="M400 340 C520 335 605 340 688 347" stroke="#0284C7" strokeOpacity=".96" />
+          <path d="M400 340 C515 430 585 505 616 551" stroke="#9333EA" strokeOpacity=".96" /><path d="M400 340 C405 440 390 535 384 619" stroke="#2563EB" strokeOpacity=".96" />
+          <path d="M400 340 C285 425 205 510 136 537" stroke="#65A30D" strokeOpacity=".96" /><path d="M400 340 C285 340 195 338 104 333" stroke="#EAB308" strokeOpacity=".96" />
           <path d="M104 122 C175 100 245 83 336 75 C475 63 600 92 672 129 C746 168 750 270 688 347 C670 444 655 516 616 551 C551 617 473 632 384 619 C283 605 193 568 136 537 C75 500 62 402 104 333 C135 250 135 180 104 122" stroke="url(#solutionsLine)" strokeOpacity=".34" strokeWidth="2.5" />
         </g>
         <path id="solutions-agent-route" className="solutions-flow" d="M104 122 C175 100 245 83 336 75 C475 63 600 92 672 129 C746 168 750 270 688 347 C670 444 655 516 616 551 C551 617 473 632 384 619 C283 605 193 568 136 537 C75 500 62 402 104 333 C135 250 135 180 104 122" fill="none" stroke="#2563EB" strokeWidth="4.5" filter="url(#solutionsGlow)" />
@@ -94,8 +96,8 @@ function AgentNetwork() {
         <circle cx="400" cy="340" r="9" fill="#BAE6FD" filter="url(#solutionsGlow)" />
       </svg>
       {networkNodes.map(({ key, x, y, icon: Icon, title, detail, tone }, index) => <div key={key} className="solutions-node absolute -translate-x-1/2 -translate-y-1/2" style={{ left: `${x}%`, top: `${y}%`, animationDelay: `${index * 260}ms` }}>
-        <div className={`mx-auto flex h-8 w-8 items-center justify-center rounded-xl border shadow-[0_4px_24px_-10px_rgba(96,165,250,.8)] sm:h-10 sm:w-10 ${networkTone[tone].tile}`}><Icon size={16} className="sm:hidden" /><Icon size={19} className="hidden sm:block" /></div>
-        <div className="mt-1.5 w-[92px] text-center sm:mt-2 sm:w-[122px]"><p className="text-[9px] font-bold leading-3 text-slate-900 sm:text-[11px] sm:leading-4">{title}</p><p className="mt-0.5 text-[8px] leading-3 text-slate-600 sm:text-[9px]">{detail}</p></div>
+        <div className={`flex min-h-9 w-[118px] items-center gap-1.5 rounded-md border-2 bg-white px-2 py-1 sm:min-h-10 sm:w-[148px] sm:gap-2 sm:px-2.5 ${networkTone[tone].tile}`}><Icon size={15} className="shrink-0 sm:hidden" /><Icon size={17} className="hidden shrink-0 sm:block" /><span className="text-[9px] font-bold leading-3 sm:text-[11px] sm:leading-4">{title}</span></div>
+        <div className="mt-1 w-[118px] text-center sm:w-[148px]"><p className="text-[8px] leading-3 text-slate-600 sm:text-[9px]">{detail}</p></div>
       </div>)}
       <div className="absolute left-1/2 top-1/2 z-10 flex -translate-x-1/2 -translate-y-1/2 flex-col items-center">
         <span className="flex h-12 w-12 items-center justify-center rounded-2xl border border-blue-200/70 bg-blue-600 text-white shadow-[0_0_34px_rgba(59,130,246,.55)] sm:h-14 sm:w-14"><Workflow size={23} /></span>
@@ -135,9 +137,7 @@ export default function Solutions({ user, onLogout }) {
       </nav>
     </header>
 
-    <section className="relative isolate overflow-hidden border-b border-blue-100 bg-[linear-gradient(125deg,#f8fbff_4%,#eaf3ff_58%,#f7fbff_100%)]">
-      <div className="pointer-events-none absolute -right-28 -top-40 h-[460px] w-[460px] rounded-full bg-blue-200/40 blur-3xl" />
-      <div className="pointer-events-none absolute left-[38%] top-24 h-72 w-72 rounded-full bg-sky-100/70 blur-3xl" />
+    <section className="relative isolate overflow-hidden border-b border-slate-100 bg-white">
       <div className="relative mx-auto grid max-w-7xl items-center gap-12 px-5 py-20 sm:px-8 lg:grid-cols-[1.05fr_.95fr] lg:py-24">
         <div className="solutions-reveal">
           <div className="inline-flex items-center gap-2 rounded-full border border-blue-200 bg-white/90 px-3.5 py-2 text-xs font-bold tracking-wide text-blue-700 shadow-sm"><Workflow size={15} /> SOLUTIONS FOR TRAINING OPERATIONS</div>
