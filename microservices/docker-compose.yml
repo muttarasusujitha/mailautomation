@@ -111,8 +111,13 @@ services:
     environment:
       OLLAMA_HOST: http://ollama:11434
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:4b}
-    entrypoint: ["/bin/sh", "-c"]
-    command: ["ollama pull \"$$OLLAMA_MODEL\""]
+      OLLAMA_VISION_MODEL: ${OLLAMA_VISION_MODEL:-}
+    entrypoint: ["/bin/sh", "-ec"]
+    command: |
+      ollama pull "$$OLLAMA_MODEL"
+      if [ -n "$$OLLAMA_VISION_MODEL" ] && [ "$$OLLAMA_VISION_MODEL" != "$$OLLAMA_MODEL" ]; then
+          ollama pull "$$OLLAMA_VISION_MODEL" || echo "WARNING: optional vision model could not be pulled; screenshot review will be unavailable" >&2
+      fi
 
   redis:
     image: redis:7.2-alpine
