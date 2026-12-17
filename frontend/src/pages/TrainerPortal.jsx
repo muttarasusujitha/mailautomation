@@ -32,7 +32,7 @@ function CodingChecksEditor({ question, setQuestion, onGenerate, generating }) {
   const total = scoringChecks.reduce((sum, item) => sum + (Number(item.points) || 0), 0)
   return <div className="mt-3 space-y-3 rounded-xl border border-blue-100 bg-blue-50/60 p-4">
     <p className="text-sm font-bold text-slate-800">This question’s automatic checks · score comes from its test results</p>
-    <p className="text-xs text-slate-600">Each coding question needs executable checks. If a Python question has no complete checks yet, Add question drafts tests and a reference solution from its prompt; review the generated assumptions and cases before adding it.</p>
+    <p className="text-xs text-slate-600">Enter the question only. Add question drafts checks and a reference solution automatically for supported stdin/stdout tasks. The sandbox validates the reference solution before publishing; unsupported or ambiguous tasks are not auto-added.</p>
     <label className="block text-xs font-semibold text-slate-600">Assessment type<select value={spec.project_type || 'code'} onChange={event => { const project_type = event.target.value; updateSpec(project_type === 'devops_project' ? { project_type, language: 'python', entrypoint: '', grading_mode: 'devops_checks' } : { project_type, language: 'python', entrypoint: 'main.py', grading_mode: 'stdin_stdout' }) }} className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2.5 text-sm"><option value="code">Program with input and output</option><option value="devops_project">DevOps project (Docker, Kubernetes, Terraform, CI/CD)</option></select></label>
     {devopsProject ? <div className="rounded-lg border border-sky-200 bg-sky-50 p-3 text-xs leading-5 text-sky-950"><b>Evidence based project grading.</b> Learners upload a ZIP with manifests/configuration, scripts, logs and screenshots. Define explicit, task-specific artifact checks below or use an instructor-authored Python grader. The sandbox inspects files only: it does not build Docker images, deploy a cluster, or connect to cloud accounts. Screenshot interpretation is advisory and requires an Ollama vision model.</div> : <div className="grid gap-2 sm:grid-cols-2">
       <label className="text-xs font-semibold text-slate-600">Runtime<select value={spec.language} onChange={event => { const language = event.target.value; const entries = { python: 'main.py', bash: 'main.sh', javascript: 'main.js', typescript: 'main.ts', java: 'Main.java', go: 'main.go', c: 'main.c', cpp: 'main.cpp', rust: 'main.rs' }; updateSpec({ language, entrypoint: entries[language], grading_mode: language === 'python' ? spec.grading_mode || 'stdin_stdout' : 'stdin_stdout' }) }} className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2.5 text-sm"><option value="python">Python 3</option><option value="bash">Bash</option><option value="javascript">JavaScript (Node.js)</option><option value="typescript">TypeScript</option><option value="java">Java</option><option value="go">Go</option><option value="c">C</option><option value="cpp">C++17</option><option value="rust">Rust</option></select></label>
@@ -144,55 +144,70 @@ export default function TrainerPortal({ onLogout, user }) {
   const addQuestion = async () => {
     if (!question.prompt.trim()) return toast.error('Enter the question first.')
     if (question.kind === 'coding' && question.coding_spec?.project_type === 'code' &&
-        question.coding_spec?.language === 'python' && question.coding_spec?.grading_mode === 'stdin_stdout') {
+        question.coding_spec?.grading_mode === 'stdin_stdout') {
       const cases = question.coding_spec?.test_cases || []
       const hasCompleteChecks = cases.length > 0 && cases.every(item => item.title?.trim() &&
         (String(item.expected_stdout || '').trim() || Number(item.expected_exit_code) !== 0))
       if (!hasCompleteChecks) {
-        await generateCodingPlan()
-        return
+        const draftedQuestion = await generateCodingPlan()
+        if (!draftedQuestion) return
+        return appendQuestion(draftedQuestion)
       }
     }
+    return appendQuestion(question)
+  }
+  const appendQuestion = candidate => {
     const existingCoding = questionList.filter(item => item.kind === 'coding')
-    if (question.kind === 'coding' && questionList.some(item => item.kind !== 'coding')) return toast.error('Coding tasks need a coding-only assessment so one ZIP can contain their solutions. Start a separate assessment for written or multiple-choice questions.')
-    if (question.kind !== 'coding' && existingCoding.length) return toast.error('This assessment already contains coding tasks. Add only coding questions to it, or start a separate assessment.')
-    if (question.kind === 'coding' && existingCoding.length >= 5) return toast.error('A coding assessment supports up to 5 coding questions.')
-    if (question.kind === 'multiple_choice' && (question.options.length < 2 || question.options.some(item => !item.trim()) || !question.options[question.correct_index]?.trim())) return toast.error('Complete every option and select the correct answer.')
-    const codeScriptMode = question.coding_spec?.grading_mode === 'python_script'
-    const devopsChecksMode = question.coding_spec?.grading_mode === 'devops_checks'
-    const codingChecks = codeScriptMode ? question.coding_spec?.script_tests : devopsChecksMode ? question.coding_spec?.devops_checks : question.coding_spec?.test_cases
-    if (question.kind === 'coding' && ((question.coding_spec?.project_type !== 'devops_project' && !question.coding_spec?.entrypoint?.trim()) || !codingChecks?.length || codingChecks.some(item => !item.title?.trim() || Number(item.points) < 1))) return toast.error('Add the required entry point and complete every coding check.')
-    if (question.kind === 'coding' && devopsChecksMode && codingChecks.some(item => !item.path?.trim() || (item.check_type !== 'file_exists' && !item.expected?.trim()))) return toast.error('Add a project path and the expected literal text for every DevOps check.')
-    if (question.kind === 'coding' && codeScriptMode && (!question.coding_spec?.grader_script?.trim() || question.coding_spec.grader_script.length > 65536)) return toast.error('Load a valid Python grader script (maximum 64 KB).')
-    if (question.kind === 'coding' && !codeScriptMode && !devopsChecksMode && question.coding_spec.test_cases.some(item => !String(item.expected_stdout || '').trim() && Number(item.expected_exit_code) === 0)) return toast.error('Every coding check needs expected output or a non-zero expected exit code; a run-only check cannot award points.')
-    if (question.kind === 'coding' && question.coding_spec?.project_type !== 'devops_project' && existingCoding.some(item => item.coding_spec?.entrypoint?.toLowerCase() === question.coding_spec?.entrypoint?.toLowerCase())) return toast.error('Give each coding question a different entry-point path, such as q1/main.py and q2/main.py.')
-    if (question.kind === 'coding' && existingCoding.reduce((sum, item) => sum + (item.coding_spec?.test_cases?.length || item.coding_spec?.devops_checks?.length || item.coding_spec?.script_tests?.length || 0), 0) + codingChecks.length > 40) return toast.error('A coding assessment supports up to 40 total automated checks.')
-    const codePoints = question.kind === 'coding' ? codingChecks.reduce((sum, item) => sum + Number(item.points || 0), 0) : 0
-    setQuestionList(list => [...list, { ...question, options: question.kind === 'multiple_choice' ? question.options.map(item => item.trim()) : [], correct_index: question.kind === 'multiple_choice' ? Number(question.correct_index) : null, points: question.kind === 'coding' ? codePoints : Number(question.points) || 1 }])
+    if (candidate.kind === 'coding' && questionList.some(item => item.kind !== 'coding')) return toast.error('Coding tasks need a coding-only assessment so one ZIP can contain their solutions. Start a separate assessment for written or multiple-choice questions.')
+    if (candidate.kind !== 'coding' && existingCoding.length) return toast.error('This assessment already contains coding tasks. Add only coding questions to it, or start a separate assessment.')
+    if (candidate.kind === 'coding' && existingCoding.length >= 5) return toast.error('A coding assessment supports up to 5 coding questions.')
+    if (candidate.kind === 'multiple_choice' && (candidate.options.length < 2 || candidate.options.some(item => !item.trim()) || !candidate.options[candidate.correct_index]?.trim())) return toast.error('Complete every option and select the correct answer.')
+    const codeScriptMode = candidate.coding_spec?.grading_mode === 'python_script'
+    const devopsChecksMode = candidate.coding_spec?.grading_mode === 'devops_checks'
+    const codingChecks = codeScriptMode ? candidate.coding_spec?.script_tests : devopsChecksMode ? candidate.coding_spec?.devops_checks : candidate.coding_spec?.test_cases
+    if (candidate.kind === 'coding' && ((candidate.coding_spec?.project_type !== 'devops_project' && !candidate.coding_spec?.entrypoint?.trim()) || !codingChecks?.length || codingChecks.some(item => !item.title?.trim() || Number(item.points) < 1))) return toast.error('Add the required entry point and complete every coding check.')
+    if (candidate.kind === 'coding' && devopsChecksMode && codingChecks.some(item => !item.path?.trim() || (item.check_type !== 'file_exists' && !item.expected?.trim()))) return toast.error('Add a project path and the expected literal text for every DevOps check.')
+    if (candidate.kind === 'coding' && codeScriptMode && (!candidate.coding_spec?.grader_script?.trim() || candidate.coding_spec.grader_script.length > 65536)) return toast.error('Load a valid Python grader script (maximum 64 KB).')
+    if (candidate.kind === 'coding' && !codeScriptMode && !devopsChecksMode && candidate.coding_spec.test_cases.some(item => !String(item.expected_stdout || '').trim() && Number(item.expected_exit_code) === 0)) return toast.error('Every coding check needs expected output or a non-zero expected exit code; a run-only check cannot award points.')
+    if (candidate.kind === 'coding' && candidate.coding_spec?.project_type !== 'devops_project' && existingCoding.some(item => item.coding_spec?.entrypoint?.toLowerCase() === candidate.coding_spec?.entrypoint?.toLowerCase())) return toast.error('Give each coding question a different entry-point path, such as q1/main.py and q2/main.py.')
+    if (candidate.kind === 'coding' && existingCoding.reduce((sum, item) => sum + (item.coding_spec?.test_cases?.length || item.coding_spec?.devops_checks?.length || item.coding_spec?.script_tests?.length || 0), 0) + codingChecks.length > 40) return toast.error('A coding assessment supports up to 40 total automated checks.')
+    const codePoints = candidate.kind === 'coding' ? codingChecks.reduce((sum, item) => sum + Number(item.points || 0), 0) : 0
+    setQuestionList(list => [...list, { ...candidate, options: candidate.kind === 'multiple_choice' ? candidate.options.map(item => item.trim()) : [], correct_index: candidate.kind === 'multiple_choice' ? Number(candidate.correct_index) : null, points: candidate.kind === 'coding' ? codePoints : Number(candidate.points) || 1 }])
     setQuestion(blankQuestion)
+    toast.success('Question added with automatic checks.')
   }
   const generateCodingPlan = async () => {
     if (!question.prompt.trim()) return toast.error('Enter the coding question first.')
     setGeneratingPlan(true)
     try {
+      const language = question.coding_spec?.language || 'python'
+      const defaultEntrypoints = { python: 'main.py', bash: 'main.sh', javascript: 'main.js', typescript: 'main.ts', java: 'Main.java', go: 'main.go', c: 'main.c', cpp: 'main.cpp', rust: 'main.rs' }
+      const occupiedEntrypoints = new Set(questionList.filter(item => item.kind === 'coding').map(item => item.coding_spec?.entrypoint?.toLowerCase()).filter(Boolean))
+      let entrypoint = question.coding_spec?.entrypoint || defaultEntrypoints[language] || 'main.py'
+      if (occupiedEntrypoints.has(entrypoint.toLowerCase())) {
+        const filename = entrypoint.split('/').pop()
+        let sequence = questionList.filter(item => item.kind === 'coding').length + 1
+        do { entrypoint = `q${sequence++}/${filename}` } while (occupiedEntrypoints.has(entrypoint.toLowerCase()))
+      }
       const { data } = await api.post('/trainers/learning-portal/assessment-plan', {
         prompt: question.prompt,
-        language: question.coding_spec?.language || 'python',
-        entrypoint: question.coding_spec?.entrypoint || 'main.py',
+        language,
+        entrypoint,
         max_points: 100,
       })
       if (!data.automatable) {
-        toast.error(data.reason || 'Could not draft reliable tests. Add explicit expected-output checks or choose DevOps project validation.')
-        return false
+        toast.error(data.reason || 'Could not draft reliable automatic checks. The question was not added.')
+        return null
       }
       const plan = data.plan
-      setQuestion(current => ({ ...current, kind: 'coding', prompt: plan.clarified_prompt,
+      const draftedQuestion = { ...question, kind: 'coding', prompt: plan.clarified_prompt,
         rubric: plan.rubric, points: 100, reference_answer: '',
         coding_spec: { ...data.coding_spec, reference_solution: plan.reference_solution,
-          plan_assumptions: plan.assumptions } }))
-      toast.success('Draft checks and reference solution added. Review every assumption, test and expected output before adding the question.')
-      return true
-    } catch (error) { toast.error(errorText(error)); return false }
+          plan_assumptions: plan.assumptions } }
+      setQuestion(draftedQuestion)
+      toast.success('Automatic checks and reference solution drafted.')
+      return draftedQuestion
+    } catch (error) { toast.error(errorText(error)); return null }
     finally { setGeneratingPlan(false) }
   }
   const loadUnitConverterPack = async () => {
