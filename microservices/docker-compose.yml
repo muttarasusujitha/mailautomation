@@ -365,6 +365,7 @@ services:
       AI_PROVIDER: ${TRAINER_SERVICE_AI_PROVIDER:-ollama}
       OLLAMA_URL: ${OLLAMA_URL:-http://ollama:11434/api/generate}
       OLLAMA_MODEL: ${TRAINER_SERVICE_OLLAMA_MODEL:-${OLLAMA_MODEL:-qwen3:4b}}
+      OLLAMA_VISION_MODEL: ${OLLAMA_VISION_MODEL:-}
       OLLAMA_TOC_TIMEOUT_SECONDS: ${OLLAMA_TOC_TIMEOUT_SECONDS:-300}
     extra_hosts:
       - "host.docker.internal:host-gateway"
