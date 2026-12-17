@@ -100,11 +100,23 @@ return exactly one result per configured check. Script errors or malformed
 results leave the attempt unscored. Custom scripts currently grade Python
 submissions; other runtimes use fixed input/output checks.
 
-Docker, Kubernetes, Terraform, SQL databases, and cloud-specific assessments need
-dedicated offline validators and safe fixtures; they must not receive cloud
-credentials, connect to live clusters, or run infrastructure apply operations.
-Add these as constrained validator types rather than allowing trainer-provided
-shell commands or arbitrary images.
+The LMS also supports a **DevOps project assessment** mode. Students submit one
+ZIP containing supported text/configuration files (Dockerfiles, Compose and
+Kubernetes YAML, Terraform/HCL, CI scripts, logs) and optional PNG/JPEG/WebP
+screenshots. A trainer-authored Python grader makes deterministic, task-specific
+checks against those files. The runner does not build student container images,
+start Kubernetes, run Terraform, contact cloud APIs, or verify that a screenshot
+represents a live deployment. Those behaviors require a separate ephemeral
+deployment sandbox and are deliberately blocked here. Screenshot review is an
+Ollama advisory only: configure `OLLAMA_VISION_MODEL` to an installed vision
+model; without it, screenshots remain attached to the submission and are not
+visually interpreted. The deterministic grader remains authoritative for its
+configured file checks, and AI feedback never changes its score.
+
+Docker, Kubernetes, Terraform, and CI/CD expectations vary by assignment. Use
+explicit, trainer-reviewed Python checks for each question. Do not give student
+submissions cloud credentials, live cluster access, infrastructure apply
+permissions, or arbitrary Docker execution.
 
 ## Execution endpoint
 

@@ -21,6 +21,7 @@ class OllamaResponses:
     async def create(self, *, model: str, input: str, instructions: str = "",
                      text: dict | None = None, max_output_tokens: int = 4000,
                      native_schema: bool = False, think: bool = False,
+                     images: list[str] | None = None,
                      **_options: Any):
         output_format = (text or {}).get("format") or {}
         system_prompt = instructions or "Follow the user's request and return the requested result."
@@ -39,6 +40,8 @@ class OllamaResponses:
             "stream": False,
             "options": {"temperature": 0 if native_schema else 0.7, "num_predict": max_output_tokens},
         }
+        if images:
+            body["images"] = images[:4]
         if native_schema and output_format.get("type") == "json_schema":
             body["format"] = output_format["schema"]
         body["think"] = think

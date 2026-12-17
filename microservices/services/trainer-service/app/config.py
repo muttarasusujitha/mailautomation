@@ -57,6 +57,7 @@ class Settings(BaseSettings):
     AI_PROVIDER: str = "ollama"
     OLLAMA_URL: str = "http://localhost:11434/api/generate"
     OLLAMA_MODEL: str = "qwen3:8b"
+    OLLAMA_VISION_MODEL: str = ""
     OLLAMA_TOC_TIMEOUT_SECONDS: int = 300
 
     ALLOWED_ORIGINS: str = "http://localhost:5174,http://127.0.0.1:5174,https://localhost:3000"

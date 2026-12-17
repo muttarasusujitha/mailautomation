@@ -33,6 +33,13 @@ MAX_TOTAL_RUNTIME_SECONDS = 30
 MAX_OUTPUT_BYTES = 8192
 MAX_GRADER_SCRIPT_BYTES = 64 * 1024
 SAFE_PATH = re.compile(r"^[A-Za-z0-9_./-]{1,180}$")
+DEVOPS_PROJECT_SUFFIXES = {
+    ".yaml", ".yml", ".json", ".tf", ".tfvars", ".hcl", ".sh", ".bash",
+    ".md", ".txt", ".toml", ".ini", ".conf", ".properties", ".xml", ".html",
+    ".css", ".py", ".js", ".ts", ".go", ".java", ".sql", ".log",
+    ".png", ".jpg", ".jpeg", ".webp",
+}
+DEVOPS_PROJECT_FILENAMES = {"dockerfile", ".dockerignore", "makefile"}
 RUNNER_SLOTS = threading.BoundedSemaphore(value=2)
 ALLOWED_SUFFIXES = {
     "python": {".py", ".json", ".yaml", ".yml", ".txt", ".ini", ".toml", ".csv", ".tsv", ".md", ".xml", ".html", ".css", ".sql"},
@@ -99,7 +106,12 @@ def _ready(language=None, client=None):
 
 
 @app.get("/health")
-def health(language: str = Query(default="")):
+def health(language: str = Query(default=""), project_type: str = Query(default="")):
+    if project_type == "devops_project":
+        token_ready = bool(_settings()["token"] and len(_settings()["token"]) >= 32)
+        return JSONResponse({"status": "ready" if token_ready else "blocked",
+                             "sandbox": "static artifact checker ready" if token_ready else "runner token is missing or too short",
+                             "project_types": ["devops_project"]}, status_code=200 if token_ready else 503)
     if language and language not in ALLOWED_SUFFIXES:
         raise HTTPException(400, "Unsupported coding runtime")
     ready, detail = _ready(language or None)
@@ -111,12 +123,55 @@ def health(language: str = Query(default="")):
 def _validate_spec(spec: dict[str, Any]):
     if not isinstance(spec, dict) or spec.get("language") not in ALLOWED_SUFFIXES:
         raise HTTPException(400, "Unsupported coding runtime")
+    project_type = str(spec.get("project_type") or "code")
+    if project_type not in {"code", "devops_project"}:
+        raise HTTPException(400, "Unsupported assessment project type")
+    if project_type == "devops_project" and spec["language"] != "python":
+        raise HTTPException(400, "DevOps project checks require the isolated Python grader runtime")
     entrypoint = str(spec.get("entrypoint") or "")
-    if not SAFE_PATH.fullmatch(entrypoint) or entrypoint.startswith("/") or ".." in entrypoint.split("/"):
-        raise HTTPException(400, "Entry point must be a safe relative file path")
-    if os.path.splitext(entrypoint)[1].lower() not in ALLOWED_SUFFIXES[spec["language"]]:
-        raise HTTPException(400, "Entry point extension does not match its runtime")
+    if project_type == "devops_project":
+        if entrypoint and (not SAFE_PATH.fullmatch(entrypoint) or entrypoint.startswith("/") or ".." in entrypoint.split("/")):
+            raise HTTPException(400, "Primary artifact must be a safe relative file path")
+    else:
+        if not SAFE_PATH.fullmatch(entrypoint) or entrypoint.startswith("/") or ".." in entrypoint.split("/"):
+            raise HTTPException(400, "Entry point must be a safe relative file path")
+        if os.path.splitext(entrypoint)[1].lower() not in ALLOWED_SUFFIXES[spec["language"]]:
+            raise HTTPException(400, "Entry point extension does not match its runtime")
     grading_mode = str(spec.get("grading_mode") or "stdin_stdout")
+    if project_type == "devops_project" and grading_mode == "devops_checks":
+        cases = spec.get("test_cases")
+        if not isinstance(cases, list) or not 1 <= len(cases) <= MAX_TESTS:
+            raise HTTPException(400, f"Provide between 1 and {MAX_TESTS} DevOps artifact checks")
+        clean, total_points = [], 0.0
+        for index, case in enumerate(cases, 1):
+            if not isinstance(case, dict):
+                raise HTTPException(400, "Every DevOps artifact check must be an object")
+            case_id = str(case.get("case_id") or f"case-{index}")[:80]
+            title = str(case.get("title") or f"Artifact check {index}")[:120]
+            check_type = str(case.get("check_type") or "")
+            path = str(case.get("path") or "")
+            expected = str(case.get("expected") or "")
+            try:
+                points = float(case.get("points"))
+            except (TypeError, ValueError):
+                raise HTTPException(400, "DevOps artifact check points must be numeric")
+            if check_type not in {"file_exists", "file_contains", "file_not_contains"}:
+                raise HTTPException(400, "Unsupported DevOps artifact check type")
+            if not SAFE_PATH.fullmatch(path) or path.startswith("/") or ".." in path.split("/"):
+                raise HTTPException(400, "DevOps check path must be a safe relative path")
+            if check_type != "file_exists" and (not expected.strip() or len(expected.encode("utf-8")) > 2000):
+                raise HTTPException(400, "Text checks need an expected string no larger than 2 KB")
+            if not math.isfinite(points) or points <= 0 or points > 100:
+                raise HTTPException(400, "Each DevOps artifact check needs 0–100 points")
+            if any(row["case_id"] == case_id for row in clean):
+                raise HTTPException(400, "DevOps check IDs must be unique")
+            total_points += points
+            clean.append({"case_id": case_id, "title": title, "points": points,
+                          "check_type": check_type, "path": path, "expected": expected})
+        if total_points > 1000:
+            raise HTTPException(400, "DevOps assessment total cannot exceed 1000 points")
+        return {"language": "python", "entrypoint": entrypoint, "project_type": project_type,
+                "grading_mode": grading_mode, "test_cases": clean}
     if grading_mode == "python_script":
         script = spec.get("grader_script")
         if spec["language"] != "python":
@@ -144,8 +199,10 @@ def _validate_spec(spec: dict[str, Any]):
             clean.append({"case_id": case_id, "title": title, "points": points})
         if total_points > 1000:
             raise HTTPException(400, "Coding assessment total cannot exceed 1000 points")
-        return {"language": "python", "entrypoint": entrypoint, "grading_mode": grading_mode,
+        return {"language": "python", "entrypoint": entrypoint, "project_type": project_type, "grading_mode": grading_mode,
                 "grader_script": script, "test_cases": clean}
+    if project_type == "devops_project":
+        raise HTTPException(400, "DevOps projects require instructor-authored Python project checks")
     if grading_mode != "stdin_stdout":
         raise HTTPException(400, "Unsupported coding grading mode")
     cases = spec.get("test_cases")
@@ -182,7 +239,7 @@ def _validate_spec(spec: dict[str, Any]):
         raise HTTPException(400, "Combined test-case timeout exceeds the assessment runtime limit")
     if total_points > 1000:
         raise HTTPException(400, "Coding assessment total cannot exceed 1000 points")
-    return {"language": spec["language"], "entrypoint": entrypoint, "grading_mode": grading_mode,
+    return {"language": spec["language"], "entrypoint": entrypoint, "project_type": project_type, "grading_mode": grading_mode,
             "test_cases": clean}
 
 
@@ -293,7 +350,34 @@ except Exception as exc:
                 pass
 
 
-def _archive_submission(filename: str, raw: bytes, language: str):
+def _run_devops_artifact_checks(files: dict[str, bytes], cases: list[dict[str, Any]]):
+    results = []
+    for case in cases:
+        content = files.get(case["path"])
+        passed, message = False, "Required artifact was not found in the submitted ZIP"
+        if content is not None:
+            if case["check_type"] == "file_exists":
+                passed, message = True, "Artifact is present"
+            else:
+                try:
+                    text = content.decode("utf-8-sig")
+                except UnicodeDecodeError:
+                    text = None
+                if text is None:
+                    message = "Artifact is not UTF-8 text and cannot be checked as a text file"
+                elif case["check_type"] == "file_contains":
+                    passed = case["expected"] in text
+                    message = "Expected text was found" if passed else "Expected text was not found"
+                else:
+                    passed = case["expected"] not in text
+                    message = "Forbidden text was absent" if passed else "Forbidden text was found"
+        results.append({"case_id": case["case_id"], "title": case["title"], "points": case["points"],
+                        "awarded": case["points"] if passed else 0, "status": "passed" if passed else "failed",
+                        "exit_code": 0 if passed else 1, "stdout": message, "stderr": "", "duration_ms": 0})
+    return results
+
+
+def _archive_submission(filename: str, raw: bytes, language: str, project_type: str = "code"):
     suffixes = ALLOWED_SUFFIXES[language]
     files: dict[str, bytes] = {}
     total = 0
@@ -311,7 +395,10 @@ def _archive_submission(filename: str, raw: bytes, language: str):
                     total += member.size
                     if total > MAX_EXTRACTED_BYTES:
                         raise HTTPException(413, "Extracted submission exceeds 8 MB")
-                    if os.path.splitext(name)[1].lower() not in suffixes:
+                    member_name = name.rsplit("/", 1)[-1].lower()
+                    supported = (os.path.splitext(member_name)[1].lower() in DEVOPS_PROJECT_SUFFIXES or
+                                 member_name in DEVOPS_PROJECT_FILENAMES or member_name.startswith("dockerfile.")) if project_type == "devops_project" else os.path.splitext(name)[1].lower() in suffixes
+                    if not supported:
                         continue
                     stream = archive.extractfile(member)
                     if stream:
@@ -321,6 +408,8 @@ def _archive_submission(filename: str, raw: bytes, language: str):
         except Exception as exc:
             raise HTTPException(400, "Submission ZIP could not be read") from exc
     else:
+        if project_type == "devops_project":
+            raise HTTPException(415, "DevOps project submissions must be a ZIP containing project files and evidence")
         name = os.path.basename(filename.replace("\\", "/"))
         if not SAFE_PATH.fullmatch(name) or os.path.splitext(name)[1].lower() not in suffixes:
             raise HTTPException(415, "Upload a ZIP or one source file matching the selected runtime")
@@ -436,25 +525,31 @@ def execute(spec: str = Form(...), submission: UploadFile = File(...),
         raise
     except Exception as exc:
         raise HTTPException(400, "Coding assessment specification is invalid") from exc
-    ready, detail = _ready(clean_spec["language"])
-    if not ready:
-        raise HTTPException(503, f"Sandbox unavailable: {detail}")
+    if clean_spec["grading_mode"] != "devops_checks":
+        ready, detail = _ready(clean_spec["language"])
+        if not ready:
+            raise HTTPException(503, f"Sandbox unavailable: {detail}")
     raw = submission.file.read(MAX_UPLOAD_BYTES + 1)
     if not raw or len(raw) > MAX_UPLOAD_BYTES:
         raise HTTPException(413, "Submission must be between 1 byte and 20 MB")
-    files = _archive_submission(submission.filename or "", raw, clean_spec["language"])
-    if clean_spec["entrypoint"] not in files:
+    submission_filename = submission.filename or ""
+    if clean_spec.get("project_type") == "devops_project" and not submission_filename.lower().endswith(".zip"):
+        raise HTTPException(415, "DevOps project submissions must be a ZIP containing project files and evidence")
+    files = _archive_submission(submission_filename, raw, clean_spec["language"], clean_spec.get("project_type", "code"))
+    if clean_spec.get("project_type") != "devops_project" and clean_spec["entrypoint"] not in files:
         raise HTTPException(400, "Submission is missing the required entry-point file")
-    client = _client()
+    client = _client() if clean_spec["grading_mode"] != "devops_checks" else None
     job_id = str(uuid.uuid4())
     image = settings["images"].get(clean_spec["language"], "")
-    if not image:
+    if clean_spec["grading_mode"] != "devops_checks" and not image:
         raise HTTPException(503, "No runtime image is configured for this language; submission was not graded")
     if not RUNNER_SLOTS.acquire(blocking=False):
         raise HTTPException(503, "Sandbox is at capacity; retry grading shortly")
     results = []
     try:
-        if clean_spec["grading_mode"] == "python_script":
+        if clean_spec["grading_mode"] == "devops_checks":
+            results = _run_devops_artifact_checks(files, clean_spec["test_cases"])
+        elif clean_spec["grading_mode"] == "python_script":
             results = _run_python_script_grader(client, image, settings["runtime"], files, clean_spec, job_id)
         else:
             for case in clean_spec["test_cases"]:
@@ -466,6 +561,6 @@ def execute(spec: str = Form(...), submission: UploadFile = File(...),
         RUNNER_SLOTS.release()
     total = sum(case["points"] for case in clean_spec["test_cases"])
     score = sum(case["awarded"] for case in results)
-    version = "python-script-v1" if clean_spec["grading_mode"] == "python_script" else "devops-script-v1"
+    version = {"python_script": "python-script-v1", "devops_checks": "devops-artifact-v1"}.get(clean_spec["grading_mode"], "coding-runner-v1")
     return {"job_id": job_id, "grader_version": version, "status": "completed",
             "score": score, "max_score": total, "results": results}
