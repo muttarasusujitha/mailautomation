@@ -499,39 +499,30 @@ jobs:
         uses: aws-actions/configure-aws-credentials@v6.3.2
         with:
           role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
-          aws-region: eu-north-1
+          aws-region: ap-southeast-2
           role-session-name: trainersync-deploy-${{ github.run_id }}
-          allowed-account-ids: '856114195130'
+          allowed-account-ids: '356794254063'
           unset-current-credentials: true
 
       - name: Verify AWS identity and curriculum access
         working-directory: ${{ github.workspace }}/microservices
-        env:
-          AWS_REGION: eu-north-1
-          CURRICULUM_S3_BUCKET: trainersync-toc-datasets-856114195130-eu-north-1
-          CURRICULUM_S3_KEY: toc-datasets/current.zip
         run: |
           set -euo pipefail
           if ! account_id="$(aws sts get-caller-identity --query Account --output text 2>/dev/null)"; then
-            echo "AWS credentials are unavailable. Set the AWS_DEPLOY_ROLE_ARN repository variable and configure its GitHub OIDC trust, or attach an IAM instance profile to the self-hosted EC2 runner." >&2
+            echo "AWS credentials are unavailable. Attach the EC2 instance profile or configure the AWS_DEPLOY_ROLE_ARN repository variable." >&2
             exit 1
           fi
-          if [[ "$account_id" != "856114195130" ]]; then
-            echo "AWS credentials resolved to an unexpected account; expected 856114195130." >&2
+          if [[ "$account_id" != "356794254063" ]]; then
+            echo "AWS credentials resolved to an unexpected account; expected 356794254063." >&2
             exit 1
           fi
-          aws s3api head-object \
-            --bucket "$CURRICULUM_S3_BUCKET" \
-            --key "$CURRICULUM_S3_KEY" \
-            --region "$AWS_REGION" \
-            --query ContentLength --output text >/dev/null
-          echo "AWS identity and published curriculum archive are reachable."
+          echo "AWS identity verified."
 
       - name: Publish curriculum datasets to S3
         working-directory: ${{ github.workspace }}/microservices
         env:
-          AWS_REGION: eu-north-1
-          CURRICULUM_S3_BUCKET: trainersync-toc-datasets-856114195130-eu-north-1
+          AWS_REGION: ap-southeast-2
+          CURRICULUM_S3_BUCKET: trainersync-prod-storage-356794254063-ap-southeast-2-an
           CURRICULUM_S3_KEY: toc-datasets/current.zip
         run: |
           set -euo pipefail
@@ -542,8 +533,8 @@ jobs:
       - name: Publish trainer-ready DevOps workbook to S3
         working-directory: ${{ github.workspace }}/microservices
         env:
-          AWS_REGION: eu-north-1
-          CURRICULUM_S3_BUCKET: trainersync-toc-datasets-856114195130-eu-north-1
+          AWS_REGION: ap-southeast-2
+          CURRICULUM_S3_BUCKET: trainersync-prod-storage-356794254063-ap-southeast-2-an
         run: |
           set -euo pipefail
           key="toc-datasets/devops/DevOps_Confirmed_Batch_TOC_Trainer_Ready.xlsx"
