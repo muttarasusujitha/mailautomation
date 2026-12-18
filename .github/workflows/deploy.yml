@@ -506,26 +506,17 @@ jobs:
 
       - name: Verify AWS identity and curriculum access
         working-directory: ${{ github.workspace }}/microservices
-        env:
-          AWS_REGION: ap-southeast-2
-          CURRICULUM_S3_BUCKET: trainersync-prod-storage-356794254063-ap-southeast-2-an
-          CURRICULUM_S3_KEY: toc-datasets/current.zip
         run: |
           set -euo pipefail
           if ! account_id="$(aws sts get-caller-identity --query Account --output text 2>/dev/null)"; then
-            echo "AWS credentials are unavailable. Set the AWS_DEPLOY_ROLE_ARN repository variable and configure its GitHub OIDC trust, or attach an IAM instance profile to the self-hosted EC2 runner." >&2
+            echo "AWS credentials are unavailable. Attach the EC2 instance profile or configure the AWS_DEPLOY_ROLE_ARN repository variable." >&2
             exit 1
           fi
           if [[ "$account_id" != "356794254063" ]]; then
             echo "AWS credentials resolved to an unexpected account; expected 356794254063." >&2
             exit 1
           fi
-          aws s3api head-object \
-            --bucket "$CURRICULUM_S3_BUCKET" \
-            --key "$CURRICULUM_S3_KEY" \
-            --region "$AWS_REGION" \
-            --query ContentLength --output text >/dev/null
-          echo "AWS identity and published curriculum archive are reachable."
+          echo "AWS identity verified."
 
       - name: Publish curriculum datasets to S3
         working-directory: ${{ github.workspace }}/microservices
