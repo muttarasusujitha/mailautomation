@@ -27,16 +27,20 @@ def _items(value):
 
 
 def render_confirmed_batch_toc(toc):
-    """Render a dynamic ten-sheet ToC without copying sample course content."""
+    """Render the shared ten-sheet client ToC without copying sample content."""
     import openpyxl
     from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
     from openpyxl.utils import get_column_letter
     from openpyxl.worksheet.page import PageMargins
 
-    days = toc.get("days") or []
+    topic_only = bool(toc.get("topic_only"))
+    proposal_batch = topic_only or toc.get("excel_layout") == "proposal_batch"
+    days = (toc.get("proposal_modules") or toc.get("topics") or []) if topic_only else (toc.get("days") or [])
+    if topic_only:
+        days = [item if isinstance(item, dict) else {"topic": item} for item in days]
     title = _text(toc.get("title") or toc.get("domain") or "Training Programme")
-    duration = int(toc.get("duration_days") or len(days) or 0)
-    hours = toc.get("hours_per_day") or "To be confirmed"
+    duration = None if topic_only else int(toc.get("duration_days") or len(days) or 0)
+    hours = "To be confirmed" if topic_only or (proposal_batch and not toc.get("hours_per_day_confirmed")) else (toc.get("hours_per_day") or "To be confirmed")
     mode = _text(toc.get("mode") or "To be confirmed")
     audience = _text(toc.get("audience_level") or toc.get("level") or "To be confirmed")
     tools = list(dict.fromkeys(
@@ -120,7 +124,10 @@ def render_confirmed_batch_toc(toc):
         ["Training Dates", _text(toc.get("training_dates") or "To be confirmed")],
         ["Tools Required", tools or "To be confirmed"],
         ["Certificate", _text(toc.get("certificate") or "Certificate of completion")],
+        ["Curriculum Source", "; ".join(toc.get("curriculum_sources") or []) or "No curriculum record found; client scope only"],
     ]
+    if proposal_batch:
+        overview.append(["Plan Status", "Proposal scope; module allocation, dates, and session timings require client confirmation."])
     objectives = list(dict.fromkeys(
         objective for day in days for objective in _items(day.get("learning_objectives"))
     ))
@@ -129,7 +136,7 @@ def render_confirmed_batch_toc(toc):
 
     outline_rows, outcome_rows, topic_rows, lab_rows, schedule_rows, assessment_rows = [], [], [], [], [], []
     for index, day in enumerate(days, 1):
-        day_no = day.get("day") or index
+        day_no = (day.get("day") or "To be confirmed") if topic_only else (day.get("day") or index)
         module = _text(day.get("focus_area") or day.get("category") or day.get("title") or f"Day {day_no}")
         topics = _items(day.get("subtopics"))
         if not topics:
@@ -153,20 +160,27 @@ def render_confirmed_batch_toc(toc):
             _text(day.get("deliverable") or day.get("participant_output") or lab),
             _text(day.get("success_measure") or "To be confirmed"),
         ])
-        for session_name, session_key in (("Theory", "morning_session"), ("Practical", "afternoon_session")):
-            session = day.get(session_key) or {}
-            session_topics = _items(session.get("topics")) if isinstance(session, dict) else []
-            session_title = _text(session.get("title")) if isinstance(session, dict) else ""
-            schedule_rows.append([
-                day_no,
-                _text(session.get("start") or session.get("start_time") or "To be confirmed") if isinstance(session, dict) else "To be confirmed",
-                _text(session.get("end") or session.get("end_time") or "To be confirmed") if isinstance(session, dict) else "To be confirmed",
-                index, module if not session_title else session_title,
-                "\n".join(session_topics) or session_name,
-            ])
+        if not topic_only:
+            for session_name, session_key in (("Theory", "morning_session"), ("Practical", "afternoon_session")):
+                session = day.get(session_key) or {}
+                session_topics = _items(session.get("topics")) if isinstance(session, dict) else []
+                session_title = _text(session.get("title")) if isinstance(session, dict) else ""
+                schedule_rows.append([
+                    day_no,
+                    "To be confirmed" if proposal_batch else (_text(session.get("start") or session.get("start_time") or "To be confirmed") if isinstance(session, dict) else "To be confirmed"),
+                    "To be confirmed" if proposal_batch else (_text(session.get("end") or session.get("end_time") or "To be confirmed") if isinstance(session, dict) else "To be confirmed"),
+                    index, module if not session_title else session_title,
+                    "\n".join(session_topics) or session_name,
+                ])
         assessment_rows.append([
-            f"Day {day_no} learning outcomes", "To be confirmed", "To be confirmed", index,
+            f"{('Proposed' if topic_only else 'Day ' + str(day_no))} learning outcomes", "To be confirmed", "To be confirmed", index,
             "; ".join(outcomes) or "To be confirmed",
+        ])
+
+    if topic_only:
+        schedule_rows.append([
+            "To be confirmed", "To be confirmed", "To be confirmed", "To be confirmed",
+            "Schedule pending client confirmation", "Confirm delivery dates, daily timing, and module allocation after the scope is approved.",
         ])
 
     add_sheet("Course Outline", ["Module No.", "Module Name", "Day", "Duration (hrs)", "Topics Covered", "Lab Reference", "Participant Output"], outline_rows, [11, 30, 8, 15, 60, 14, 40])

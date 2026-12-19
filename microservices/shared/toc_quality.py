@@ -24,6 +24,10 @@ def topic_is_covered(topic, curriculum):
 
 
 def toc_delivery_error(toc):
+    # Topic-only proposals have no schedule days by design. Their curriculum
+    # modules still make a usable scope outline for review and export.
+    if toc.get("topic_only") and (toc.get("proposal_modules") or toc.get("topics")):
+        return ""
     # Review warnings are advisory and must not add a trainer-review step
     # before delivery. A ToC flagged for regeneration (unknown domain,
     # placeholder, wrong day count) is not a usable curriculum and is blocked.

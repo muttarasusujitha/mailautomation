@@ -46,7 +46,7 @@ class TocRequest(BaseModel):
     notes: Optional[str] = ""
     requirement_id: Optional[str] = None
     client_email: Optional[str] = None
-    excel_layout: Literal["auto", "confirmed_batch", "course_workbook", "daily_plan", "execution_plan", "technical_plan", "skills_matrix", "detailed_syllabus", "stone_plan", "moss_plan", "sand_plan", "bark_plan", "mist_plan", "olive_plan", "legacy"] = "auto"
+    excel_layout: Literal["auto", "confirmed_batch", "proposal_batch", "course_workbook", "daily_plan", "execution_plan", "technical_plan", "skills_matrix", "detailed_syllabus", "stone_plan", "moss_plan", "sand_plan", "bark_plan", "mist_plan", "olive_plan", "legacy"] = "auto"
     trainer_id: Optional[str] = None
     trainer_name: Optional[str] = None
     trainer_email: Optional[str] = None
@@ -691,8 +691,8 @@ async def _stored_generation_mode(db: AsyncIOMotorDatabase) -> str:
     return mode if mode in {"ai", "template"} else ""
 
 
-def _topic_outline(payload: TocRequest) -> Dict[str, Any]:
-    """Build a proposal ToC from supplied topics without inventing a schedule."""
+def _topic_outline(payload: TocRequest, modules: Optional[List[Dict[str, Any]]] = None, curriculum_sources: Optional[List[str]] = None) -> Dict[str, Any]:
+    """Build a proposal ToC from requested scope and saved curriculum, without inventing a schedule."""
     raw_topics = re.split(r"[;,\n]+", str(payload.custom_topics or ""))
     topics: List[str] = []
     for raw in raw_topics:
@@ -700,10 +700,17 @@ def _topic_outline(payload: TocRequest) -> Dict[str, Any]:
         if topic and topic.casefold() not in {item.casefold() for item in topics}:
             topics.append(topic)
     if not topics:
+        topics = [str(item.get("topic") or item.get("title") or "").strip() for item in modules or []]
+        topics = [topic for topic in topics if topic]
+    if not topics:
         topics = [str(payload.domain or "Training").strip()]
 
+    module_rows = modules or [{"topic": topic, "title": topic, "subtopics": []} for topic in topics]
+    # Proposal modules are ordered scope, not schedule days. Keep ``days`` empty
+    # so downstream consumers cannot mistake list order for confirmed dates.
+
     return {
-        "title": f"{payload.domain} Training Topic Outline",
+        "title": f"{payload.domain} Training Programme",
         "subtitle": "Proposal batch — schedule to be confirmed",
         "domain": payload.domain,
         "overview": (
@@ -712,12 +719,9 @@ def _topic_outline(payload: TocRequest) -> Dict[str, Any]:
         ),
         "topic_only": True,
         "topics": topics,
-        # Retain the existing ToC data contract while deliberately omitting
-        # dates, timings, labs, and day-based content.
-        "days": [
-            {"day": index, "title": topic, "focus_area": topic, "subtopics": []}
-            for index, topic in enumerate(topics, 1)
-        ],
+        "proposal_modules": module_rows,
+        "curriculum_sources": curriculum_sources or [],
+        "days": [],
         "level": payload.level,
         "mode": payload.mode,
         "client_context": payload.client_context or {},
@@ -801,6 +805,78 @@ async def _find_reusable_ai_toc(
         return None
 
 
+async def _proposal_curriculum_modules(payload: TocRequest, db: AsyncIOMotorDatabase) -> tuple[List[Dict[str, Any]], List[str]]:
+    """Read proposal scope from saved domain knowledge, with the bundled curriculum as fallback."""
+    from app.toc_generation_agent import _ordered_unique_topics
+    from app.toc_domain_dataset import get_domain
+
+    technologies = _required_technologies(payload)
+    requested = [
+        item.strip() for item in re.split(r"[;,\n]+", str(payload.custom_topics or ""))
+        if item.strip() and item.strip().casefold() not in {name.casefold() for name in technologies}
+    ]
+    modules: List[Dict[str, Any]] = []
+    sources: List[str] = []
+    seen = set()
+
+    def add_module(raw: Dict[str, Any], technology: str) -> None:
+        topic = str(raw.get("topic") or raw.get("title") or raw.get("name") or "").strip()
+        if not topic or topic.casefold() in seen:
+            return
+        seen.add(topic.casefold())
+        modules.append({
+            "topic": topic,
+            "title": topic,
+            "subtopics": raw.get("subtopics") or raw.get("topics") or [],
+            "tools": raw.get("tools") or raw.get("tools_software") or [technology],
+            "lab": raw.get("lab") or raw.get("lab_task") or raw.get("practical_hands_on") or "",
+            "learning_objectives": raw.get("learning_objectives") or raw.get("objectives") or raw.get("outcomes") or [],
+            "assessment": raw.get("assessment") or "",
+            "scenario": raw.get("scenario") or "",
+            "deliverable": raw.get("deliverable") or raw.get("participant_output") or "",
+            "success_measure": raw.get("success_measure") or "",
+        })
+
+    for technology in technologies:
+        knowledge = await _load_toc_knowledge(db, technology)
+        if knowledge:
+            entries = _ordered_unique_topics(knowledge, payload.level)
+            sources.append(f"Saved curriculum database: {technology}")
+        else:
+            domain = get_domain(technology)
+            if not domain:
+                continue
+            if domain.get("level_map"):
+                entries = _ordered_unique_topics(domain, payload.level)
+            else:
+                entries = domain.get("days") or []
+            sources.append(f"Application curriculum dataset: {technology}")
+        for entry in entries:
+            if isinstance(entry, dict):
+                add_module(entry, technology)
+
+    if requested:
+        # Explicit client topics always stay visible. Retain database modules
+        # only when their title or subtopics relate to the requested scope.
+        requested_tokens = [set(re.findall(r"[a-z0-9+#.]+", text.casefold())) for text in requested]
+        curated = []
+        for module in modules:
+            module_text = " ".join([module["topic"], *(str(value) for value in module.get("subtopics") or [])]).casefold()
+            module_tokens = set(re.findall(r"[a-z0-9+#.]+", module_text))
+            if any(topic.casefold() in module_text or len(tokens & module_tokens) >= 2
+                   for topic, tokens in zip(requested, requested_tokens)):
+                curated.append(module)
+        modules = curated
+        have = {str(module.get("topic") or "").casefold() for module in modules}
+        for topic in requested:
+            if topic.casefold() not in have:
+                modules.insert(0, {"topic": topic, "title": topic, "subtopics": [], "tools": [], "lab": ""})
+                have.add(topic.casefold())
+
+    # Proposal outlines should be usable, but bounded for large domains.
+    return modules[:40], list(dict.fromkeys(sources))
+
+
 @router.post("/generate")
 async def generate_toc(payload: TocRequest, db: AsyncIOMotorDatabase = Depends(get_db)):
     """
@@ -830,7 +906,14 @@ async def generate_toc(payload: TocRequest, db: AsyncIOMotorDatabase = Depends(g
         batch = str(requirement.get("batch_flow") or requirement.get("batch_type") or requirement.get("requirement_type") or "").strip().lower()
         if pipeline == "shortlist1" or ("confirmed" in batch and "proposal" not in batch):
             raise HTTPException(422, "Topic-only outlines are available only for Shortlist proposal batches")
-        toc = _topic_outline(payload)
+        proposal_modules, curriculum_sources = await _proposal_curriculum_modules(payload, db)
+        toc = _topic_outline(payload, proposal_modules, curriculum_sources)
+        toc["excel_layout"] = "proposal_batch"
+        toc["curriculum_source"] = (
+            "saved_database" if any(source.startswith("Saved curriculum database:") for source in curriculum_sources)
+            else "bundled_dataset" if curriculum_sources
+            else "client_scope_only"
+        )
         toc_id = payload.toc_id or f"TOC-{uuid.uuid4().hex[:10].upper()}"
         await db.toc_generations.insert_one({
             "toc_id": toc_id,
@@ -1039,12 +1122,18 @@ async def generate_toc(payload: TocRequest, db: AsyncIOMotorDatabase = Depends(g
             or (not requirement_batch and requirement_target == "shortlist1")
         )
     if requested_layout in ("", "auto"):
-        toc["excel_layout"] = "confirmed_batch" if confirmed_batch else "course_workbook"
+        toc["excel_layout"] = "confirmed_batch" if confirmed_batch else "proposal_batch"
     elif requested_layout == "confirmed_batch":
-        # The multi-sheet client-handoff format is reserved for confirmed batches.
-        toc["excel_layout"] = "confirmed_batch" if confirmed_batch else "course_workbook"
+        # Both batch flows share the client workbook structure; proposal timing
+        # stays explicitly unconfirmed in its own schedule cells.
+        toc["excel_layout"] = "confirmed_batch" if confirmed_batch else "proposal_batch"
+    elif requested_layout == "proposal_batch":
+        toc["excel_layout"] = "confirmed_batch" if confirmed_batch else "proposal_batch"
     else:
         toc["excel_layout"] = await select_toc_layout(db, requested_layout, client_email, payload.toc_id)
+    if toc.get("excel_layout") == "proposal_batch":
+        toc["hours_per_day_confirmed"] = payload.hours_per_day is not None
+        toc["hours_per_day"] = payload.hours_per_day or "To be confirmed"
 
     await db.toc_generations.insert_one({
         "toc_id": toc_id,
