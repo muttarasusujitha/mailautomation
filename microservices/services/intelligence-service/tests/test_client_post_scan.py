@@ -1,4 +1,5 @@
 import asyncio
+from itertools import count
 import re
 from datetime import datetime, timezone
 from types import SimpleNamespace
@@ -7,6 +8,9 @@ import pytest
 
 from app.clients.client_post_scan import scan_client_posts
 from app.clients.lead_discovery import discover
+
+
+_ACTIVITY_SEQUENCE = count()
 
 
 @pytest.fixture(autouse=True)
@@ -18,8 +22,9 @@ def public_fallback_is_offline(monkeypatch):
 
 
 def post(text, slug='request', activity_id=None):
-    activity_id = activity_id or (int(datetime.now(timezone.utc).timestamp() * 1000) << 22)
-    if re.search(r'\b(?:looking for|seeking|need|require)\b', text, re.I):
+    if activity_id is None:
+        activity_id = (int(datetime.now(timezone.utc).timestamp() * 1000) << 22) + next(_ACTIVITY_SEQUENCE)
+    if re.search(r'\b(?:looking for|seeking|need|require|required)\b', text, re.I):
         text += ' Urgent, starting this week.'
     return {'url': f'https://www.linkedin.com/posts/{slug}-activity-{activity_id}', 'content': text}
 
@@ -130,7 +135,7 @@ def test_all_domains_saves_nontechnical_and_unknown_requests_but_not_ads():
 
 
 def test_url_variants_of_same_post_are_saved_once():
-    activity_id = int(datetime.now(timezone.utc).timestamp() * 1000) << 22
+    activity_id = (int(datetime.now(timezone.utc).timestamp() * 1000) << 22) + next(_ACTIVITY_SEQUENCE)
     rows = [post('Need a Python trainer', 'author-python', activity_id),
             {'url': f'https://in.linkedin.com/feed/update/urn:li:activity:{activity_id}/?trk=search',
              'content': 'Need a Python trainer'}]
