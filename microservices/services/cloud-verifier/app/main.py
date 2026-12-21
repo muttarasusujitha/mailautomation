@@ -3,17 +3,19 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import math
 import os
 import re
 import time
+from datetime import date, timedelta
 from typing import Literal
 
 from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 app = FastAPI(title="TrainerSync cloud verifier", docs_url=None, redoc_url=None)
-AWS_CHECKS = {"aws_ec2_instance_state", "aws_eks_cluster_state", "aws_rds_instance_state"}
-AZURE_CHECKS = {"azure_resource_provisioned", "azure_vm_power_state"}
+AWS_CHECKS = {"aws_ec2_instance_state", "aws_eks_cluster_state", "aws_rds_instance_state", "aws_cost_by_tags"}
+AZURE_CHECKS = {"azure_resource_provisioned", "azure_vm_power_state", "azure_cost_by_resource_group"}
 AZURE_API_VERSIONS = {
     "microsoft.compute/virtualmachines": "2024-07-01",
     "microsoft.network/networkinterfaces": "2024-05-01",
@@ -30,7 +32,11 @@ class Check(BaseModel):
     provider: Literal["aws", "azure"]
     check_type: str
     resource_id: str = Field(min_length=3, max_length=500)
-    expected_state: str = Field(min_length=1, max_length=80)
+    expected_state: str = Field(default="", max_length=80)
+    budget_limit: float | None = Field(default=None, strict=True, gt=0, le=1000000000)
+    budget_currency: str = Field(default="", pattern=r"^[A-Z]{3}$")
+    period_start: date | None = None
+    period_end: date | None = None
 
 
 class CheckRequest(BaseModel):
@@ -72,24 +78,50 @@ def check_cloud(payload: CheckRequest, authorization: str = Header(default="")):
         allowed = AWS_CHECKS if row.provider == "aws" else AZURE_CHECKS
         if row.check_type not in allowed:
             raise HTTPException(400, "Unsupported read-only cloud check")
+        is_cost = row.check_type in {"aws_cost_by_tags", "azure_cost_by_resource_group"}
+        if is_cost:
+            if (row.budget_limit is None or not math.isfinite(row.budget_limit) or
+                    not row.budget_currency or not row.period_start or not row.period_end or
+                    row.period_end <= row.period_start or
+                    row.period_start < date.today() - timedelta(days=730) or
+                    row.period_end >= date.today() or row.expected_state):
+                raise HTTPException(400, "Cost checks need a positive budget, currency, past date range up to two years, and no expected_state")
+            if row.provider == "aws" and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}", row.resource_id):
+                raise HTTPException(400, "AWS cost checks need a safe TrainerSyncResourceName tag value")
+            if row.provider == "azure" and row.resource_id != "learner_resource_group":
+                raise HTTPException(400, "Azure cost checks are scoped to the learner resource group")
+        elif row.budget_limit is not None or row.budget_currency or row.period_start or row.period_end or not row.expected_state:
+            raise HTTPException(400, "State checks need expected_state and cannot include budget fields")
     results = []
     aws_session = None
     for row in payload.checks:
         started = time.monotonic()
         try:
-            if row.provider == "aws":
+            if row.check_type == "aws_cost_by_tags":
+                amount, currency, evidence = _check_aws_cost(row, payload.course_id, payload.learner_id)
+                observed = f"{amount:.4f} {currency}"
+                currency_matches = currency == row.budget_currency
+                passed = currency_matches and amount <= row.budget_limit
+            elif row.check_type == "azure_cost_by_resource_group":
+                amount, currency, evidence = _check_azure_cost(row, payload.namespace)
+                observed = f"{amount:.4f} {currency}"
+                currency_matches = currency == row.budget_currency
+                passed = currency_matches and amount <= row.budget_limit
+            elif row.provider == "aws":
                 if aws_session is None:
                     aws_session = _aws_session()
                 observed, evidence = _check_aws(row, payload.course_id, payload.learner_id, aws_session)
+                passed = observed.casefold() == row.expected_state.casefold()
             else:
                 observed, evidence = _check_azure(row, payload.namespace)
-            passed = observed.casefold() == row.expected_state.casefold()
+                passed = observed.casefold() == row.expected_state.casefold()
             results.append({"id": row.id, "title": row.title, "provider": row.provider,
                 "status": "passed" if passed else "failed", "observed": observed,
-                "evidence": evidence, "duration_ms": min(int((time.monotonic() - started) * 1000), 30000),
-                "finding": None if passed else {"code": f"{row.provider.upper()}_STATE_MISMATCH", "severity": "high",
-                    "summary": f"Observed state {observed!r}; expected {row.expected_state!r}.",
-                    "next_step": "Inspect the named resource in the learner sandbox and compare its live configuration with the assessment requirement."}})
+                "evidence": evidence, "budget_limit": row.budget_limit, "budget_currency": row.budget_currency,
+                "duration_ms": min(int((time.monotonic() - started) * 1000), 30000),
+                "finding": None if passed else {"code": ("CLOUD_COST_CURRENCY_MISMATCH" if row.budget_limit is not None and not currency_matches else "CLOUD_COST_BUDGET_EXCEEDED") if row.budget_limit is not None else f"{row.provider.upper()}_STATE_MISMATCH", "severity": "high",
+                    "summary": (f"Observed billing currency {currency!r} does not match approved currency {row.budget_currency!r}." if row.budget_limit is not None and not currency_matches else f"Observed spend {observed}; approved maximum is {row.budget_limit} {row.budget_currency}." if row.budget_limit is not None else f"Observed state {observed!r}; expected {row.expected_state!r}."),
+                    "next_step": ("Review the learner-scoped billing report, date window and approved budget." if row.budget_limit is not None else "Inspect the named resource in the learner sandbox and compare its live configuration with the assessment requirement.")}})
         except Exception as exc:
             results.append({"id": row.id, "title": row.title, "provider": row.provider, "status": "error",
                 "observed": None, "evidence": f"Live provider check unavailable: {type(exc).__name__}",
@@ -121,6 +153,91 @@ def _aws_session():
     if identity.get("Account") != account_id or not identity.get("Arn", "").startswith(assumed_arn_prefix):
         raise PermissionError("Assumed AWS role identity did not match the configured account and role")
     return assumed, client_config
+
+
+def _check_aws_cost(check: Check, course_id: str, learner_id: str):
+    """Read actual cost filtered to this learner's active allocation tags."""
+    if os.getenv("AWS_COST_ALLOCATION_TAGS_ACTIVE", "").strip().casefold() != "true":
+        raise RuntimeError("AWS cost allocation tags have not been confirmed active")
+    from botocore.config import Config
+    session, _ = _aws_session()
+    client = session.client("ce", region_name="us-east-1", config=Config(
+        connect_timeout=5, read_timeout=20, retries={"max_attempts": 2, "mode": "standard"}))
+    response = client.get_cost_and_usage(
+        TimePeriod={"Start": check.period_start.isoformat(), "End": check.period_end.isoformat()},
+        Granularity="DAILY", Metrics=["UnblendedCost"],
+        Filter={"And": [
+            {"Tags": {"Key": "TrainerSyncCourseId", "Values": [course_id]}},
+            {"Tags": {"Key": "TrainerSyncLearnerId", "Values": [learner_id]}},
+            {"Tags": {"Key": "TrainerSyncResourceName", "Values": [check.resource_id]}},
+        ]},
+    )
+    periods = response.get("ResultsByTime") or []
+    if not periods:
+        raise RuntimeError("AWS Cost Explorer returned no cost periods; billing evidence is unavailable")
+    totals = [period.get("Total", {}).get("UnblendedCost", {}) for period in periods]
+    currencies = {str(total.get("Unit") or "").upper() for total in totals if total}
+    if len(currencies) != 1 or "" in currencies:
+        raise RuntimeError("AWS Cost Explorer did not return one consistent billing currency")
+    amounts = [float(total.get("Amount")) for total in totals]
+    if not all(math.isfinite(amount) and amount >= 0 for amount in amounts):
+        raise RuntimeError("AWS Cost Explorer returned an invalid amount")
+    currency = currencies.pop()
+    amount = sum(amounts)
+    evidence = (f"AWS Cost Explorer UnblendedCost for learner-tagged resources "
+        f"{check.period_start} to {check.period_end} (end date exclusive): {amount:.4f} {currency}; "
+        f"budget {check.budget_limit:.4f} {check.budget_currency}.")
+    return amount, currency, evidence
+
+
+def _check_azure_cost(check: Check, namespace: str):
+    """Read actual cost at this learner's dedicated Azure resource-group scope."""
+    subscription = os.getenv("AZURE_VERIFIER_SUBSCRIPTION_ID", "").strip()
+    if not subscription or not re.fullmatch(r"[A-Fa-f0-9-]{36}", subscription):
+        raise RuntimeError("Azure Cost Management subscription is not configured")
+    from azure.identity import DefaultAzureCredential
+    credential = DefaultAzureCredential(exclude_interactive_browser_credential=True,
+        exclude_shared_token_cache_credential=True, exclude_visual_studio_code_credential=True,
+        exclude_azure_cli_credential=True, exclude_azure_powershell_credential=True,
+        exclude_developer_cli_credential=True)
+    token = credential.get_token("https://management.azure.com/.default").token
+    scope = f"/subscriptions/{subscription}/resourceGroups/{namespace}"
+    endpoint = ("https://management.azure.com" + scope +
+        "/providers/Microsoft.CostManagement/query?api-version=2026-06-01")
+    body = {
+        "type": "ActualCost", "timeframe": "Custom",
+        "timePeriod": {"from": check.period_start.isoformat(), "to": check.period_end.isoformat()},
+        "dataset": {"granularity": "None", "aggregation": {
+            "totalCost": {"name": "PreTaxCost", "function": "Sum"}}},
+    }
+    import json
+    import urllib.error
+    import urllib.request
+    request = urllib.request.Request(endpoint, data=json.dumps(body).encode("utf-8"), method="POST",
+        headers={"Authorization": "Bearer " + token, "Content-Type": "application/json", "Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(request, timeout=20) as response:
+            result = json.loads(response.read(1024 * 1024).decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        raise RuntimeError("Azure Cost Management could not return scoped billing data") from exc
+    properties = result.get("properties") or {}
+    columns = [str(item.get("name") or "") for item in properties.get("columns", [])]
+    rows = properties.get("rows") or []
+    if not rows or "PreTaxCost" not in columns or "Currency" not in columns:
+        raise RuntimeError("Azure Cost Management returned no usable scoped billing data")
+    amount_index, currency_index = columns.index("PreTaxCost"), columns.index("Currency")
+    if any(len(row) <= max(amount_index, currency_index) for row in rows):
+        raise RuntimeError("Azure Cost Management returned a malformed billing row")
+    currencies = {str(row[currency_index] or "").upper() for row in rows}
+    amounts = [float(row[amount_index]) for row in rows]
+    if len(currencies) != 1 or "" in currencies or not all(math.isfinite(value) and value >= 0 for value in amounts):
+        raise RuntimeError("Azure Cost Management returned invalid amounts or mixed currencies")
+    currency = currencies.pop()
+    amount = sum(amounts)
+    evidence = (f"Azure Cost Management ActualCost for learner resource group {namespace} "
+        f"{check.period_start} to {check.period_end}: {amount:.4f} {currency}; "
+        f"budget {check.budget_limit:.4f} {check.budget_currency}.")
+    return amount, currency, evidence
 
 
 def _owned(tags, course_id: str, learner_id: str):

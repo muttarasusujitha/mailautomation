@@ -10,11 +10,25 @@ network and set a random `CLOUD_VERIFIER_TOKEN` of at least 32 characters.
 - AWS: EC2 instance state, EKS cluster state, and RDS instance state.
 - Azure: provisioning state for allowlisted ARM resource types and VM power
   state. Resource paths are relative to the participant resource group.
+- AWS Cost Explorer actual unblended cost filtered by the participant's course,
+  learner, and resource-name cost-allocation tags.
+- Azure Cost Management actual cost scoped to the deterministic participant
+  resource group.
 
 Every AWS resource must have tags `TrainerSyncCourseId`,
 `TrainerSyncLearnerId`, and `TrainerSyncResourceName` matching the check. Azure
 uses `tscap-<sha256(course_id:learner_id)[:20]>` as the participant resource
 group. The verifier refuses resources outside the requested participant scope.
+
+Cost checks require a trainer-authored budget, billing currency, and completed
+date interval. AWS allocation tags must be activated for billing before they
+can filter Cost Explorer results. The AWS verifier role needs `ce:GetCostAndUsage`
+in addition to the describe/tag permissions above. Azure identity needs
+Cost Management read access scoped to participant resource groups. Missing,
+empty, malformed, delayed, or mixed-currency billing results are errors and
+cannot pass as zero spend. Results reflect provider-reported charges and may
+lag actual usage; this is a historical budget check, not a real-time spending
+alarm or a guarantee against future charges.
 
 ## Identity configuration
 
@@ -25,6 +39,11 @@ AWS configuration:
 - `AWS_VERIFIER_ACCOUNT_ID`: expected 12-digit account ID, checked against
   STS before each check batch.
 - `AWS_VERIFIER_REGION`: region to inspect.
+- `AWS_COST_ALLOCATION_TAGS_ACTIVE`: keep `false` until all three required
+  `TrainerSyncCourseId`, `TrainerSyncLearnerId`, and `TrainerSyncResourceName`
+  cost-allocation tags have been activated in Cost Explorer. Cost checks stay
+  errors until an operator confirms this setting; this avoids treating an
+  inactive tag filter as a trustworthy zero-spend result.
 
 Azure configuration:
 
