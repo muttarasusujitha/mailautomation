@@ -17,16 +17,16 @@ x-common-env: &common-env
   MONGODB_URL: ${MONGODB_ATLAS_URL:?Set MONGODB_ATLAS_URL to the MongoDB Atlas SRV URI}
   REDIS_URL: redis://redis:6379
   AWS_REGION: ${AWS_REGION:-eu-north-1}
-  S3_REGION: ${S3_REGION:-eu-north-1}
+  S3_REGION: ${S3_REGION:-ap-southeast-2}
   BEDROCK_REGION: ${BEDROCK_REGION:-eu-north-1}
   BEDROCK_MODEL_ID: ${BEDROCK_MODEL_ID:-global.openai.gpt-6-luna}
-  CURRICULUM_S3_BUCKET: ${CURRICULUM_S3_BUCKET:-trainersync-toc-datasets-856114195130-eu-north-1}
+  CURRICULUM_S3_BUCKET: ${CURRICULUM_S3_BUCKET:-trainersync-prod-storage-356794254063-ap-southeast-2-an}
   CURRICULUM_S3_KEY: ${CURRICULUM_S3_KEY:-toc-datasets/current.zip}
-  RESUME_S3_BUCKET: ${RESUME_S3_BUCKET:-trainersync-toc-datasets-856114195130-eu-north-1}
+  RESUME_S3_BUCKET: ${RESUME_S3_BUCKET:-trainersync-prod-storage-356794254063-ap-southeast-2-an}
   RESUME_S3_PREFIX: ${RESUME_S3_PREFIX:-resumes}
-  REQUIREMENT_S3_BUCKET: ${REQUIREMENT_S3_BUCKET:-trainersync-toc-datasets-856114195130-eu-north-1}
+  REQUIREMENT_S3_BUCKET: ${REQUIREMENT_S3_BUCKET:-trainersync-prod-storage-356794254063-ap-southeast-2-an}
   REQUIREMENT_S3_PREFIX: ${REQUIREMENT_S3_PREFIX:-client-requirements}
-  MARKDOWN_S3_BUCKET: ${MARKDOWN_S3_BUCKET:-trainersync-toc-datasets-856114195130-eu-north-1}
+  MARKDOWN_S3_BUCKET: ${MARKDOWN_S3_BUCKET:-trainersync-prod-storage-356794254063-ap-southeast-2-an}
   MARKDOWN_S3_PREFIX: ${MARKDOWN_S3_PREFIX:-markdown}
 
 x-service-defaults: &service-defaults
