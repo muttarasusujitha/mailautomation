@@ -18,6 +18,7 @@ def namespace_for(course_id, learner_id):
 REQUIRED_GATES = (
     {"id": "artifacts", "label": "Source, configuration and deployment artifacts", "mode": "submission"},
     {"id": "infrastructure", "label": "Deployed infrastructure, network and firewall rules", "mode": "live"},
+    {"id": "cloud_cost", "label": "Observed cloud spend against the approved budget", "mode": "live"},
     {"id": "kubernetes_workloads", "label": "Kubernetes deployment, service, job and ingress status", "mode": "live"},
     {"id": "application", "label": "Application URL, health and required behavior", "mode": "live"},
     {"id": "acceptance_scenarios", "label": "Assignment-specific acceptance scenarios and outputs", "mode": "live"},
@@ -53,6 +54,13 @@ def build_validation_report(artifact_results=None, live_results=None, score_comp
         if status not in {"passed", "failed", "pending", "error", "not_applicable"}:
             status = "error"
         evidence = result.get("evidence", []) if isinstance(result, dict) else []
+        if not isinstance(evidence, list):
+            evidence = []
+        evidence = [str(item).strip()[:500] for item in evidence if str(item).strip()][:20]
+        # A gate cannot pass from a status flag alone. Every pass and
+        # not-applicable result must carry a concrete observation/reason.
+        if status in {"passed", "not_applicable"} and not evidence:
+            status = "error"
         gates.append({**gate, "status": status, "evidence": evidence})
 
     statuses = [gate["status"] for gate in gates]
@@ -63,6 +71,8 @@ def build_validation_report(artifact_results=None, live_results=None, score_comp
     for item in RUBRIC_CATEGORIES:
         raw_awarded = score_components.get(item["id"])
         try:
+            if isinstance(raw_awarded, bool):
+                raise ValueError("boolean is not a rubric score")
             awarded = float(raw_awarded) if raw_awarded is not None else None
         except (TypeError, ValueError):
             awarded = None
