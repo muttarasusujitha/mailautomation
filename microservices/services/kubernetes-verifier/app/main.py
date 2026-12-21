@@ -1,0 +1,266 @@
+"""Read-only checks against learner-scoped Kubernetes namespaces."""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import os
+from typing import Any
+
+from fastapi import FastAPI, Header, HTTPException
+from pydantic import BaseModel, ConfigDict, Field
+
+app = FastAPI(title="TrainerSync Kubernetes verifier", docs_url=None, redoc_url=None)
+CHECK_TYPES = {
+    "deployment_ready", "deployment_pods_healthy", "service_endpoints",
+    "service_load_balancer", "job_complete", "ingress_ready", "nodes_ready",
+    "deployment_has_probes", "deployment_pod_security", "network_policy_present",
+}
+CHECK_GATES = {"kubernetes_workloads", "security", "reliability"}
+_clients = None
+
+
+class Check(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,60}$")
+    title: str = Field(min_length=1, max_length=120)
+    check_type: str
+    gate: str = Field(default="kubernetes_workloads", pattern=r"^(kubernetes_workloads|security|reliability)$")
+    name: str = Field(pattern=r"^[a-z0-9](?:[-a-z0-9]*[a-z0-9]){0,61}$")
+    minimum: int = Field(default=1, ge=1, le=100)
+
+
+class CheckRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    course_id: str = Field(min_length=1, max_length=120)
+    learner_id: str = Field(min_length=1, max_length=120)
+    namespace: str = Field(pattern=r"^tscap-[a-f0-9]{20}$")
+    checks: list[Check] = Field(min_length=1, max_length=20)
+
+
+def learner_namespace(course_id: str, learner_id: str) -> str:
+    digest = hashlib.sha256(f"{course_id}:{learner_id}".encode("utf-8")).hexdigest()[:20]
+    return "tscap-" + digest
+
+
+def _get_clients():
+    global _clients
+    if _clients is None:
+        from kubernetes import client, config
+        config.load_incluster_config()
+        _clients = {"apps": client.AppsV1Api(), "core": client.CoreV1Api(),
+            "batch": client.BatchV1Api(), "networking": client.NetworkingV1Api()}
+    return _clients
+
+
+@app.get("/health")
+def health():
+    token_ready = len(os.getenv("KUBERNETES_VERIFIER_TOKEN", "")) >= 32
+    return {"status": "ready" if token_ready else "blocked", "read_only": True}
+
+
+@app.post("/internal/v1/check")
+def check_cluster(payload: CheckRequest, authorization: str = Header(default="")):
+    token = os.getenv("KUBERNETES_VERIFIER_TOKEN", "")
+    if len(token) < 32 or not hmac.compare_digest(authorization, "Bearer " + token):
+        raise HTTPException(401, "Kubernetes verifier authorization failed")
+    if payload.namespace != learner_namespace(payload.course_id, payload.learner_id):
+        raise HTTPException(403, "Namespace does not belong to this learner and course")
+    if len({row.id for row in payload.checks}) != len(payload.checks):
+        raise HTTPException(400, "Kubernetes check IDs must be unique")
+    if any(row.check_type not in CHECK_TYPES for row in payload.checks):
+        raise HTTPException(400, "Unsupported Kubernetes resource check")
+    try:
+        clients = _get_clients()
+    except Exception as exc:
+        raise HTTPException(503, "Kubernetes API connection is unavailable") from exc
+    results = []
+    for row in payload.checks:
+        try:
+            passed, evidence = _run_check(clients, payload.namespace, row)
+            status = "passed" if passed else "failed"
+            results.append({"id": row.id, "title": row.title, "gate": row.gate, "status": status,
+                "evidence": evidence, "finding": None if passed else _finding(row, evidence)})
+        except Exception as exc:
+            status = getattr(exc, "status", None)
+            results.append({"id": row.id, "title": row.title, "status": "failed" if status == 404 else "error",
+                "evidence": "Kubernetes API check failed: " + ("resource not found" if status == 404 else type(exc).__name__),
+                "finding": ({"code": "K8S_RESOURCE_NOT_FOUND", "severity": "high",
+                    "summary": f"{row.check_type} target {row.name} was not found in the learner namespace.",
+                    "next_step": "Check the resource name, namespace, and whether the deployment applied the expected object."}
+                    if status == 404 else {"code": "K8S_VERIFIER_ERROR", "severity": "error",
+                    "summary": "The Kubernetes API did not return a reliable result for this check.",
+                    "next_step": "Check verifier connectivity and read-only RBAC, then rerun. This result is not a pass."})})
+    return {"status": "completed", "namespace": payload.namespace, "results": results}
+
+
+def _finding(check: Check, evidence: str) -> dict[str, str]:
+    """Give deterministic next steps based on observed resource state, not an LLM guess."""
+    normalized = evidence.lower()
+    if check.check_type == "deployment_pods_healthy":
+        if "imagepullbackoff" in normalized or "errimagepull" in normalized:
+            return {"code": "K8S_IMAGE_PULL", "severity": "high",
+                "summary": "A pod cannot pull its configured container image.",
+                "next_step": "Verify image repository and tag, registry reachability, and namespace image-pull credentials."}
+        if "crashloopbackoff" in normalized or "backoff" in normalized:
+            return {"code": "K8S_RESTART_LOOP", "severity": "high",
+                "summary": "A pod is repeatedly restarting or backing off.",
+                "next_step": "Inspect the pod's previous container logs and exit code, then check startup configuration and probes."}
+        if "oomkilled" in normalized:
+            return {"code": "K8S_OOM_KILLED", "severity": "high",
+                "summary": "A container was terminated after exceeding its memory limit.",
+                "next_step": "Review the observed memory limit and workload usage; adjust requests or limits only after measuring usage."}
+        if "failedscheduling" in normalized:
+            return {"code": "K8S_SCHEDULING", "severity": "high",
+                "summary": "The scheduler could not place one or more pods.",
+                "next_step": "Inspect pod events for capacity, affinity, taint, and resource-request constraints."}
+        return {"code": "K8S_POD_NOT_READY", "severity": "high",
+            "summary": "One or more selected deployment pods are not Ready.",
+            "next_step": "Inspect readiness-probe results, pod conditions, and namespace events."}
+    findings = {
+        "deployment_ready": ("K8S_ROLLOUT_INCOMPLETE", "The deployment has not observed the requested ready rollout.",
+            "Compare desired, updated, available, and ready replicas; inspect pod events and rollout conditions."),
+        "service_endpoints": ("K8S_NO_SERVICE_ENDPOINTS", "The service has fewer ready endpoints than required.",
+            "Check the Service selector against pod labels and confirm matching pods are Ready."),
+        "service_load_balancer": ("K8S_LOAD_BALANCER_UNASSIGNED", "The service has no assigned load-balancer address.",
+            "Check the cluster load-balancer controller, cloud permissions, subnet configuration, and service events."),
+        "job_complete": ("K8S_JOB_INCOMPLETE", "The job has not reached the required successful completion count.",
+            "Inspect job status and pod events; review the container exit code and configured retry/backoff limits."),
+        "ingress_ready": ("K8S_INGRESS_UNASSIGNED", "The ingress has no assigned load-balancer address.",
+            "Check the ingress class and controller status, then inspect ingress events and external DNS configuration."),
+        "nodes_ready": ("K8S_NODES_NOT_READY", "The cluster has fewer Ready schedulable nodes than required.",
+            "Inspect node conditions and capacity; check autoscaler, networking, and provider events."),
+    }
+    code, summary, next_step = findings.get(check.check_type, ("K8S_CHECK_FAILED", "The observed Kubernetes condition did not meet the assessment requirement.",
+        "Review the measured evidence against the instructor's requirement and correct the observed resource state."))
+    return {"code": code, "severity": "high", "summary": summary, "next_step": next_step}
+
+
+def _run_check(clients: dict[str, Any], namespace: str, check: Check) -> tuple[bool, str]:
+    if check.check_type == "network_policy_present":
+        item = clients["networking"].read_namespaced_network_policy(check.name, namespace)
+        spec = item.spec
+        has_rules = bool(spec.ingress or spec.egress)
+        isolates_egress = spec.policy_types and "Egress" in spec.policy_types
+        isolates_ingress = spec.policy_types and "Ingress" in spec.policy_types
+        passed = has_rules and bool(spec.pod_selector) and (isolates_egress or isolates_ingress)
+        return passed, f"NetworkPolicy {check.name}: ingress_rules={len(spec.ingress or [])}, egress_rules={len(spec.egress or [])}, policy_types={','.join(spec.policy_types or [])}"
+    if check.check_type in {"deployment_has_probes", "deployment_pod_security"}:
+        deployment = clients["apps"].read_namespaced_deployment(check.name, namespace)
+        pod_spec = deployment.spec.template.spec
+        containers = pod_spec.containers or []
+        if not containers:
+            return False, f"Deployment {check.name}: no containers found"
+        if check.check_type == "deployment_has_probes":
+            missing = [container.name or "unnamed" for container in containers
+                       if not container.readiness_probe or not container.liveness_probe]
+            return not missing, f"Deployment {check.name}: containers missing readiness/liveness probes={','.join(missing) or 'none'}"
+        problems = []
+        pod_context = pod_spec.security_context
+        if not pod_context or pod_context.run_as_non_root is not True:
+            problems.append("pod runAsNonRoot is not true")
+        for container in containers:
+            context = container.security_context
+            label = container.name or "unnamed"
+            if not context:
+                problems.append(f"{label}: securityContext missing")
+                continue
+            if context.privileged is True:
+                problems.append(f"{label}: privileged=true")
+            if context.allow_privilege_escalation is not False:
+                problems.append(f"{label}: allowPrivilegeEscalation is not false")
+            if context.read_only_root_filesystem is not True:
+                problems.append(f"{label}: readOnlyRootFilesystem is not true")
+            dropped = {str(value).upper() for value in ((context.capabilities.drop or []) if context.capabilities else [])}
+            if "ALL" not in dropped:
+                problems.append(f"{label}: capabilities.drop does not include ALL")
+        return not problems, f"Deployment {check.name}: " + ("restricted pod/container security context present" if not problems else "; ".join(problems[:8]))
+    if check.check_type == "deployment_ready":
+        item = clients["apps"].read_namespaced_deployment(check.name, namespace)
+        status, spec = item.status, item.spec
+        desired = max(check.minimum, int(spec.replicas or 1))
+        ready = int(status.ready_replicas or 0)
+        updated = int(status.updated_replicas or 0)
+        available = int(status.available_replicas or 0)
+        observed = int(status.observed_generation or 0) >= int(item.metadata.generation or 1)
+        passed = observed and ready >= desired and updated >= desired and available >= check.minimum
+        return passed, f"Deployment {check.name}: ready={ready}, updated={updated}, available={available}, desired={desired}, observed={observed}"
+    if check.check_type == "deployment_pods_healthy":
+        deployment = clients["apps"].read_namespaced_deployment(check.name, namespace)
+        selector = deployment.spec.selector.match_labels or {}
+        if not selector:
+            return False, f"Deployment {check.name}: no pod label selector is configured"
+        label_selector = ",".join(f"{key}={value}" for key, value in sorted(selector.items()))
+        pods = clients["core"].list_namespaced_pod(namespace, label_selector=label_selector).items
+        if not pods:
+            return False, f"Deployment {check.name}: no matching pods found"
+        unhealthy = []
+        pod_names = {pod.metadata.name for pod in pods}
+        for pod in pods:
+            reasons = []
+            pod_status = pod.status
+            for container in ((pod_status.container_statuses or []) if pod_status else []):
+                waiting = getattr(getattr(container, "state", None), "waiting", None)
+                current_terminated = getattr(getattr(container, "state", None), "terminated", None)
+                terminated = getattr(getattr(container, "last_state", None), "terminated", None)
+                if waiting and waiting.reason:
+                    reasons.append(waiting.reason)
+                if current_terminated and current_terminated.reason:
+                    reasons.append(current_terminated.reason)
+                if terminated and terminated.reason == "OOMKilled":
+                    reasons.append("OOMKilled")
+            ready = bool(pod_status and any(condition.type == "Ready" and condition.status == "True"
+                        for condition in (pod_status.conditions or [])))
+            if not ready or reasons:
+                unhealthy.append(f"{pod.metadata.name}=" + ("/".join(sorted(set(reasons))) or "NotReady"))
+        event_notes = []
+        events = clients["core"].list_namespaced_event(namespace).items
+        for event in events:
+            involved = getattr(event, "involved_object", None)
+            reason = getattr(event, "reason", "") or ""
+            if (involved and involved.name in pod_names and
+                    reason in {"BackOff", "Failed", "FailedScheduling", "FailedMount", "FailedCreate"}):
+                event_notes.append(f"{involved.name}:{reason}")
+        ready_count = sum(1 for pod in pods if pod.status and any(
+            condition.type == "Ready" and condition.status == "True"
+            for condition in (pod.status.conditions or [])))
+        passed = not unhealthy and ready_count >= check.minimum
+        details = f"Deployment {check.name}: ready pods={ready_count}/{len(pods)}, required={check.minimum}"
+        if unhealthy:
+            details += "; unhealthy=" + ",".join(unhealthy[:8])
+        if event_notes:
+            details += "; events=" + ",".join(sorted(set(event_notes))[:8])
+        return passed, details[:900]
+    if check.check_type == "service_endpoints":
+        clients["core"].read_namespaced_service(check.name, namespace)
+        endpoints = clients["core"].read_namespaced_endpoints(check.name, namespace)
+        ready = sum(len(subset.addresses or []) for subset in (endpoints.subsets or []))
+        return ready >= check.minimum, f"Service {check.name}: ready endpoints={ready}, required={check.minimum}"
+    if check.check_type == "service_load_balancer":
+        service = clients["core"].read_namespaced_service(check.name, namespace)
+        if service.spec.type != "LoadBalancer":
+            return False, f"Service {check.name}: type={service.spec.type}, required=LoadBalancer"
+        status = service.status.load_balancer if service.status else None
+        ingress = status.ingress if status else []
+        addresses = [entry.ip or entry.hostname for entry in (ingress or [])]
+        addresses = [value for value in addresses if value]
+        return bool(addresses), f"Service {check.name}: LoadBalancer address assigned={bool(addresses)}"
+    if check.check_type == "job_complete":
+        item = clients["batch"].read_namespaced_job(check.name, namespace)
+        status = item.status
+        succeeded = int(status.succeeded or 0)
+        failed = int(status.failed or 0)
+        complete = any(condition.type == "Complete" and condition.status == "True" for condition in (status.conditions or []))
+        return complete and succeeded >= check.minimum, f"Job {check.name}: succeeded={succeeded}, failed={failed}, complete={complete}"
+    if check.check_type == "ingress_ready":
+        item = clients["networking"].read_namespaced_ingress(check.name, namespace)
+        ingress = item.status.load_balancer.ingress if item.status and item.status.load_balancer else []
+        addresses = [entry.ip or entry.hostname for entry in (ingress or [])]
+        addresses = [value for value in addresses if value]
+        return bool(addresses), f"Ingress {check.name}: load-balancer address assigned={bool(addresses)}"
+    if check.check_type == "nodes_ready":
+        nodes = clients["core"].list_node().items
+        ready = sum(1 for node in nodes if not node.spec.unschedulable and any(
+            condition.type == "Ready" and condition.status == "True"
+            for condition in (node.status.conditions or [])))
+        return ready >= check.minimum, f"Cluster nodes: ready and schedulable={ready}/{len(nodes)}, required={check.minimum}"
+    raise ValueError("Unsupported Kubernetes check")

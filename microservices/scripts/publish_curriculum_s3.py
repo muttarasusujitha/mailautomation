@@ -24,9 +24,9 @@ import zipfile
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CURRICULUM_ROOT = REPO_ROOT / "microservices" / "services" / "trainer-service" / "app"
-DEFAULT_BUCKET = "trainersync-toc-datasets-856114195130-eu-north-1"
+DEFAULT_BUCKET = "trainersync-prod-storage-356794254063-ap-southeast-2-an"
 DEFAULT_KEY = "toc-datasets/current.zip"
-DEFAULT_REGION = "eu-north-1"
+DEFAULT_REGION = "ap-southeast-2"
 DEVOPS_DATASET_KEY = "datasets_compact/devops_30.json"
 DEVOPS_PATH_KEY = "intermediate_10"
 DEVOPS_TOPIC_BANK_KEY = "datasets_compact/devops_topic_bank.json"

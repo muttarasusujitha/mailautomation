@@ -16,17 +16,17 @@ x-common-env: &common-env
   ENVIRONMENT: ${ENVIRONMENT:-development}
   MONGODB_URL: ${MONGODB_ATLAS_URL:?Set MONGODB_ATLAS_URL to the MongoDB Atlas SRV URI}
   REDIS_URL: redis://redis:6379
-  AWS_REGION: ${AWS_REGION:-eu-north-1}
-  S3_REGION: ${S3_REGION:-eu-north-1}
+  AWS_REGION: ${AWS_REGION:-ap-southeast-2}
+  S3_REGION: ${S3_REGION:-ap-southeast-2}
   BEDROCK_REGION: ${BEDROCK_REGION:-eu-north-1}
   BEDROCK_MODEL_ID: ${BEDROCK_MODEL_ID:-global.openai.gpt-6-luna}
-  CURRICULUM_S3_BUCKET: ${CURRICULUM_S3_BUCKET:-trainersync-toc-datasets-856114195130-eu-north-1}
+  CURRICULUM_S3_BUCKET: ${CURRICULUM_S3_BUCKET:-trainersync-prod-storage-356794254063-ap-southeast-2-an}
   CURRICULUM_S3_KEY: ${CURRICULUM_S3_KEY:-toc-datasets/current.zip}
-  RESUME_S3_BUCKET: ${RESUME_S3_BUCKET:-trainersync-toc-datasets-856114195130-eu-north-1}
+  RESUME_S3_BUCKET: ${RESUME_S3_BUCKET:-trainersync-prod-storage-356794254063-ap-southeast-2-an}
   RESUME_S3_PREFIX: ${RESUME_S3_PREFIX:-resumes}
-  REQUIREMENT_S3_BUCKET: ${REQUIREMENT_S3_BUCKET:-trainersync-toc-datasets-856114195130-eu-north-1}
+  REQUIREMENT_S3_BUCKET: ${REQUIREMENT_S3_BUCKET:-trainersync-prod-storage-356794254063-ap-southeast-2-an}
   REQUIREMENT_S3_PREFIX: ${REQUIREMENT_S3_PREFIX:-client-requirements}
-  MARKDOWN_S3_BUCKET: ${MARKDOWN_S3_BUCKET:-trainersync-toc-datasets-856114195130-eu-north-1}
+  MARKDOWN_S3_BUCKET: ${MARKDOWN_S3_BUCKET:-trainersync-prod-storage-356794254063-ap-southeast-2-an}
   MARKDOWN_S3_PREFIX: ${MARKDOWN_S3_PREFIX:-markdown}
 
 x-service-defaults: &service-defaults
@@ -347,6 +347,12 @@ services:
       AUTH_SERVICE_URL: http://auth-service:8008
       ASSESSMENT_RUNNER_URL: ${ASSESSMENT_RUNNER_URL:-}
       ASSESSMENT_RUNNER_TOKEN: ${ASSESSMENT_RUNNER_TOKEN:-}
+      ASSESSMENT_CAPSTONE_VERIFIER_TOKEN: ${ASSESSMENT_CAPSTONE_VERIFIER_TOKEN:-}
+      ASSESSMENT_CAPSTONE_WORKERS: ${ASSESSMENT_CAPSTONE_WORKERS:-2}
+      KUBERNETES_VERIFIER_URL: ${KUBERNETES_VERIFIER_URL:-}
+      KUBERNETES_VERIFIER_TOKEN: ${KUBERNETES_VERIFIER_TOKEN:-}
+      CLOUD_VERIFIER_URL: ${CLOUD_VERIFIER_URL:-http://cloud-verifier:8131}
+      CLOUD_VERIFIER_TOKEN: ${CLOUD_VERIFIER_TOKEN:-}
       AMADEUS_CLIENT_ID: ${AMADEUS_CLIENT_ID:-}
       AMADEUS_CLIENT_SECRET: ${AMADEUS_CLIENT_SECRET:-}
       AMADEUS_API_BASE_URL: ${AMADEUS_API_BASE_URL:-https://test.api.amadeus.com}
@@ -387,6 +393,31 @@ services:
       timeout: 10s
       retries: 3
       start_period: 10s
+
+  cloud-verifier:
+    container_name: ts-cloud-verifier
+    image: ghcr.io/muttarasusujitha/trainersync/cloud-verifier:latest
+    build:
+      context: ..
+      dockerfile: microservices/services/cloud-verifier/Dockerfile
+    <<: *service-defaults
+    environment:
+      CLOUD_VERIFIER_TOKEN: ${CLOUD_VERIFIER_TOKEN:-}
+      AWS_VERIFIER_ROLE_ARN: ${AWS_VERIFIER_ROLE_ARN:-}
+      AWS_VERIFIER_ACCOUNT_ID: ${AWS_VERIFIER_ACCOUNT_ID:-}
+      AWS_VERIFIER_REGION: ${AWS_VERIFIER_REGION:-ap-southeast-2}
+      AZURE_VERIFIER_SUBSCRIPTION_ID: ${AZURE_VERIFIER_SUBSCRIPTION_ID:-}
+      AZURE_TENANT_ID: ${AZURE_TENANT_ID:-}
+      AZURE_CLIENT_ID: ${AZURE_CLIENT_ID:-}
+      AZURE_CLIENT_SECRET: ${AZURE_CLIENT_SECRET:-}
+    expose:
+      - "8131"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8131/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
 
   intelligence-service:
     container_name: ts-intelligence-service
