@@ -25,10 +25,10 @@ class Settings(BaseSettings):
     MONGODB_URL: str = ""
     MONGODB_DB_NAME: str = "trainersync"
     REDIS_URL: str = "redis://127.0.0.1:6379"
-    CURRICULUM_S3_BUCKET: str = "trainersync-toc-datasets-856114195130-eu-north-1"
+    CURRICULUM_S3_BUCKET: str = "trainersync-prod-storage-356794254063-ap-southeast-2-an"
     CURRICULUM_S3_KEY: str = "toc-datasets/current.zip"
     AWS_REGION: str = "eu-north-1"
-    S3_REGION: str = "eu-north-1"
+    S3_REGION: str = "ap-southeast-2"
 
     ANTHROPIC_API_KEY: str = ""
     ANTHROPIC_MODEL: str = "z-ai/glm-5.2[im]"

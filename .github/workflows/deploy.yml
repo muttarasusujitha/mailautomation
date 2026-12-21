@@ -349,6 +349,9 @@ jobs:
           GOOGLE_CALENDAR_ID: ${{ secrets.GOOGLE_CALENDAR_ID }}
           GOOGLE_CALENDAR_TIMEZONE: ${{ secrets.GOOGLE_CALENDAR_TIMEZONE }}
           FRONTEND_URL: ${{ secrets.FRONTEND_URL }}
+          S3_REGION: ap-southeast-2
+          CURRICULUM_S3_BUCKET: trainersync-prod-storage-356794254063-ap-southeast-2-an
+          CURRICULUM_S3_KEY: toc-datasets/current.zip
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           AIMLAPI_API_KEY: ${{ secrets.AIMLAPI_API_KEY }}
           AIMLAPI_BASE_URL: ${{ vars.AIMLAPI_BASE_URL || 'https://api.aimlapi.com/v1' }}
@@ -414,6 +417,10 @@ jobs:
           }
           set_env GMAIL_USER "$GMAIL_USER"
           set_env ENVIRONMENT "production"
+          # Pin runtime curriculum reads to the active AWS account and region.
+          set_env S3_REGION "$S3_REGION"
+          set_env CURRICULUM_S3_BUCKET "$CURRICULUM_S3_BUCKET"
+          set_env CURRICULUM_S3_KEY "$CURRICULUM_S3_KEY"
           set_env SECRET_KEY "$SECRET_KEY"
           set_env INTERNAL_SERVICE_TOKEN "$INTERNAL_SERVICE_TOKEN"
           # Compose reads the runtime database URI from the persistent EC2 .env
