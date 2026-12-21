@@ -191,7 +191,7 @@ async def collect_due(db, mode):
             '$set': {'active_domains': domains},
         })
         if mode == 'client':
-            scan = scan_client_posts(domains, db)
+            scan = scan_client_posts(domains, db, include_unmatched=config.get('domain_source') == 'all')
             result = await asyncio.wait_for(scan, timeout=240)
         else:
             # One run searches at most 4 domains and stops when the first fills the

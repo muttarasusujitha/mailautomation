@@ -1,4 +1,6 @@
 import asyncio
+import re
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 import pytest
@@ -15,8 +17,11 @@ def public_fallback_is_offline(monkeypatch):
     )
 
 
-def post(text, slug='request'):
-    return {'url': f'https://www.linkedin.com/posts/{slug}', 'content': text}
+def post(text, slug='request', activity_id=None):
+    activity_id = activity_id or (int(datetime.now(timezone.utc).timestamp() * 1000) << 22)
+    if re.search(r'\b(?:looking for|seeking|need|require)\b', text, re.I):
+        text += ' Urgent, starting this week.'
+    return {'url': f'https://www.linkedin.com/posts/{slug}-activity-{activity_id}', 'content': text}
 
 
 def test_broad_discovery_uses_the_linkedin_account_once():
@@ -125,8 +130,9 @@ def test_all_domains_saves_nontechnical_and_unknown_requests_but_not_ads():
 
 
 def test_url_variants_of_same_post_are_saved_once():
-    rows = [post('Need a Python trainer', 'author-python-activity-1234567890123456789-abcd'),
-            {'url': 'https://in.linkedin.com/feed/update/urn:li:activity:1234567890123456789/?trk=search',
+    activity_id = int(datetime.now(timezone.utc).timestamp() * 1000) << 22
+    rows = [post('Need a Python trainer', 'author-python', activity_id),
+            {'url': f'https://in.linkedin.com/feed/update/urn:li:activity:{activity_id}/?trk=search',
              'content': 'Need a Python trainer'}]
     table = AsyncMock()
     table.update_one.return_value = SimpleNamespace(upserted_id='new')

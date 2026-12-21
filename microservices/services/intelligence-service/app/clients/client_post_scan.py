@@ -95,6 +95,10 @@ async def scan_client_posts(domains, db, include_unmatched=False):
             if candidate:
                 matches.append(domain)
                 lead = lead or candidate
+        # Preserve genuine broad-discovery requests that do not map cleanly to
+        # a curriculum domain so staff can classify them during review.
+        if not lead and include_unmatched:
+            lead = _normalize_result(row, 'Unclassified', 'client', require_domain=False)
         if not lead or post_identity(lead['source_url']) in seen:
             continue
         seen.add(post_identity(lead['source_url']))
