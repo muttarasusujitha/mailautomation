@@ -24,9 +24,19 @@ Each student process runs in a new container with `runsc`, no network, no
 credentials, a read-only root filesystem, a non-root user, dropped Linux
 capabilities, resource limits, bounded logs, and forced cleanup.
 
+Project capstones can also run instructor-authored HTTPS checks against the
+individual learner's deployed application URL. The runner pins the resolved
+public IP for each request, rejects non-public addresses, uses TLS validation,
+does not follow redirects, and sends only the configured synthetic GET/POST
+requests without credentials. The runner host therefore needs outbound TCP 443
+for those checks. Keep its network isolated from application/database hosts;
+do not provide student URLs that point to production systems.
+
 ## Configuration
 
 - `ASSESSMENT_RUNNER_TOKEN`: shared service token; required.
+- `ASSESSMENT_RUNNER_CONCURRENCY`: concurrent grading/live-check slots; defaults
+  to 2 and is capped at 8.
 - `ASSESSMENT_SANDBOX_RUNTIME`: must be `runsc`; no fallback runtime is allowed.
 - Optional image variables for enabled runtimes, each locally available and
   pinned by digest: `ASSESSMENT_RUNNER_PYTHON_IMAGE`,
@@ -101,22 +111,32 @@ results leave the attempt unscored. Custom scripts currently grade Python
 submissions; other runtimes use fixed input/output checks.
 
 The LMS also supports a **DevOps project assessment** mode. Students submit one
-ZIP containing supported text/configuration files (Dockerfiles, Compose and
-Kubernetes YAML, Terraform/HCL, CI scripts, logs) and optional PNG/JPEG/WebP
-screenshots. A trainer-authored Python grader makes deterministic, task-specific
-checks against those files. The runner does not build student container images,
-start Kubernetes, run Terraform, contact cloud APIs, or verify that a screenshot
-represents a live deployment. Those behaviors require a separate ephemeral
-deployment sandbox and are deliberately blocked here. Screenshot review is an
-Ollama advisory only: configure `OLLAMA_VISION_MODEL` to an installed vision
-model; without it, screenshots remain attached to the submission and are not
-visually interpreted. The deterministic grader remains authoritative for its
-configured file checks, and AI feedback never changes its score.
+ZIP containing supported text/configuration files and optional screenshots.
+Alongside exact file assertions and Kubernetes manifest checks, trainers can
+select bounded structure checks for Dockerfiles, Terraform plan JSON, Ansible
+playbooks, Prometheus scrape configs, Grafana dashboards, SonarQube quality-gate
+reports, CloudFormation templates, and generic JSON/YAML fields. YAML parsing
+rejects aliases/anchors and duplicate keys. These checks validate uploaded
+artifact syntax/shape only: a report or plan file does not prove that a cloud
+resource is deployed, a service is reachable, or a security control is active.
 
-Docker, Kubernetes, Terraform, and CI/CD expectations vary by assignment. Use
-explicit, trainer-reviewed Python checks for each question. Do not give student
-submissions cloud credentials, live cluster access, infrastructure apply
-permissions, or arbitrary Docker execution.
+A separate read-only Kubernetes verifier can inspect named deployment rollout
+and pod health (including CrashLoopBackOff, ImagePullBackOff, and OOMKilled
+signals), service endpoints, LoadBalancer address assignment, completed jobs,
+ingress addresses, and ready node counts. It does not deploy student files,
+execute `kubectl`, apply manifests, run Terraform, or read Kubernetes Secrets.
+Screenshots remain supporting evidence and are not proof of live state.
+Screenshot review is an Ollama advisory only: configure
+`OLLAMA_VISION_MODEL` to an installed vision model; without it, screenshots are
+not visually interpreted.
+
+Tool checks are adapters, not a claim of universal understanding. AWS resource
+state, a Terraform apply, live Grafana/Prometheus APIs, SonarQube authentication,
+application-specific outputs, and troubleshooting explanations need dedicated
+read-only integrations or explicit instructor-reviewed acceptance checks.
+Unknown or missing evidence must remain pending/manual review; it must not be
+treated as a pass. Do not give student submissions cloud credentials, live
+cluster access, infrastructure apply permissions, or arbitrary Docker execution.
 
 ## Execution endpoint
 

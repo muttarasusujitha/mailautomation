@@ -1,0 +1,76 @@
+# Read-only Kubernetes capstone verifier
+
+This service checks live Kubernetes objects for one learner at a time. It has
+no create, update, delete, exec, log, or Secret access. Deploy it inside the
+target cluster so it uses its mounted service-account identity; do not expose
+it publicly.
+
+## Checks
+
+Trainer-authored checks can inspect a named `Deployment` rollout and its pods,
+ready `Service` endpoints, `LoadBalancer` assignment, `Job` completion, an
+`Ingress` address, or the count of Ready/schedulable cluster nodes.
+The service does not run student code and does not change cluster resources.
+Kubernetes manifest syntax and common object structure are checked separately
+by the assessment runner. A live check only proves the selected observed
+condition; it does not prove every cloud, firewall, security, monitoring, or
+recovery requirement.
+
+Each course/learner pair maps to the stable namespace
+`tscap-<first 20 hex characters of SHA256(course_id:learner_id)>`. The LMS Team
+portal displays that namespace. Use a separate namespace per learner and never
+put two learners' resources in the same namespace.
+
+## Cluster setup
+
+1. Create namespace `trainersync-system` and a Kubernetes Secret named
+   `trainersync-kubernetes-verifier` with key `token`. The token must be a
+   random value of at least 32 characters; store the same value as the GitHub
+   Actions secret `KUBERNETES_VERIFIER_TOKEN`.
+2. Deploy `k8s/verifier.yaml`. Keep its `ClusterIP` Service private and permit
+   inbound traffic only from the TrainerSync application network.
+3. Export a roster CSV with `course_id,learner_id` columns, then run
+   `python provision_namespaces.py roster.csv --context <your-context>`.
+   Review the context and type `APPLY`. The script creates the learner
+   namespaces and only the read-only Role/RoleBinding needed by the verifier.
+   It never deletes resources or deploys learner workloads. For one namespace,
+   `k8s/learner-namespace-rbac.yaml` is available as a template.
+4. Set GitHub Actions variable `KUBERNETES_VERIFIER_URL` to a private HTTPS URL
+   reachable from TrainerSync. Do not use a public, unauthenticated endpoint.
+5. Keep the verifier token and Kubernetes service-account token out of learner
+   namespaces, uploads, logs, and browser code.
+
+The TrainerSync service submits only the course ID, learner ID, derived
+namespace, and trainer-authored resource names. The verifier independently
+checks that the namespace hash matches the learner. A missing/unreachable
+verifier leaves the infrastructure gate pending or in error; it never counts
+as a pass.
+
+## Supported trainer check JSON
+
+```json
+[
+  {"id":"deployment","title":"API rollout ready","check_type":"deployment_ready","name":"api","minimum":2},
+  {"id":"pod-health","title":"API pods are healthy","check_type":"deployment_pods_healthy","name":"api","minimum":2},
+  {"id":"service","title":"API has ready endpoints","check_type":"service_endpoints","name":"api","minimum":2},
+  {"id":"load-balancer","title":"Public service has an assigned address","check_type":"service_load_balancer","name":"web","minimum":1},
+  {"id":"smoke-job","title":"Smoke job completed","check_type":"job_complete","name":"smoke-test","minimum":1},
+  {"id":"ingress","title":"Ingress has an address","check_type":"ingress_ready","name":"api","minimum":1},
+  {"id":"nodes","title":"At least two nodes are Ready and schedulable","check_type":"nodes_ready","name":"cluster","minimum":2}
+]
+```
+
+`minimum` means minimum available replicas, ready endpoints, successful jobs, or
+is not used for ingress or pod health. `deployment_pods_healthy` reports common
+container waiting/termination reasons such as `CrashLoopBackOff`,
+`ImagePullBackOff`, and `OOMKilled`, plus relevant pod events. `nodes_ready`
+returns only a ready-node count and requires a cluster-scoped `list` permission
+on nodes; it does not return node names. Names are Kubernetes object names
+except for `nodes_ready`, where `name` is an ignored placeholder. Checks are
+capped at 20 per assessment and are executed independently for every participant.
+
+These checks verify observed Kubernetes state; they do not prove a student's
+root-cause explanation or validate every AWS, Docker, Terraform, Ansible,
+Prometheus, Grafana, or SonarQube requirement. Those need assignment-specific
+artifact expectations, application probes, or read-only integrations with the
+relevant service. Missing evidence remains pending/error rather than passing.

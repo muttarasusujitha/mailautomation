@@ -1,6 +1,7 @@
 from contextlib import asynccontextmanager, suppress
 import asyncio
 import logging
+import os
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -75,6 +76,10 @@ async def _ensure_indexes(db) -> None:
         ("learning_submissions", [("assessment_id", 1), ("learner_id", 1), ("attempt_number", 1)], {"unique": True}),
         ("learning_assessment_status", [("course_id", 1), ("assessment_id", 1), ("learner_id", 1)], {"unique": True}),
         ("learning_attempt_counters", [("assessment_id", 1), ("learner_id", 1)], {"unique": True}),
+        ("learning_assessment_jobs", [("job_id", 1)], {"unique": True}),
+        ("learning_assessment_jobs", [("status", 1), ("created_at", 1)], {}),
+        ("learning_assessment_jobs", [("status", 1), ("next_attempt_at", 1), ("created_at", 1)], {}),
+        ("learning_assessment_jobs", [("submission_id", 1), ("status", 1)], {}),
         ("learning_documents", [("document_id", 1)], {"unique": True}),
         ("learning_documents", [("course_id", 1), ("created_at", -1)], {}),
     ]
@@ -89,11 +94,23 @@ async def lifespan(app: FastAPI):
     from app.handoff import handoff_retry_loop
     retry_task = asyncio.create_task(handoff_retry_loop(db))
     try:
+        coding_worker_count = max(1, min(int(os.getenv("ASSESSMENT_CODING_WORKERS",
+            os.getenv("ASSESSMENT_CAPSTONE_WORKERS", "2"))), 8))
+    except ValueError:
+        coding_worker_count = 2
+    coding_workers = [asyncio.create_task(learning_portal.coding_evaluation_worker(db, f"trainer-service-{index}"))
+                      for index in range(coding_worker_count)]
+    try:
         yield
     finally:
         retry_task.cancel()
+        for task in coding_workers:
+            task.cancel()
         with suppress(asyncio.CancelledError):
             await retry_task
+        for task in coding_workers:
+            with suppress(asyncio.CancelledError):
+                await task
         await shutdown_db()
 
 

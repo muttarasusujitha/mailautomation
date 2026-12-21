@@ -117,7 +117,7 @@ class Settings(BaseSettings):
     CLOUDFLARE_DAILY_REQUEST_LIMIT: int = 20
     CLOUDFLARE_MAX_OUTPUT_TOKENS: int = 1000
     AI_PROVIDER: str = "ollama"
-    AWS_REGION: str = "eu-north-1"
+    AWS_REGION: str = "ap-southeast-2"
     OLLAMA_URL: str = "http://localhost:11434/api/generate"
     OLLAMA_MODEL: str = "qwen3:8b"
     OLLAMA_EMAIL_TIMEOUT_SECONDS: int = 300

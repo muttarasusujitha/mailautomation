@@ -27,7 +27,7 @@ class Settings(BaseSettings):
     CURRICULUM_S3_KEY: str = "toc-datasets/current.zip"
     RESUME_S3_BUCKET: str = "trainersync-prod-storage-356794254063-ap-southeast-2-an"
     RESUME_S3_PREFIX: str = "resumes"
-    AWS_REGION: str = "eu-north-1"
+    AWS_REGION: str = "ap-southeast-2"
     S3_REGION: str = "ap-southeast-2"
 
     # Live travel supplier. Keep these only in the service environment; never

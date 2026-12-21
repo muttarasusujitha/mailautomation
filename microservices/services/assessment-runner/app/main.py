@@ -6,22 +6,29 @@ Never place this service or its Docker socket on the production app host.
 """
 import base64
 import hmac
+import http.client
+import ipaddress
 import io
 import json
 import math
 import os
 import re
+import socket
+import ssl
 import tarfile
 import threading
 import time
 import uuid
 from typing import Any
+from urllib.parse import urlsplit
 
 import docker
 from docker.errors import DockerException, ImageNotFound, NotFound
 from docker.types import LogConfig
 from fastapi import FastAPI, File, Form, Header, HTTPException, Query, UploadFile
 from fastapi.responses import JSONResponse
+from app.kubernetes_manifests import validate_kubernetes_manifest
+from app.tool_artifacts import SUPPORTED_TOOL_CHECKS, validate_tool_artifact
 
 app = FastAPI(title="TrainerSync assessment runner", docs_url=None, redoc_url=None)
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
@@ -40,7 +47,11 @@ DEVOPS_PROJECT_SUFFIXES = {
     ".png", ".jpg", ".jpeg", ".webp",
 }
 DEVOPS_PROJECT_FILENAMES = {"dockerfile", ".dockerignore", "makefile"}
-RUNNER_SLOTS = threading.BoundedSemaphore(value=2)
+try:
+    RUNNER_CONCURRENCY = max(1, min(int(os.getenv("ASSESSMENT_RUNNER_CONCURRENCY", "2")), 8))
+except ValueError:
+    RUNNER_CONCURRENCY = 2
+RUNNER_SLOTS = threading.BoundedSemaphore(value=RUNNER_CONCURRENCY)
 ALLOWED_SUFFIXES = {
     "python": {".py", ".json", ".yaml", ".yml", ".txt", ".ini", ".toml", ".csv", ".tsv", ".md", ".xml", ".html", ".css", ".sql"},
     "bash": {".sh", ".json", ".yaml", ".yml", ".txt", ".conf", ".ini", ".csv", ".tsv", ".md", ".xml", ".sql"},
@@ -143,31 +154,44 @@ def _validate_spec(spec: dict[str, Any]):
         if not isinstance(cases, list) or not 1 <= len(cases) <= MAX_TESTS:
             raise HTTPException(400, f"Provide between 1 and {MAX_TESTS} DevOps artifact checks")
         clean, total_points = [], 0.0
+        valid_evidence_gates = {"artifacts", "security", "observability", "reliability", "reproducibility"}
+        gate_check_types = {
+            "artifacts": None,
+            "security": {"dockerfile_non_root", "yaml_path_equals", "json_path_equals", "file_not_contains"},
+            "observability": {"prometheus_config", "grafana_dashboard"},
+            "reliability": set(),
+            "reproducibility": {"docker_compose", "terraform_plan_json", "cloudformation_template", "ansible_playbook", "yaml_valid"},
+        }
         for index, case in enumerate(cases, 1):
             if not isinstance(case, dict):
                 raise HTTPException(400, "Every DevOps artifact check must be an object")
             case_id = str(case.get("case_id") or f"case-{index}")[:80]
             title = str(case.get("title") or f"Artifact check {index}")[:120]
             check_type = str(case.get("check_type") or "")
+            gate = str(case.get("gate") or "artifacts")
             path = str(case.get("path") or "")
             expected = str(case.get("expected") or "")
             try:
                 points = float(case.get("points"))
             except (TypeError, ValueError):
                 raise HTTPException(400, "DevOps artifact check points must be numeric")
-            if check_type not in {"file_exists", "file_contains", "file_not_contains"}:
+            if check_type not in {"file_exists", "file_contains", "file_not_contains", "kubernetes_manifest"} | SUPPORTED_TOOL_CHECKS:
                 raise HTTPException(400, "Unsupported DevOps artifact check type")
+            if gate not in valid_evidence_gates or (gate_check_types[gate] is not None and check_type not in gate_check_types[gate]):
+                raise HTTPException(400, f"Check type {check_type} cannot provide supported {gate} evidence")
             if not SAFE_PATH.fullmatch(path) or path.startswith("/") or ".." in path.split("/"):
                 raise HTTPException(400, "DevOps check path must be a safe relative path")
-            if check_type != "file_exists" and (not expected.strip() or len(expected.encode("utf-8")) > 2000):
+            if check_type in {"file_contains", "file_not_contains", "json_path_equals", "yaml_path_equals"} and (not expected.strip() or len(expected.encode("utf-8")) > 2000):
                 raise HTTPException(400, "Text checks need an expected string no larger than 2 KB")
+            if check_type == "kubernetes_manifest" and len(expected) > 500:
+                raise HTTPException(400, "Expected Kubernetes kinds are limited to 500 characters")
             if not math.isfinite(points) or points <= 0 or points > 100:
                 raise HTTPException(400, "Each DevOps artifact check needs 0–100 points")
             if any(row["case_id"] == case_id for row in clean):
                 raise HTTPException(400, "DevOps check IDs must be unique")
             total_points += points
             clean.append({"case_id": case_id, "title": title, "points": points,
-                          "check_type": check_type, "path": path, "expected": expected})
+                          "check_type": check_type, "path": path, "expected": expected, "gate": gate})
         if total_points > 1000:
             raise HTTPException(400, "DevOps assessment total cannot exceed 1000 points")
         return {"language": "python", "entrypoint": entrypoint, "project_type": project_type,
@@ -358,6 +382,10 @@ def _run_devops_artifact_checks(files: dict[str, bytes], cases: list[dict[str, A
         if content is not None:
             if case["check_type"] == "file_exists":
                 passed, message = True, "Artifact is present"
+            elif case["check_type"] == "kubernetes_manifest":
+                passed, message = validate_kubernetes_manifest(content, case.get("expected", ""))
+            elif case["check_type"] in SUPPORTED_TOOL_CHECKS:
+                passed, message = validate_tool_artifact(case["check_type"], content, case.get("expected", ""))
             else:
                 try:
                     text = content.decode("utf-8-sig")
@@ -371,9 +399,78 @@ def _run_devops_artifact_checks(files: dict[str, bytes], cases: list[dict[str, A
                 else:
                     passed = case["expected"] not in text
                     message = "Forbidden text was absent" if passed else "Forbidden text was found"
-        results.append({"case_id": case["case_id"], "title": case["title"], "points": case["points"],
+        results.append({"case_id": case["case_id"], "title": case["title"], "gate": case.get("gate", "artifacts"), "points": case["points"],
                         "awarded": case["points"] if passed else 0, "status": "passed" if passed else "failed",
                         "exit_code": 0 if passed else 1, "stdout": message, "stderr": "", "duration_ms": 0})
+    return results
+
+
+def _validate_public_https_origin(value: str):
+    if not isinstance(value, str) or len(value) > 300:
+        raise ValueError("Application URL is invalid")
+    parsed = urlsplit(value)
+    if (parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password or
+            parsed.port not in {None, 443} or parsed.path not in {"", "/"} or parsed.query or parsed.fragment):
+        raise ValueError("Use a public HTTPS origin without credentials, path, query or fragment")
+    try:
+        host = parsed.hostname.rstrip(".").encode("idna").decode("ascii").lower()
+    except UnicodeError as exc:
+        raise ValueError("Application hostname is invalid") from exc
+    if not host or any(ord(char) < 33 for char in host):
+        raise ValueError("Application hostname is invalid")
+    try:
+        addresses = sorted({row[4][0] for row in socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)})
+    except OSError as exc:
+        raise ValueError("Application hostname did not resolve") from exc
+    if not addresses or any(not ipaddress.ip_address(address).is_global for address in addresses):
+        raise ValueError("Application URL resolves to a private or non-public address")
+    return host, addresses[0]
+
+
+def _run_public_https_checks(origin: str, checks: list[dict[str, Any]]):
+    host, address = _validate_public_https_origin(origin)
+    results = []
+    context = ssl.create_default_context()
+    for check in checks:
+        started = time.monotonic()
+        sock = None
+        try:
+            path = check["path"]
+            body = json.dumps(check.get("request_json"), separators=(",", ":")).encode("utf-8") if "request_json" in check else b""
+            sock = socket.create_connection((address, 443), timeout=5)
+            sock.settimeout(5)
+            tls = context.wrap_socket(sock, server_hostname=host)
+            sock = tls
+            host_header = f"[{host}]" if ":" in host else host
+            request_headers = [f"{check['method']} {path} HTTP/1.1", f"Host: {host_header}",
+                "User-Agent: TrainerSync-Capstone-Verifier/1.0", "Accept: application/json, text/plain, */*",
+                "Accept-Encoding: identity", "Connection: close"]
+            if body:
+                request_headers.extend(["Content-Type: application/json", f"Content-Length: {len(body)}"])
+            tls.sendall(("\r\n".join(request_headers) + "\r\n\r\n").encode("ascii") + body)
+            response = http.client.HTTPResponse(tls)
+            response.begin()
+            status = int(response.status)
+            content = response.read(65537)
+            if len(content) > 65536:
+                content = content[:65536]
+            text = content.decode("utf-8", errors="replace")
+            passed = status == check["expected_status"] and check.get("expected_body_contains", "") in text
+            results.append({"check_id": check["id"], "title": check["title"],
+                "gate": check["gate"], "status": "passed" if passed else "failed",
+                "http_status": status, "expected_status": check["expected_status"],
+                "evidence": f"HTTPS {check['method']} {path} returned HTTP {status}; body-match={check.get('expected_body_contains', '') in text}",
+                "duration_ms": int((time.monotonic() - started) * 1000)})
+        except Exception as exc:
+            results.append({"check_id": check["id"], "title": check["title"], "gate": check["gate"],
+                "status": "error", "evidence": f"HTTPS check failed: {type(exc).__name__}",
+                "duration_ms": int((time.monotonic() - started) * 1000)})
+        finally:
+            if sock:
+                try:
+                    sock.close()
+                except OSError:
+                    pass
     return results
 
 
@@ -564,3 +661,67 @@ def execute(spec: str = Form(...), submission: UploadFile = File(...),
     version = {"python_script": "python-script-v1", "devops_checks": "devops-artifact-v1"}.get(clean_spec["grading_mode"], "coding-runner-v1")
     return {"job_id": job_id, "grader_version": version, "status": "completed",
             "score": score, "max_score": total, "results": results}
+
+
+@app.post("/internal/v1/project-probe")
+def project_probe(payload: str = Form(...), authorization: str = Header(default="")):
+    settings = _settings()
+    expected = "Bearer " + settings["token"] if settings["token"] else ""
+    if not expected or not hmac.compare_digest(authorization, expected):
+        raise HTTPException(401, "Runner authorization failed")
+    try:
+        request = json.loads(payload)
+        origin = request["application_url"]
+        checks = request["checks"]
+        if not isinstance(checks, list) or not 1 <= len(checks) <= 20:
+            raise ValueError("Provide 1 to 20 live application checks")
+        clean = []
+        seen = set()
+        for row in checks:
+            if not isinstance(row, dict):
+                raise ValueError("Every live check must be an object")
+            check_id = row.get("id")
+            title = row.get("title")
+            method = row.get("method")
+            path = row.get("path")
+            gate = row.get("gate")
+            status = row.get("expected_status")
+            body_match = row.get("expected_body_contains", "")
+            parsed_path = urlsplit(path) if isinstance(path, str) else None
+            if (not isinstance(check_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,60}", check_id) or
+                    check_id in seen or not isinstance(title, str) or not title.strip() or len(title) > 120 or
+                    method not in {"GET", "POST"} or not parsed_path or not path.startswith("/") or
+                    path.startswith("//") or parsed_path.scheme or parsed_path.netloc or "\\" in path or
+                    parsed_path.fragment or any(ord(char) < 33 or ord(char) > 126 for char in path) or
+                    any(part == ".." for part in parsed_path.path.split("/")) or len(path) > 500 or
+                    gate not in {"application", "acceptance_scenarios"} or isinstance(status, bool) or
+                    not isinstance(status, int) or status < 100 or status > 599 or
+                    not isinstance(body_match, str) or len(body_match) > 1000):
+                raise ValueError("A live check contains an invalid ID, title, method, path, gate or expected response")
+            clean_row = {"id": check_id, "title": title.strip(), "method": method, "path": path,
+                "gate": gate, "expected_status": status, "expected_body_contains": body_match}
+            if "request_json" in row:
+                if method != "POST":
+                    raise ValueError("Only POST checks may include a JSON request body")
+                encoded = json.dumps(row["request_json"], separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+                if len(encoded.encode("utf-8")) > 4096:
+                    raise ValueError("A live check request body is limited to 4 KB")
+                clean_row["request_json"] = row["request_json"]
+            seen.add(check_id)
+            clean.append(clean_row)
+        if not any(item["gate"] == "application" for item in clean) or not any(item["gate"] == "acceptance_scenarios" for item in clean):
+            raise ValueError("Add at least one application check and one acceptance-scenario check")
+        _validate_public_https_origin(origin)
+    except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+        raise HTTPException(400, str(exc) or "Project probe request is invalid") from exc
+    if not RUNNER_SLOTS.acquire(blocking=False):
+        raise HTTPException(503, "Sandbox is at capacity; retry project verification shortly")
+    try:
+        results = _run_public_https_checks(origin, clean)
+    finally:
+        RUNNER_SLOTS.release()
+    return {"status": "completed", "results": results,
+        "gates": {gate: ("passed" if all(row["status"] == "passed" for row in results if row["gate"] == gate)
+                         else "failed" if any(row["status"] == "failed" for row in results if row["gate"] == gate)
+                         else "error")
+                  for gate in ("application", "acceptance_scenarios")}}

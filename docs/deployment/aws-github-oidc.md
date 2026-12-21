@@ -7,7 +7,7 @@ a key or password.
 
 ## Configure the AWS role
 
-In AWS account `856114195130`, create or reuse the GitHub Actions OIDC provider
+In AWS account `356794254063`, create or reuse the GitHub Actions OIDC provider
 with issuer `https://token.actions.githubusercontent.com` and audience
 `sts.amazonaws.com`. Give the role this trust policy, replacing the account ID
 only if the deployment moves to another AWS account:
@@ -19,7 +19,7 @@ only if the deployment moves to another AWS account:
     {
       "Effect": "Allow",
       "Principal": {
-        "Federated": "arn:aws:iam::856114195130:oidc-provider/token.actions.githubusercontent.com"
+        "Federated": "arn:aws:iam::356794254063:oidc-provider/token.actions.githubusercontent.com"
       },
       "Action": "sts:AssumeRoleWithWebIdentity",
       "Condition": {
@@ -33,7 +33,9 @@ only if the deployment moves to another AWS account:
 }
 ```
 
-Attach this least-privilege policy for the deploy-time S3 check:
+Attach this least-privilege policy for the deployment workflow. The curriculum
+publisher reads the current archive, writes content-addressed snapshots and
+backups, then writes and verifies the current archive:
 
 ```json
 {
@@ -41,19 +43,23 @@ Attach this least-privilege policy for the deploy-time S3 check:
   "Statement": [
     {
       "Effect": "Allow",
-      "Action": "s3:GetObject",
-      "Resource": "arn:aws:s3:::trainersync-toc-datasets-856114195130-eu-north-1/toc-datasets/current.zip"
+      "Action": ["s3:GetObject", "s3:PutObject"],
+      "Resource": "arn:aws:s3:::trainersync-prod-storage-356794254063-ap-southeast-2-an/toc-datasets/*"
     }
   ]
 }
 ```
 
-Then add the role ARN as the repository variable `AWS_DEPLOY_ROLE_ARN` in
-GitHub Settings > Secrets and variables > Actions > Variables. The workflow
-checks that the assumed role resolves to account `856114195130`.
+The role already present in this account is
+`arn:aws:iam::356794254063:role/TrainerSyncGitHubDeployRole`. Set that value as
+the repository variable `AWS_DEPLOY_ROLE_ARN` in GitHub Settings > Secrets and
+variables > Actions > Variables. The workflow checks that the assumed role
+resolves to account `356794254063` and uses S3 in `ap-southeast-2`.
 
 The deployed application also needs AWS credentials at runtime to read and
-write its S3 prefixes. Give the EC2 host an instance profile scoped to the
-curriculum, `resumes/`, `client-requirements/`, and `markdown/` object prefixes.
+write its S3 prefixes. The runtime role currently attached to the EC2 host is
+`arn:aws:iam::356794254063:role/TrainerSyncRunnerRuntimeRole`. Its S3 policy
+must include the prefixes and actions in
+[`TrainerSyncRuntimeS3Access.policy.json`](../../infra/aws/TrainerSyncRuntimeS3Access.policy.json).
 The GitHub OIDC role is only for the workflow; it does not provide credentials
 to the application containers.

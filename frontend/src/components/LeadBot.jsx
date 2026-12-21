@@ -96,7 +96,7 @@ export default function LeadBot({ mode = 'trainer', onRefresh, onUseDomains, onV
         enabled,
         domain_source: isTrainer ? 'manual' : (config?.domain_source || 'all'),
         domains: domains.length ? domains : (config?.domains || []),
-        interval_minutes: isTrainer ? 60 : 10,
+        interval_minutes: isTrainer ? 60 : (Number(config?.interval_minutes) === 1440 ? 1440 : 60),
       })
       setConfig(res.data || {})
       setDomainsText((res.data?.domains || domains).join(', '))
@@ -104,6 +104,25 @@ export default function LeadBot({ mode = 'trainer', onRefresh, onUseDomains, onV
       if (enabled) onRefresh?.()
     } catch (error) {
       toast.error(error.message || 'Unable to save the collection bot')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const saveCadence = async (intervalMinutes) => {
+    setSaving(true)
+    try {
+      const domains = domainList(domainsText)
+      const res = await api.put(`/linkedin-leads/bot/${mode}`, {
+        enabled: Boolean(config?.enabled),
+        domain_source: config?.domain_source || 'all',
+        domains: domains.length ? domains : (config?.domains || []),
+        interval_minutes: Number(intervalMinutes),
+      })
+      setConfig(res.data || {})
+      toast.success(`Client lead scan set to ${Number(intervalMinutes) === 1440 ? 'daily' : 'hourly'}`)
+    } catch (error) {
+      toast.error(error.message || 'Unable to update scan cadence')
     } finally {
       setSaving(false)
     }
@@ -123,6 +142,11 @@ export default function LeadBot({ mode = 'trainer', onRefresh, onUseDomains, onV
           <p className="mt-1 text-xs text-slate-500">
             Automatic collection uses your connected LinkedIn account. Manual searches use public indexed LinkedIn results if the account needs verification or LinkedIn limits access. Results are unverified and require review; no outreach is sent.
           </p>
+          {!isTrainer && (
+            <p className="mt-1 text-xs text-slate-600">
+              Scheduled collection keeps only LinkedIn posts with a verifiable timestamp from the last 24 hours and explicit urgency wording. Posts without a date or urgency signal are skipped.
+            </p>
+          )}
         </div>
       </div>
 
@@ -161,6 +185,21 @@ export default function LeadBot({ mode = 'trainer', onRefresh, onUseDomains, onV
         />
       </label>
 
+      {!isTrainer && (
+        <label className="block max-w-xs text-xs font-semibold text-slate-600">
+          Automatic client lead scan
+          <select
+            className="input mt-1 bg-white"
+            disabled={!config || saving}
+            value={Number(config?.interval_minutes) === 1440 ? 1440 : 60}
+            onChange={event => saveCadence(event.target.value)}
+          >
+            <option value={60}>Hourly</option>
+            <option value={1440}>Daily</option>
+          </select>
+        </label>
+      )}
+
       <div className="flex flex-wrap gap-2">
         <button type="button" onClick={() => save(true)} disabled={saving} className="btn-primary text-sm disabled:opacity-50">
           <Play className="h-4 w-4" /> Enable / save bot
@@ -183,7 +222,7 @@ export default function LeadBot({ mode = 'trainer', onRefresh, onUseDomains, onV
       </p>
       {!isTrainer && Number(config?.target || 0) > 0 && (
         <p className="text-xs text-slate-600">
-          Overall scan target: {config.target} training-request posts
+          Scan: {config.scanned_posts || 0} posts · {config.filtered_stale_or_unknown_date || 0} older/undated skipped · {config.filtered_without_urgency_signal || 0} without urgency skipped
           {!config.target_met && ' (target not reached in this run)'}
         </p>
       )}

@@ -73,7 +73,7 @@ class BotSettings(BaseModel):
     enabled: bool = False
     domain_source: Literal['manual', 'it_catalog', 'all'] = 'manual'
     domains: list[str] = Field(default_factory=lambda: ['Python', 'AWS'], max_length=4)
-    interval_minutes: int = Field(default=60, ge=10, le=1440)
+    interval_minutes: int = Field(default=60, ge=60, le=1440)
 
 
 class NaukriBotSettings(BaseModel):
@@ -117,10 +117,11 @@ async def configure_naukri(payload: NaukriBotSettings, db=Depends(get_db)):
 @router.get('/{mode}')
 async def status(mode: Literal['trainer', 'client'], db=Depends(get_db)):
     config = await db['lead_bots'].find_one({'_id': mode}, {'_id': 0}) or BotSettings(
-        interval_minutes=60 if mode == 'trainer' else 10,
+        interval_minutes=60,
         domain_source='manual' if mode == 'trainer' else 'all').model_dump()
     if mode == 'client':
-        config.update(interval_minutes=10, scan_strategy='posts_all_domains')
+        config['interval_minutes'] = max(60, min(1440, int(config.get('interval_minutes') or 60)))
+        config['scan_strategy'] = 'current_urgent_linkedin_posts'
     if config.get('domain_source') in ('it_catalog', 'all'):
         try:
             catalog = it_course_domains(include_nontechnical=True) if config['domain_source'] == 'all' else it_course_domains()
@@ -150,7 +151,7 @@ async def configure(mode: Literal['trainer', 'client'], payload: BotSettings, db
         raise HTTPException(422, 'Enter at least one domain')
     await db['lead_bots'].update_one({'_id': mode}, {'$set': {
         **payload.model_dump(), 'domains': domains, 'next_run': datetime.utcnow(),
-        'interval_minutes': 10 if mode == 'client' else payload.interval_minutes,
+        'interval_minutes': payload.interval_minutes,
     }}, upsert=True)
     return await status(mode, db)
 
@@ -190,10 +191,7 @@ async def collect_due(db, mode):
             '$set': {'active_domains': domains},
         })
         if mode == 'client':
-            if config.get('domain_source') == 'all':
-                scan = scan_client_posts(domains, db, include_unmatched=True)
-            else:
-                scan = scan_client_posts(domains, db)
+            scan = scan_client_posts(domains, db, include_unmatched=config.get('domain_source') == 'all')
             result = await asyncio.wait_for(scan, timeout=240)
         else:
             # One run searches at most 4 domains and stops when the first fills the
@@ -214,12 +212,16 @@ async def collect_due(db, mode):
                    'saved': result.get('saved_count', 0), 'domain_outcomes': result.get('domain_outcomes', []),
                    'target': result.get('target', 0), 'target_met': result.get('target_met', False),
                    'scanned_posts': result.get('scanned_posts', 0), 'scan_warnings': result.get('scan_warnings', []),
+                   'filtered_stale_or_unknown_date': result.get('filtered_stale_or_unknown_date', 0),
+                   'filtered_without_urgency_signal': result.get('filtered_without_urgency_signal', 0),
                    **coverage}
     except Exception as exc:
         outcome = {'status': 'error', 'last_error': str(exc)[:500] or type(exc).__name__, 'found': 0, 'saved': 0,
                    'domain_outcomes': [], 'scan_warnings': [], 'scanned_posts': 0}
-    next_run = (max(datetime.utcnow(), now + timedelta(minutes=10)) if mode == 'client'
-                else datetime.utcnow() + timedelta(minutes=config.get('interval_minutes', 60)))
+    interval_minutes = int(config.get('interval_minutes') or 60)
+    if mode == 'client':
+        interval_minutes = max(60, min(1440, interval_minutes))
+    next_run = datetime.utcnow() + timedelta(minutes=interval_minutes)
     await db['lead_bots'].update_one({'_id': mode, 'lease_token': token}, {
         '$set': {**outcome, 'last_finished': datetime.utcnow(),
                  'next_run': next_run, **(_cooldown_state() or {})},
@@ -337,13 +339,10 @@ async def _run_mode(mode):
             if mode == 'trainer':
                 await collect_pending_trainer_searches(db)
             if mode == 'client':
-                # Upgrade persisted hourly settings without enabling paused bots.
+                # Migrate the old 10-minute client schedule to an hourly default.
                 await db['lead_bots'].update_one(
-                    {'_id': mode, 'interval_minutes': {'$ne': 10}},
-                    {'$set': {'interval_minutes': 10, 'next_run': datetime.utcnow()}})
-                await db['lead_bots'].update_one(
-                    {'_id': mode, 'domain_source': 'it_catalog'},
-                    {'$set': {'domain_source': 'all', 'next_run': datetime.utcnow()}})
+                    {'_id': mode, 'interval_minutes': {'$lte': 10}},
+                    {'$set': {'interval_minutes': 60, 'next_run': datetime.utcnow()}})
             await collect_due(db, mode)
         except Exception:
             logger.exception('Lead collection cycle failed')
