@@ -45,7 +45,7 @@ def validate_tool_artifact(check_type: str, content: bytes, expected: str = "") 
     try:
         if check_type in {"json_valid", "json_path_equals", "grafana_dashboard", "sonarqube_quality_gate", "terraform_plan_json"}:
             value = json.loads(text, object_pairs_hook=_unique_json_object)
-        elif check_type in {"yaml_valid", "yaml_path_equals", "ansible_playbook", "prometheus_config", "cloudformation_template", "docker_compose"}:
+        elif check_type in {"yaml_valid", "yaml_path_equals", "ansible_playbook", "prometheus_config", "cloudformation_template", "docker_compose", "microservices_compose"}:
             tokens = list(yaml.scan(text, Loader=StrictSafeLoader))
             if len(tokens) > 50000 or any(isinstance(token, (AliasToken, AnchorToken)) for token in tokens):
                 return False, "YAML exceeds parser limits or uses aliases/anchors"
