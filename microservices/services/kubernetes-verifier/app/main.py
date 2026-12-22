@@ -4,16 +4,19 @@ from __future__ import annotations
 import hashlib
 import hmac
 import os
+import re
 from typing import Any
 
 from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
+from app.container_validation_agent import ALLOWED_PARAMETERS, ContainerValidationAgent
 
 app = FastAPI(title="TrainerSync Kubernetes verifier", docs_url=None, redoc_url=None)
 CHECK_TYPES = {
     "deployment_ready", "deployment_pods_healthy", "service_endpoints",
     "service_load_balancer", "job_complete", "ingress_ready", "nodes_ready",
     "deployment_has_probes", "deployment_pod_security", "network_policy_present",
+    "container_parameters_match",
 }
 CHECK_GATES = {"kubernetes_workloads", "security", "reliability"}
 _clients = None
@@ -27,6 +30,8 @@ class Check(BaseModel):
     gate: str = Field(default="kubernetes_workloads", pattern=r"^(kubernetes_workloads|security|reliability)$")
     name: str = Field(pattern=r"^[a-z0-9](?:[-a-z0-9]*[a-z0-9]){0,61}$")
     minimum: int = Field(default=1, ge=1, le=100)
+    container_name: str = Field(default="", max_length=63)
+    parameters: dict[str, str] = Field(default_factory=dict)
 
 
 class CheckRequest(BaseModel):
@@ -69,6 +74,17 @@ def check_cluster(payload: CheckRequest, authorization: str = Header(default="")
         raise HTTPException(400, "Kubernetes check IDs must be unique")
     if any(row.check_type not in CHECK_TYPES for row in payload.checks):
         raise HTTPException(400, "Unsupported Kubernetes resource check")
+    for row in payload.checks:
+        if row.check_type == "container_parameters_match":
+            if (not re.fullmatch(r"[a-z0-9](?:[-a-z0-9]*[a-z0-9]){0,62}", row.container_name) or
+                    not row.parameters or not set(row.parameters).issubset(ALLOWED_PARAMETERS) or
+                    any(not value or len(value) > 500 or any(ord(char) < 33 for char in value)
+                        for value in row.parameters.values())):
+                raise HTTPException(400, "Container checks need one named container and explicit expected parameter values")
+            if "container_port" in row.parameters and (
+                    not row.parameters["container_port"].isdigit() or
+                    not 1 <= int(row.parameters["container_port"]) <= 65535):
+                raise HTTPException(400, "Expected container port must be between 1 and 65535")
     try:
         clients = _get_clients()
     except Exception as exc:
@@ -136,6 +152,37 @@ def _finding(check: Check, evidence: str) -> dict[str, str]:
 
 
 def _run_check(clients: dict[str, Any], namespace: str, check: Check) -> tuple[bool, str]:
+    if check.check_type == "container_parameters_match":
+        deployment = clients["apps"].read_namespaced_deployment(check.name, namespace)
+        containers = [item for item in (deployment.spec.template.spec.containers or [])
+                      if item.name == check.container_name]
+        if len(containers) != 1:
+            return False, f"Deployment {check.name}: expected exactly one container named {check.container_name}; found {len(containers)}"
+        container = containers[0]
+        observed = {
+            "image": str(container.image or ""),
+            "container_port": {str(item.container_port) for item in (container.ports or []) if item.container_port},
+            "requests.cpu": str((container.resources.requests or {}).get("cpu", "")) if container.resources else "",
+            "limits.cpu": str((container.resources.limits or {}).get("cpu", "")) if container.resources else "",
+            "requests.memory": str((container.resources.requests or {}).get("memory", "")) if container.resources else "",
+            "limits.memory": str((container.resources.limits or {}).get("memory", "")) if container.resources else "",
+        }
+        mismatches = ContainerValidationAgent.compare_parameters(check.parameters, observed)
+        if "image" in check.parameters:
+            selector = deployment.spec.selector.match_labels or {}
+            label_selector = ",".join(f"{key}={value}" for key, value in sorted(selector.items()))
+            pods = clients["core"].list_namespaced_pod(namespace, label_selector=label_selector).items if label_selector else []
+            runtime_rows = [(pod, status) for pod in pods for status in (pod.status.container_statuses or [])
+                            if status.name == check.container_name]
+            expected_image = check.parameters["image"]
+            ready_matches = [(pod, status) for pod, status in runtime_rows
+                if status.ready and str(status.image or "") == expected_image and
+                ("@sha256:" not in expected_image or expected_image.split("@", 1)[1] in str(status.image_id or ""))]
+            if not pods or len(runtime_rows) != len(pods) or len(ready_matches) != len(pods):
+                mismatches.append(f"live container image/readiness: matching ready pods={len(ready_matches)}/{len(pods)}; expected image={expected_image}")
+        evidence = (f"Container {check.container_name} in deployment {check.name}: " +
+            ("all configured parameters matched live deployment state" if not mismatches else "; ".join(mismatches[:8])))
+        return not mismatches, evidence[:900]
     if check.check_type == "network_policy_present":
         item = clients["networking"].read_namespaced_network_policy(check.name, namespace)
         spec = item.spec

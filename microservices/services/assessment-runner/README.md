@@ -25,12 +25,16 @@ credentials, a read-only root filesystem, a non-root user, dropped Linux
 capabilities, resource limits, bounded logs, and forced cleanup.
 
 Project capstones can also run instructor-authored HTTPS checks against the
-individual learner's deployed application URL. The runner pins the resolved
+individual learner's deployed application URL. The deployment-exposure agent
+checks the exact instructor-specified port (including a custom port such as
+5143), expected HTTP status, and configured response text. It pins the resolved
 public IP for each request, rejects non-public addresses, uses TLS validation,
-does not follow redirects, and sends only the configured synthetic GET/POST
-requests without credentials. The runner host therefore needs outbound TCP 443
-for those checks. Keep its network isolated from application/database hosts;
-do not provide student URLs that point to production systems.
+does not follow redirects, and sends only configured synthetic GET/POST
+requests without credentials. The runner host therefore needs outbound TCP to
+the instructor-approved HTTPS port. Keep its network isolated from
+application/database hosts; do not provide student URLs that point to
+production systems. The port and response criteria must come from the
+instructor-authored check; the verifier does not infer or invent them.
 
 ## Configuration
 

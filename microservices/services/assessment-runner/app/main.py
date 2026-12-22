@@ -29,6 +29,7 @@ from fastapi import FastAPI, File, Form, Header, HTTPException, Query, UploadFil
 from fastapi.responses import JSONResponse
 from app.kubernetes_manifests import validate_kubernetes_manifest
 from app.tool_artifacts import SUPPORTED_TOOL_CHECKS, validate_tool_artifact
+from app.deployment_exposure_agent import DeploymentExposureAgent
 
 app = FastAPI(title="TrainerSync assessment runner", docs_url=None, redoc_url=None)
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
@@ -410,25 +411,32 @@ def _validate_public_https_origin(value: str):
         raise ValueError("Application URL is invalid")
     parsed = urlsplit(value)
     if (parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password or
-            parsed.port not in {None, 443} or parsed.path not in {"", "/"} or parsed.query or parsed.fragment):
+            parsed.path not in {"", "/"} or parsed.query or parsed.fragment):
         raise ValueError("Use a public HTTPS origin without credentials, path, query or fragment")
+    port = parsed.port
+    if port is not None and not 1 <= port <= 65535:
+        raise ValueError("HTTPS port must be between 1 and 65535")
     try:
         host = parsed.hostname.rstrip(".").encode("idna").decode("ascii").lower()
     except UnicodeError as exc:
         raise ValueError("Application hostname is invalid") from exc
     if not host or any(ord(char) < 33 for char in host):
         raise ValueError("Application hostname is invalid")
+    return host, port
+
+
+def _resolve_public_application_host(host: str, port: int) -> str:
     try:
-        addresses = sorted({row[4][0] for row in socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)})
+        addresses = sorted({row[4][0] for row in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)})
     except OSError as exc:
         raise ValueError("Application hostname did not resolve") from exc
     if not addresses or any(not ipaddress.ip_address(address).is_global for address in addresses):
         raise ValueError("Application URL resolves to a private or non-public address")
-    return host, addresses[0]
+    return addresses[0]
 
 
 def _run_public_https_checks(origin: str, checks: list[dict[str, Any]]):
-    host, address = _validate_public_https_origin(origin)
+    host, origin_port = _validate_public_https_origin(origin)
     results = []
     context = ssl.create_default_context()
     for check in checks:
@@ -436,12 +444,16 @@ def _run_public_https_checks(origin: str, checks: list[dict[str, Any]]):
         sock = None
         try:
             path = check["path"]
+            port = DeploymentExposureAgent.port_parameter(check, origin_port or check.get("port", 443))
+            address = _resolve_public_application_host(host, port)
             body = json.dumps(check.get("request_json"), separators=(",", ":")).encode("utf-8") if "request_json" in check else b""
-            sock = socket.create_connection((address, 443), timeout=5)
+            sock = socket.create_connection((address, port), timeout=5)
             sock.settimeout(5)
             tls = context.wrap_socket(sock, server_hostname=host)
             sock = tls
             host_header = f"[{host}]" if ":" in host else host
+            if port != 443:
+                host_header = f"{host_header}:{port}"
             request_headers = [f"{check['method']} {path} HTTP/1.1", f"Host: {host_header}",
                 "User-Agent: TrainerSync-Capstone-Verifier/1.0", "Accept: application/json, text/plain, */*",
                 "Accept-Encoding: identity", "Connection: close"]
@@ -455,11 +467,11 @@ def _run_public_https_checks(origin: str, checks: list[dict[str, Any]]):
             if len(content) > 65536:
                 content = content[:65536]
             text = content.decode("utf-8", errors="replace")
-            passed = status == check["expected_status"] and check.get("expected_body_contains", "") in text
+            passed = DeploymentExposureAgent.response_matches(check, status, text)
             results.append({"check_id": check["id"], "title": check["title"],
                 "gate": check["gate"], "status": "passed" if passed else "failed",
                 "http_status": status, "expected_status": check["expected_status"],
-                "evidence": f"HTTPS {check['method']} {path} returned HTTP {status}; body-match={check.get('expected_body_contains', '') in text}",
+                "evidence": f"HTTPS port {port} {check['method']} {path} returned HTTP {status}; body-match={check.get('expected_body_contains', '') in text}",
                 "duration_ms": int((time.monotonic() - started) * 1000)})
         except Exception as exc:
             results.append({"check_id": check["id"], "title": check["title"], "gate": check["gate"],
@@ -675,6 +687,7 @@ def project_probe(payload: str = Form(...), authorization: str = Header(default=
         checks = request["checks"]
         if not isinstance(checks, list) or not 1 <= len(checks) <= 20:
             raise ValueError("Provide 1 to 20 live application checks")
+        host, origin_port = _validate_public_https_origin(origin)
         clean = []
         seen = set()
         for row in checks:
@@ -686,6 +699,7 @@ def project_probe(payload: str = Form(...), authorization: str = Header(default=
             path = row.get("path")
             gate = row.get("gate")
             status = row.get("expected_status")
+            port = row.get("port", origin_port or 443)
             body_match = row.get("expected_body_contains", "")
             parsed_path = urlsplit(path) if isinstance(path, str) else None
             if (not isinstance(check_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,60}", check_id) or
@@ -694,12 +708,15 @@ def project_probe(payload: str = Form(...), authorization: str = Header(default=
                     path.startswith("//") or parsed_path.scheme or parsed_path.netloc or "\\" in path or
                     parsed_path.fragment or any(ord(char) < 33 or ord(char) > 126 for char in path) or
                     any(part == ".." for part in parsed_path.path.split("/")) or len(path) > 500 or
-                    gate not in {"application", "acceptance_scenarios"} or isinstance(status, bool) or
+                    gate not in {"application", "deployment_exposure", "acceptance_scenarios"} or isinstance(status, bool) or
                     not isinstance(status, int) or status < 100 or status > 599 or
+                    isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535 or
                     not isinstance(body_match, str) or len(body_match) > 1000):
                 raise ValueError("A live check contains an invalid ID, title, method, path, gate or expected response")
+            if gate == "deployment_exposure" and "port" not in row:
+                raise ValueError("Deployment exposure checks require an explicit instructor-approved HTTPS port")
             clean_row = {"id": check_id, "title": title.strip(), "method": method, "path": path,
-                "gate": gate, "expected_status": status, "expected_body_contains": body_match}
+                "gate": gate, "expected_status": status, "expected_body_contains": body_match, "port": port}
             if "request_json" in row:
                 if method != "POST":
                     raise ValueError("Only POST checks may include a JSON request body")
@@ -709,9 +726,9 @@ def project_probe(payload: str = Form(...), authorization: str = Header(default=
                 clean_row["request_json"] = row["request_json"]
             seen.add(check_id)
             clean.append(clean_row)
-        if not any(item["gate"] == "application" for item in clean) or not any(item["gate"] == "acceptance_scenarios" for item in clean):
+        if (not any(item["gate"] == "application" for item in clean) or
+                not any(item["gate"] == "acceptance_scenarios" for item in clean)):
             raise ValueError("Add at least one application check and one acceptance-scenario check")
-        _validate_public_https_origin(origin)
     except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
         raise HTTPException(400, str(exc) or "Project probe request is invalid") from exc
     if not RUNNER_SLOTS.acquire(blocking=False):
@@ -724,4 +741,4 @@ def project_probe(payload: str = Form(...), authorization: str = Header(default=
         "gates": {gate: ("passed" if all(row["status"] == "passed" for row in results if row["gate"] == gate)
                          else "failed" if any(row["status"] == "failed" for row in results if row["gate"] == gate)
                          else "error")
-                  for gate in ("application", "acceptance_scenarios")}}
+                  for gate in ("application", "deployment_exposure", "acceptance_scenarios")}}
