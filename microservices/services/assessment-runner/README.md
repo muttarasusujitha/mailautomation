@@ -119,10 +119,43 @@ ZIP containing supported text/configuration files and optional screenshots.
 Alongside exact file assertions and Kubernetes manifest checks, trainers can
 select bounded structure checks for Dockerfiles, Terraform plan JSON, Ansible
 playbooks, Prometheus scrape configs, Grafana dashboards, SonarQube quality-gate
-reports, CloudFormation templates, and generic JSON/YAML fields. YAML parsing
+reports, CloudFormation templates, and generic JSON/YAML fields. The
+`microservices_compose` check compares an uploaded Compose file with trainer-
+authored application-service boundary names, dependency edges and healthcheck
+requirements; it also rejects privileged services and host Docker-socket mounts
+by default. The contract must name at least two application services. Databases,
+Redis and brokers do not count as application boundaries. If only one expected
+application service is present, the specialist reports
+`monolith_or_insufficient_service_split`. That classification is based on
+submitted configuration and is not proof about source-code ownership or runtime
+independence. It also flags named application services that share an identical
+image/build and process command; distinct definitions are still only evidence
+of a multi-service candidate and must be checked against live runtime evidence.
+It validates the submitted architecture file only and does not start or prove
+the services are running. YAML parsing
 rejects aliases/anchors and duplicate keys. These checks validate uploaded
 artifact syntax/shape only: a report or plan file does not prove that a cloud
 resource is deployed, a service is reachable, or a security control is active.
+
+Capstone reports keep the review sequence visible: **Microservices**, **Code**,
+submitted artifacts, live infrastructure, deployed application/port, then
+live microservice readiness, security and operations. The submitted microservice
+gate checks the Compose architecture through the dedicated microservices
+validation specialist; a separate required runtime gate checks
+configured Kubernetes deployment readiness/service endpoints or an HTTPS
+readiness/integration response with an instructor-defined body assertion. It
+does not prove arbitrary private service-to-service traffic unless the submitted
+application's readiness/integration endpoint reports those dependencies and the
+instructor checks that response. Microservices evidence requires at least one configured
+`microservices_compose` check for required services, dependencies, health checks,
+and selected unsafe settings. Code evidence must come from code execution checks
+or an instructor-authored Python project grader; a file-presence check cannot
+satisfy the Code gate. The Python grader can test multiple files in the submitted
+ZIP. Submitted security and observability configurations have their own gates;
+they cannot pass the separate live security or observability gates. Missing
+checks remain pending and block the final capstone score. Trainers still author
+the project-specific expected behavior; the grader does not infer a correct
+architecture or output from arbitrary files.
 
 A separate read-only Kubernetes verifier can inspect named deployment rollout
 and pod health (including CrashLoopBackOff, ImagePullBackOff, and OOMKilled

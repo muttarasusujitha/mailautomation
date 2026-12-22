@@ -155,11 +155,14 @@ def _validate_spec(spec: dict[str, Any]):
         if not isinstance(cases, list) or not 1 <= len(cases) <= MAX_TESTS:
             raise HTTPException(400, f"Provide between 1 and {MAX_TESTS} DevOps artifact checks")
         clean, total_points = [], 0.0
-        valid_evidence_gates = {"artifacts", "security", "observability", "reliability", "reproducibility"}
+        valid_evidence_gates = {"microservices", "artifacts", "security_artifacts", "observability_artifacts", "security", "observability", "reliability", "reproducibility"}
         gate_check_types = {
+            "microservices": {"microservices_compose"},
             "artifacts": None,
-            "security": {"dockerfile_non_root", "yaml_path_equals", "json_path_equals", "file_not_contains"},
-            "observability": {"prometheus_config", "grafana_dashboard"},
+            "security_artifacts": {"dockerfile_non_root", "yaml_path_equals", "json_path_equals", "file_not_contains"},
+            "observability_artifacts": {"prometheus_config", "grafana_dashboard"},
+            "security": set(),
+            "observability": set(),
             "reliability": set(),
             "reproducibility": {"docker_compose", "terraform_plan_json", "cloudformation_template", "ansible_playbook", "yaml_valid"},
         }
@@ -216,12 +219,15 @@ def _validate_spec(spec: dict[str, Any]):
                 raise HTTPException(400, "Python script check points must be numeric")
             case_id = str(case.get("case_id") or f"case-{index}")[:80]
             title = str(case.get("title") or f"Check {index}")[:120]
+            gate = str(case.get("gate") or "code")
+            if gate != "code":
+                raise HTTPException(400, "Python project grader checks must use the code evidence gate")
             if not math.isfinite(points) or points <= 0 or points > 100:
                 raise HTTPException(400, "Python script check points must be between 0 and 100")
             if any(item["case_id"] == case_id for item in clean):
                 raise HTTPException(400, "Python script check IDs must be unique")
             total_points += points
-            clean.append({"case_id": case_id, "title": title, "points": points})
+            clean.append({"case_id": case_id, "title": title, "points": points, "gate": gate})
         if total_points > 1000:
             raise HTTPException(400, "Coding assessment total cannot exceed 1000 points")
         return {"language": "python", "entrypoint": entrypoint, "project_type": project_type, "grading_mode": grading_mode,
@@ -256,10 +262,13 @@ def _validate_spec(spec: dict[str, Any]):
             raise HTTPException(400, "Every automatic check must assert expected output or a non-zero exit code")
         total_seconds += timeout
         total_points += points
+        gate = str(case.get("gate") or "code")
+        if gate != "code":
+            raise HTTPException(400, "Coding test cases must use the code evidence gate")
         clean.append({"case_id": str(case.get("case_id") or index + 1)[:80], "title": title,
                       "points": points, "expected_exit_code": expected_exit,
                       "stdin": stdin, "expected_stdout": expected_stdout, "timeout_seconds": timeout,
-                      "ignore_trailing_whitespace": bool(case.get("ignore_trailing_whitespace", True))})
+                      "ignore_trailing_whitespace": bool(case.get("ignore_trailing_whitespace", True)), "gate": gate})
     if total_seconds > MAX_TOTAL_RUNTIME_SECONDS:
         raise HTTPException(400, "Combined test-case timeout exceeds the assessment runtime limit")
     if total_points > 1000:
@@ -333,7 +342,7 @@ except Exception as exc:
                 container.kill()
             except DockerException as daemon_exc:
                 raise RuntimeError("Could not stop an over-time sandbox") from daemon_exc
-            return [{"case_id": case["case_id"], "title": case["title"], "points": case["points"],
+            return [{"case_id": case["case_id"], "title": case["title"], "gate": case.get("gate", "code"), "points": case["points"],
                      "awarded": 0, "status": "timeout", "exit_code": None, "stdout": "",
                      "stderr": "Grader exceeded the 8 second limit",
                      "duration_ms": int((time.monotonic() - started) * 1000)} for case in expected_cases]
@@ -360,7 +369,7 @@ except Exception as exc:
                 raise RuntimeError("Assessment script returned an invalid check status")
             message = str(row.get("message") or "")[:1000]
             passed = status == "passed"
-            results.append({"case_id": case["case_id"], "title": case["title"], "points": case["points"],
+            results.append({"case_id": case["case_id"], "title": case["title"], "gate": case.get("gate", "code"), "points": case["points"],
                 "awarded": case["points"] if passed else 0, "status": status,
                 "exit_code": 0 if passed else 1, "stdout": message, "stderr": "",
                 "duration_ms": int((time.monotonic() - started) * 1000)})
@@ -662,8 +671,9 @@ def execute(spec: str = Form(...), submission: UploadFile = File(...),
             results = _run_python_script_grader(client, image, settings["runtime"], files, clean_spec, job_id)
         else:
             for case in clean_spec["test_cases"]:
-                results.append(_run_one(client, image, settings["runtime"], clean_spec["language"],
-                                        clean_spec["entrypoint"], files, case, job_id))
+                result = _run_one(client, image, settings["runtime"], clean_spec["language"],
+                                  clean_spec["entrypoint"], files, case, job_id)
+                results.append({**result, "gate": case.get("gate", "code")})
     except RuntimeError as exc:
         raise HTTPException(503, "Sandbox execution failed; submission was not graded") from exc
     finally:

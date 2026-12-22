@@ -63,6 +63,7 @@ async def _ensure_indexes(db) -> None:
         ("whatsapp_logs", [("status", 1), ("created_at", -1)], {}),
         ("agent_decisions", [("created_at", -1)], {}),
         ("agent_decisions", [("agent_role", 1), ("created_at", -1)], {}),
+        ("agent_decisions", [("orchestration_id", 1), ("created_at", -1)], {"sparse": True}),
         ("agent_decisions", [("entity_type", 1), ("entity_id", 1)], {}),
         ("agent_decisions", [("requires_human", 1), ("created_at", -1)], {}),
     ]

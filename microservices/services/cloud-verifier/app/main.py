@@ -44,7 +44,26 @@ class CheckRequest(BaseModel):
     course_id: str = Field(min_length=1, max_length=120)
     learner_id: str = Field(min_length=1, max_length=120)
     namespace: str = Field(pattern=r"^tscap-[a-f0-9]{20}$")
+    # These bindings are loaded from the LMS-owned learner record by the
+    # authenticated trainer service. They are never accepted from an upload.
+    aws_access: dict | None = None
+    azure_access: dict | None = None
     checks: list[Check] = Field(min_length=1, max_length=20)
+
+
+class AwsAccess(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    role_arn: str = Field(pattern=r"^arn:aws:iam::\d{12}:role/[A-Za-z0-9+=,.@_/-]{1,500}$")
+    account_id: str = Field(pattern=r"^\d{12}$")
+    region: str = Field(pattern=r"^[a-z]{2}(?:-gov)?-[a-z]+-\d$", max_length=30)
+    external_id: str = Field(min_length=2, max_length=1224)
+
+
+class AzureAccess(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    tenant_id: str = Field(pattern=r"^[A-Fa-f0-9-]{36}$")
+    subscription_id: str = Field(pattern=r"^[A-Fa-f0-9-]{36}$")
+    resource_group: str = Field(pattern=r"^tscap-[a-f0-9]{20}$", max_length=80)
 
 
 def learner_namespace(course_id: str, learner_id: str) -> str:
@@ -55,14 +74,13 @@ def learner_namespace(course_id: str, learner_id: str) -> str:
 @app.get("/health")
 def health():
     token_ready = len(os.getenv("CLOUD_VERIFIER_TOKEN", "")) >= 32
-    aws_ready = bool(os.getenv("AWS_VERIFIER_ROLE_ARN", "").strip() and os.getenv("AWS_VERIFIER_ACCOUNT_ID", "").strip())
     service_principal_ready = all(os.getenv(key, "").strip() for key in
         ("AZURE_TENANT_ID", "AZURE_CLIENT_ID", "AZURE_CLIENT_SECRET"))
     managed_identity_ready = bool(os.getenv("IDENTITY_ENDPOINT") or os.getenv("MSI_ENDPOINT"))
-    azure_ready = bool(os.getenv("AZURE_VERIFIER_SUBSCRIPTION_ID", "").strip() and
-        (service_principal_ready or managed_identity_ready))
-    return {"status": "ready" if token_ready and (aws_ready or azure_ready) else "blocked",
-        "read_only": True, "aws_configured": aws_ready, "azure_configured": azure_ready}
+    azure_identity_ready = service_principal_ready or managed_identity_ready
+    return {"status": "ready" if token_ready else "blocked", "read_only": True,
+        "aws_scope_mode": "per_learner_assume_role; source identity checked at AssumeRole time",
+        "azure_identity_configured": azure_identity_ready, "azure_scope_mode": "per_learner_subscription"}
 
 
 @app.post("/internal/v1/check")
@@ -74,6 +92,23 @@ def check_cloud(payload: CheckRequest, authorization: str = Header(default="")):
         raise HTTPException(403, "Sandbox namespace does not belong to this learner and course")
     if len({row.id for row in payload.checks}) != len(payload.checks):
         raise HTTPException(400, "Cloud check IDs must be unique")
+    try:
+        aws_access = AwsAccess.model_validate(payload.aws_access) if payload.aws_access else None
+        azure_access = AzureAccess.model_validate(payload.azure_access) if payload.azure_access else None
+    except Exception as exc:
+        raise HTTPException(400, "Invalid learner cloud access profile") from exc
+    if azure_access and azure_access.resource_group != payload.namespace:
+        raise HTTPException(403, "Azure resource group must be the learner's deterministic sandbox")
+    allowed_aws_accounts = {value.strip() for value in os.getenv("AWS_VERIFIER_ALLOWED_ACCOUNT_IDS", "").split(",") if value.strip()}
+    allowed_azure_subscriptions = {value.strip().lower() for value in os.getenv("AZURE_VERIFIER_ALLOWED_SUBSCRIPTION_IDS", "").split(",") if value.strip()}
+    allowed_azure_tenants = {value.strip().lower() for value in os.getenv("AZURE_VERIFIER_ALLOWED_TENANT_IDS", "").split(",") if value.strip()}
+    aws_requested = any(row.provider == "aws" for row in payload.checks)
+    azure_requested = any(row.provider == "azure" for row in payload.checks)
+    if aws_requested and aws_access and aws_access.account_id not in allowed_aws_accounts:
+        raise HTTPException(403, "AWS account is not on the cloud verifier allowlist")
+    if azure_requested and azure_access and (azure_access.subscription_id.lower() not in allowed_azure_subscriptions or
+            azure_access.tenant_id.lower() not in allowed_azure_tenants):
+        raise HTTPException(403, "Azure tenant or subscription is not on the cloud verifier allowlist")
     for row in payload.checks:
         allowed = AWS_CHECKS if row.provider == "aws" else AZURE_CHECKS
         if row.check_type not in allowed:
@@ -97,23 +132,29 @@ def check_cloud(payload: CheckRequest, authorization: str = Header(default="")):
     for row in payload.checks:
         started = time.monotonic()
         try:
+            if row.provider == "aws" and aws_access is None:
+                raise RuntimeError("This learner has no approved AWS read-only role mapping")
+            if row.provider == "azure" and azure_access is None:
+                raise RuntimeError("This learner has no approved Azure subscription mapping")
             if row.check_type == "aws_cost_by_tags":
-                amount, currency, evidence = _check_aws_cost(row, payload.course_id, payload.learner_id)
+                if aws_session is None:
+                    aws_session = _aws_session(aws_access)
+                amount, currency, evidence = _check_aws_cost(row, payload.course_id, payload.learner_id, aws_session)
                 observed = f"{amount:.4f} {currency}"
                 currency_matches = currency == row.budget_currency
                 passed = currency_matches and amount <= row.budget_limit
             elif row.check_type == "azure_cost_by_resource_group":
-                amount, currency, evidence = _check_azure_cost(row, payload.namespace)
+                amount, currency, evidence = _check_azure_cost(row, azure_access)
                 observed = f"{amount:.4f} {currency}"
                 currency_matches = currency == row.budget_currency
                 passed = currency_matches and amount <= row.budget_limit
             elif row.provider == "aws":
                 if aws_session is None:
-                    aws_session = _aws_session()
+                    aws_session = _aws_session(aws_access)
                 observed, evidence = _check_aws(row, payload.course_id, payload.learner_id, aws_session)
                 passed = observed.casefold() == row.expected_state.casefold()
             else:
-                observed, evidence = _check_azure(row, payload.namespace)
+                observed, evidence = _check_azure(row, azure_access)
                 passed = observed.casefold() == row.expected_state.casefold()
             results.append({"id": row.id, "title": row.title, "provider": row.provider,
                 "status": "passed" if passed else "failed", "observed": observed,
@@ -132,18 +173,21 @@ def check_cloud(payload: CheckRequest, authorization: str = Header(default="")):
     return {"status": "completed", "namespace": payload.namespace, "results": results}
 
 
-def _aws_session():
-    role_arn = os.getenv("AWS_VERIFIER_ROLE_ARN", "").strip()
-    account_id = os.getenv("AWS_VERIFIER_ACCOUNT_ID", "").strip()
-    region = os.getenv("AWS_VERIFIER_REGION", "ap-southeast-2").strip()
+def _aws_session(access: AwsAccess):
+    role_arn = access.role_arn.strip()
+    account_id = access.account_id.strip()
+    region = access.region.strip()
     role_match = re.fullmatch(r"arn:aws:iam::(\d{12}):role/([A-Za-z0-9+=,.@_/-]{1,500})", role_arn)
     if not re.fullmatch(r"\d{12}", account_id) or not role_match or role_match.group(1) != account_id:
         raise RuntimeError("AWS read-only role or expected account is not configured")
+    if account_id not in {value.strip() for value in os.getenv("AWS_VERIFIER_ALLOWED_ACCOUNT_IDS", "").split(",") if value.strip()}:
+        raise PermissionError("AWS account is not on the cloud verifier allowlist")
     import boto3
     from botocore.config import Config
     client_config = Config(connect_timeout=5, read_timeout=12, retries={"max_attempts": 2, "mode": "standard"})
     sts = boto3.client("sts", region_name=region, config=client_config)
-    response = sts.assume_role(RoleArn=role_arn, RoleSessionName="TrainerSyncAssessmentReadOnly", DurationSeconds=900)
+    response = sts.assume_role(RoleArn=role_arn, RoleSessionName="TrainerSyncAssessmentReadOnly",
+        DurationSeconds=900, ExternalId=access.external_id)
     credentials = response["Credentials"]
     assumed = boto3.Session(aws_access_key_id=credentials["AccessKeyId"],
         aws_secret_access_key=credentials["SecretAccessKey"], aws_session_token=credentials["SessionToken"], region_name=region)
@@ -155,12 +199,12 @@ def _aws_session():
     return assumed, client_config
 
 
-def _check_aws_cost(check: Check, course_id: str, learner_id: str):
+def _check_aws_cost(check: Check, course_id: str, learner_id: str, aws_session):
     """Read actual cost filtered to this learner's active allocation tags."""
     if os.getenv("AWS_COST_ALLOCATION_TAGS_ACTIVE", "").strip().casefold() != "true":
         raise RuntimeError("AWS cost allocation tags have not been confirmed active")
     from botocore.config import Config
-    session, _ = _aws_session()
+    session, _ = aws_session
     client = session.client("ce", region_name="us-east-1", config=Config(
         connect_timeout=5, read_timeout=20, retries={"max_attempts": 2, "mode": "standard"}))
     response = client.get_cost_and_usage(
@@ -190,16 +234,28 @@ def _check_aws_cost(check: Check, course_id: str, learner_id: str):
     return amount, currency, evidence
 
 
-def _check_azure_cost(check: Check, namespace: str):
-    """Read actual cost at this learner's dedicated Azure resource-group scope."""
-    subscription = os.getenv("AZURE_VERIFIER_SUBSCRIPTION_ID", "").strip()
-    if not subscription or not re.fullmatch(r"[A-Fa-f0-9-]{36}", subscription):
-        raise RuntimeError("Azure Cost Management subscription is not configured")
+def _azure_credential(tenant_id: str):
+    tenant_id = tenant_id.strip().lower()
+    client_id = os.getenv("AZURE_CLIENT_ID", "").strip()
+    client_secret = os.getenv("AZURE_CLIENT_SECRET", "").strip()
+    if client_id and client_secret:
+        from azure.identity import ClientSecretCredential
+        return ClientSecretCredential(tenant_id=tenant_id, client_id=client_id, client_secret=client_secret)
+    platform_tenant = os.getenv("AZURE_TENANT_ID", "").strip().lower()
+    if platform_tenant and platform_tenant != tenant_id:
+        raise RuntimeError("Cross-tenant Azure verification requires the approved multi-tenant service principal")
     from azure.identity import DefaultAzureCredential
-    credential = DefaultAzureCredential(exclude_interactive_browser_credential=True,
+    return DefaultAzureCredential(exclude_interactive_browser_credential=True,
         exclude_shared_token_cache_credential=True, exclude_visual_studio_code_credential=True,
         exclude_azure_cli_credential=True, exclude_azure_powershell_credential=True,
         exclude_developer_cli_credential=True)
+
+
+def _check_azure_cost(check: Check, access: AzureAccess):
+    """Read actual cost at this learner's dedicated Azure resource-group scope."""
+    subscription = access.subscription_id.strip()
+    namespace = access.resource_group
+    credential = _azure_credential(access.tenant_id)
     token = credential.get_token("https://management.azure.com/.default").token
     scope = f"/subscriptions/{subscription}/resourceGroups/{namespace}"
     endpoint = ("https://management.azure.com" + scope +
@@ -298,8 +354,9 @@ def _check_aws(check: Check, course_id: str, learner_id: str, aws_session):
     raise ValueError("Unsupported AWS check")
 
 
-def _check_azure(check: Check, namespace: str):
-    subscription = os.getenv("AZURE_VERIFIER_SUBSCRIPTION_ID", "").strip().lower()
+def _check_azure(check: Check, access: AzureAccess):
+    subscription = access.subscription_id.strip().lower()
+    namespace = access.resource_group
     relative_id = check.resource_id.strip()
     if not relative_id.startswith("/providers/"):
         raise ValueError("Azure check must use a resource path relative to the learner resource group")
@@ -315,14 +372,9 @@ def _check_azure(check: Check, namespace: str):
     api_version = AZURE_API_VERSIONS.get(resource_type)
     if not api_version:
         raise ValueError("Azure resource type is not on the read-only allowlist")
-    from azure.identity import DefaultAzureCredential
-    # The verifier may run on AWS EC2 (service-principal credentials supplied
-    # through the protected deployment environment) or on Azure (managed
-    # identity). Never fall back to interactive developer credentials.
-    credential = DefaultAzureCredential(exclude_interactive_browser_credential=True,
-        exclude_shared_token_cache_credential=True, exclude_visual_studio_code_credential=True,
-        exclude_azure_cli_credential=True, exclude_azure_powershell_credential=True,
-        exclude_developer_cli_credential=True)
+    # A configured multi-tenant service principal can request a token in each
+    # approved learner tenant; managed identity is limited to its own tenant.
+    credential = _azure_credential(access.tenant_id)
     token = credential.get_token("https://management.azure.com/.default").token
     import urllib.error
     import urllib.parse
