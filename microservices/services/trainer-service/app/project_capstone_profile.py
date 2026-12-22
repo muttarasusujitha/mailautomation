@@ -18,6 +18,7 @@ def namespace_for(course_id, learner_id):
 REQUIRED_GATES = (
     {"id": "artifacts", "label": "Source, configuration and deployment artifacts", "mode": "submission"},
     {"id": "infrastructure", "label": "Deployed infrastructure, network and firewall rules", "mode": "live"},
+    {"id": "deployment_exposure", "label": "Instructor-specified HTTPS port and deployed application response", "mode": "live"},
     {"id": "cloud_cost", "label": "Observed cloud spend against the approved budget", "mode": "live"},
     {"id": "kubernetes_workloads", "label": "Kubernetes deployment, service, job and ingress status", "mode": "live"},
     {"id": "application", "label": "Application URL, health and required behavior", "mode": "live"},

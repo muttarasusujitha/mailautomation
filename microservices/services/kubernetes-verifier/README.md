@@ -9,7 +9,12 @@ it publicly.
 
 Trainer-authored checks can inspect a named `Deployment` rollout and its pods,
 ready `Service` endpoints, `LoadBalancer` assignment, `Job` completion, an
-`Ingress` address, or the count of Ready/schedulable cluster nodes.
+`Ingress` address, or the count of Ready/schedulable cluster nodes. The
+container-validation agent can also compare explicitly specified container
+image, declared port, CPU/memory requests and limits against a named container
+in a learner's Deployment. When an image is specified, it additionally checks
+that all selected learner pods are Ready and run the requested image (including
+the digest when the expectation is digest-pinned).
 The service does not run student code and does not change cluster resources.
 Kubernetes manifest syntax and common object structure are checked separately
 by the assessment runner. A live check only proves the selected observed
@@ -59,6 +64,41 @@ as a pass.
   {"id":"nodes","title":"At least two nodes are Ready and schedulable","check_type":"nodes_ready","name":"cluster","minimum":2}
 ]
 ```
+
+An instructor can add an exact container-parameter check when the assignment
+states the expected values. Parameters are optional individually, but at least
+one explicit expected value is required. No missing value is guessed:
+
+```json
+{
+  "id": "api-container",
+  "title": "API container matches the deployment specification",
+  "check_type": "container_parameters_match",
+  "gate": "kubernetes_workloads",
+  "name": "api",
+  "container_name": "api",
+  "minimum": 1,
+  "parameters": {
+    "image": "registry.example/api@sha256:0123456789abcdef",
+    "container_port": "5143",
+    "requests.cpu": "250m",
+    "limits.memory": "512Mi"
+  }
+}
+```
+
+The supported parameter keys are `image`, `container_port`, `requests.cpu`,
+`limits.cpu`, `requests.memory`, and `limits.memory`. Values are compared with
+the learner-scoped Deployment spec. An image expectation also verifies ready
+runtime containers, so a correct template alone does not pass if the live pods
+are stale, unready, or running another image.
+
+The separate deployment-exposure agent checks an instructor-configured HTTPS
+port and response from the learner's public application URL. For example, a
+trainer may specify port `5143`, `GET /health`, HTTP `200`, and body text
+`healthy`; the runner probes HTTPS at that port and records the observed status
+and body match. The port must be explicitly supplied by the trainer for this
+gate.
 
 `minimum` means minimum available replicas, ready endpoints, successful jobs, or
 is not used for ingress or pod health. `deployment_pods_healthy` reports common
