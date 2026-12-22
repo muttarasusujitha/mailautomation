@@ -42,12 +42,12 @@ class MicroservicesValidationAgent:
                            "that are application boundaries; infrastructure dependencies do not count")
 
         missing = sorted(set(required) - set(services))
-        if len(services) < minimum:
-            return False, (f"classification=monolith_or_insufficient_service_split; Compose defines "
-                           f"{len(services)} services; at least {minimum} are required")
         if missing:
             return False, ("classification=monolith_or_insufficient_service_split; expected independent "
                            "application services missing: " + ", ".join(missing[:10]))
+        if len(services) < minimum:
+            return False, (f"classification=monolith_or_insufficient_service_split; Compose defines "
+                           f"{len(services)} services; at least {minimum} are required")
 
         deployment_definitions = {
             name: _deployment_definition(services[name]) for name in required
