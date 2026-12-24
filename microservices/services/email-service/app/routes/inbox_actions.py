@@ -19,6 +19,7 @@ from shared.database.service import get_db
 from app.clients.finance import get_invoice_by_requirement, get_purchase_order_by_requirement
 from app.clients.curriculum import get_toc_by_requirement
 from app.clients.lab_cost import get_by_requirement, update_by_requirement
+from app.clients.workflow_context import get_requirement, get_shortlist, get_trainer
 from app.agents.email_classifier import classify_email
 from app.agents.natural_voice import (
     ANNAPURNA,
@@ -1023,11 +1024,9 @@ async def _enrich_email_draft(
     requirement_id = str(doc.get("requirement_id") or "").strip()
     requirement = {}
     if requirement_id:
-        requirement = await db["requirements"].find_one(
-            {"requirement_id": requirement_id}, {"_id": 0},
-        ) or {}
+        requirement = await get_requirement(requirement_id)
     if audience == "trainer":
-        shortlist = await db["shortlists"].find_one({"requirement_id": requirement_id}, {"_id": 0}) if requirement_id else {}
+        shortlist = await get_shortlist(requirement_id) if requirement_id else {}
         trainer_id = str(doc.get("trainer_id") or "").strip()
         trainer = next((item for item in ((shortlist or {}).get("top_trainers") or [])
                         if isinstance(item, dict) and str(item.get("trainer_id") or "") == trainer_id), {})
@@ -1036,7 +1035,7 @@ async def _enrich_email_draft(
             trainer = next((item for item in ((shortlist or {}).get("top_trainers") or [])
                             if isinstance(item, dict) and _email_address(item.get("email") or item.get("trainer_email")) == sender), {})
         if not trainer and trainer_id:
-            trainer = await db["trainers"].find_one({"trainer_id": trainer_id}, {"_id": 0}) or {}
+            trainer = await get_trainer(trainer_id)
         brief = trainer_reply_brief(body, extracted or {}, doc, requirement, trainer, classification)
     else:
         brief = client_reply_brief(body, extracted or {}, doc, requirement)
@@ -1347,8 +1346,8 @@ async def _load_reply_workflow_context(
     invoice: Dict[str, Any] = {}
     recent_client_replies: List[str] = []
     if requirement_id:
-        requirement = await db["requirements"].find_one({"requirement_id": requirement_id}, {"_id": 0}) or {}
-        shortlist = await db["shortlists"].find_one({"requirement_id": requirement_id}, {"_id": 0}) or {}
+        requirement = await get_requirement(requirement_id)
+        shortlist = await get_shortlist(requirement_id)
         toc = await get_toc_by_requirement(requirement_id)
         purchase_order = await get_purchase_order_by_requirement(requirement_id)
         invoice = await get_invoice_by_requirement(requirement_id)
@@ -1411,7 +1410,7 @@ async def _load_reply_workflow_context(
             trainer = next((item for item in (shortlist.get("top_trainers") or [])
                             if isinstance(item, dict) and _email_address(item.get("email") or item.get("trainer_email")) == sender), {})
         if not trainer and trainer_id:
-            trainer = await db["trainers"].find_one({"trainer_id": trainer_id}, {"_id": 0}) or {}
+            trainer = await get_trainer(trainer_id)
         brief = trainer_reply_brief(body, extracted, doc, requirement, trainer, classification)
     else:
         brief = client_reply_brief(body, extracted, doc, requirement)

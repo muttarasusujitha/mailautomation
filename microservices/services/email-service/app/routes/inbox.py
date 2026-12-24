@@ -27,6 +27,7 @@ from pymongo.errors import DuplicateKeyError
 from app.config import get_settings
 from app.clients.finance import get_invoice_by_finance, upsert_invoice, upsert_purchase_order
 from app.clients.lab_cost import get_by_thread, upsert_by_source, update_by_source
+from app.clients.workflow_context import get_requirement
 from app.agents.email_classifier import SAFETY_SCENARIOS, classify_email
 from app.agents.po_document import extract_purchase_order_attachments
 from app.agents.natural_voice import ANNAPURNA, MURALI, apply_voice, greeting_line, signature_for
@@ -3143,7 +3144,7 @@ async def _merge_requirement_record_context(
     if not requirement_id:
         return extracted
 
-    requirement = await db["requirements"].find_one({"requirement_id": requirement_id}, {"_id": 0})
+    requirement = await get_requirement(requirement_id)
     if not requirement:
         return extracted
 

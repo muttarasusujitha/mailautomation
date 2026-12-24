@@ -44,3 +44,11 @@ async def get_shortlist(requirement_id: str) -> dict:
         f"{settings.TRAINER_SERVICE_URL.rstrip('/')}/api/v1/shortlists/internal/by-requirement/{requirement_id}"
     )
     return result.get("shortlist") or {}
+
+
+async def get_trainer(trainer_id: str) -> dict:
+    settings = get_settings()
+    result = await _get(
+        f"{settings.TRAINER_SERVICE_URL.rstrip('/')}/api/v1/trainers/internal/by-id/{trainer_id}"
+    )
+    return result.get("trainer") or {}
