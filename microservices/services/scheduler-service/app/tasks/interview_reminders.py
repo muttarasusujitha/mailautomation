@@ -7,6 +7,7 @@ import httpx
 from app.celery_app import celery_app
 from app.config import get_settings
 from app.database import get_db, run_async
+from app.clients.domain import get_interview_trainer_phone
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -15,21 +16,12 @@ settings = get_settings()
 WHATSAPP_REMINDER_STALE_CLAIM_MINUTES = 15
 
 
-async def _trainer_phone(db, log: dict) -> str:
-    """trainer-service stores the phone only on the interview_reminders record."""
+async def _trainer_phone(log: dict) -> str:
+    """Read the phone from interview-service, which owns reminder records."""
     reminder_id = log.get("reminder_id") or ""
     email_id = log.get("email_id") or ""
-    reminder = None
-    if reminder_id:
-        reminder = await db["interview_reminders"].find_one(
-            {"reminder_id": reminder_id}, {"_id": 0, "trainer_phone": 1},
-        )
-    elif email_id:
-        reminder = await db["interview_reminders"].find_one(
-            {"email_id": email_id}, {"_id": 0, "trainer_phone": 1},
-            sort=[("created_at", -1)],
-        )
-    return str((reminder or {}).get("trainer_phone") or log.get("trainer_phone") or "").strip()
+    reminder_phone = await get_interview_trainer_phone(reminder_id=reminder_id, email_id=email_id)
+    return reminder_phone or str(log.get("trainer_phone") or "").strip()
 
 
 async def _fetch_and_send_reminders():
@@ -55,7 +47,7 @@ async def _fetch_and_send_reminders():
     sent = failed = 0
 
     for log in logs:
-        trainer_phone = await _trainer_phone(db, log)
+        trainer_phone = await _trainer_phone(log)
         trainer_name = log.get("trainer_name") or "Trainer"
         technology = log.get("technology") or "Training"
         interview_date = str(log.get("interview_date") or log.get("interview_at") or "")

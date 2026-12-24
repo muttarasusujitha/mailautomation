@@ -49,6 +49,15 @@ async def get_shortlist(requirement_id: str) -> dict:
     return result.get("shortlist") or {}
 
 
+async def get_interview_trainer_phone(*, reminder_id: str = "", email_id: str = "") -> str:
+    settings = get_settings()
+    result = await _request(
+        "GET", f"{settings.INTERVIEW_SERVICE_URL.rstrip('/')}/api/v1/interview-reminders/internal/trainer-phone",
+        params={"reminder_id": reminder_id, "email_id": email_id},
+    )
+    return str(result.get("trainer_phone") or "").strip()
+
+
 async def mark_interview_no_show(requirement_id: str, trainer_id: str) -> None:
     settings = get_settings()
     await _request(
