@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     NOTIFICATION_SERVICE_URL: str = "http://notification-service:8003"
     CORE_API_URL: str = "http://core-api:8001"
     TRAINER_SERVICE_URL: str = "http://trainer-service:8004"
+    LAB_COST_SERVICE_URL: str = "http://lab-cost-service:8012"
     PURCHASE_ORDER_SERVICE_URL: str = "http://purchase-order-service:8013"
     INVOICE_SERVICE_URL: str = "http://invoice-service:8014"
     AUTH_SERVICE_URL: str = "http://auth-service:8008"

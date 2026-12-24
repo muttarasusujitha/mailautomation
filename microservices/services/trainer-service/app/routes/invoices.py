@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 
 from app.config import get_settings
 from app.clients.workflow_context import get_requirement, update_requirement_finance_status
+from app.clients.lab_cost import get_lab_cost_request
 from shared.database.service import get_db
 from shared.generation_mode import application_ai_enabled
 from shared.document_amounts import calculate_document
@@ -138,11 +139,8 @@ class LabInvoiceRequest(BaseModel):
     invoice_number: str = ""
 
 
-async def _lab_invoice_source(requirement_id: str, db):
-    request = await db["lab_cost_requests"].find_one(
-        {"requirement_id": requirement_id}, {"_id": 0},
-    ) or {}
-    requirement = await get_requirement(requirement_id)
+async def _lab_invoice_source(requirement_id: str):
+    request, requirement = await get_lab_cost_request(requirement_id), await get_requirement(requirement_id)
     source = request or requirement
     if not source:
         raise HTTPException(404, "Lab-cost request not found")
@@ -168,7 +166,7 @@ async def generate_lab_invoice(
     )
     if existing:
         return {"success": True, "already_generated": True, "invoice": existing}
-    source = await _lab_invoice_source(requirement_id, db)
+    source = await _lab_invoice_source(requirement_id)
     client_email = str(source.get("client_email") or "").strip()
     if not client_email:
         raise HTTPException(422, "Client email is required before creating the lab invoice")

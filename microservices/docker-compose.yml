@@ -590,6 +590,7 @@ services:
       DOCUMENT_SERVICE_URL: http://document-service:8006
       EMAIL_SERVICE_URL: http://email-service:8002
       CORE_API_URL: http://client-requirements-service:8018
+      LAB_COST_SERVICE_URL: http://lab-cost-service:8012
       AUTH_SERVICE_URL: http://auth-service:8008
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
     depends_on:
