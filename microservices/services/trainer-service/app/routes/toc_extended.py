@@ -38,11 +38,14 @@ def _validate_internal_lab_payload(payload: Dict[str, Any]) -> None:
     if "_id" in payload or any(str(key).startswith("$") or "." in str(key) for key in payload):
         raise HTTPException(422, "Lab-cost payload contains unsupported fields")
     nested_updates = payload.get("set")
+    unset_fields = payload.get("unset", [])
+    if not isinstance(unset_fields, list) or any(not isinstance(key, str) for key in unset_fields):
+        raise HTTPException(422, "Lab-cost update format is invalid")
     if isinstance(nested_updates, dict) and any(
         str(key).startswith("$") or "." in str(key) or str(key) == "_id" for key in nested_updates
     ):
         raise HTTPException(422, "Lab-cost update contains unsupported fields")
-    if any(str(key).startswith("$") or "." in str(key) or str(key) == "_id" for key in payload.get("unset", [])):
+    if any(str(key).startswith("$") or "." in str(key) or str(key) == "_id" for key in unset_fields):
         raise HTTPException(422, "Lab-cost update contains unsupported fields")
 
 
