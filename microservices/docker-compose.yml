@@ -718,6 +718,28 @@ services:
       retries: 3
       start_period: 15s
 
+  workflow-orchestrator-service:
+    container_name: ts-workflow-orchestrator
+    image: trainersync-workflow-orchestrator-service:local
+    build:
+      context: ..
+      dockerfile: microservices/services/workflow-orchestrator-service/Dockerfile
+    <<: *service-defaults
+    environment:
+      <<: *common-env
+      SERVICE_NAME: workflow-orchestrator-service
+      PORT: "8020"
+      MONGODB_DB_NAME: ${WORKFLOW_ORCHESTRATOR_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
+      WORKFLOW_APPROVER_TOKEN: ${WORKFLOW_APPROVER_TOKEN:-}
+    expose: ["8020"]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8020/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
   intelligence-service:
     container_name: ts-intelligence-service
     image: ${INTELLIGENCE_IMAGE:-ghcr.io/muttarasusujitha/trainersync/intelligence-service:latest}

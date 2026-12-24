@@ -48,6 +48,8 @@ services:
     image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/travel-service:${IMAGE_TAG:-latest}
   cloud-verifier:
     image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/cloud-verifier:${IMAGE_TAG:-latest}
+  workflow-orchestrator-service:
+    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/workflow-orchestrator-service:${IMAGE_TAG:-latest}
   intelligence-service:
     image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/intelligence-service:${IMAGE_TAG:-latest}
   linkedin-service:
