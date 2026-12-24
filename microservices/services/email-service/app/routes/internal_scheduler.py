@@ -1,6 +1,6 @@
 """Internal scheduler operations on email-service-owned delivery logs."""
 import hmac
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
@@ -38,6 +38,42 @@ def _due_reminder_query(now: datetime, window_end: datetime, stale_before: datet
             ]},
         ],
         "interview_at": {"$lte": window_end, "$gte": now},
+    }
+
+
+def _due_meet_start_notice_query(now: datetime, max_retries: int) -> Dict[str, Any]:
+    # Keep the scheduler's tolerant two-minute selection window.
+    window_start = now + timedelta(minutes=9)
+    window_end = now + timedelta(minutes=11)
+    return {
+        "interview_scheduled": True,
+        "direction": "outbound",
+        "mail_type": "mail4",
+        "meet_start_notice_sent": {"$ne": True},
+        "reschedule_requested": {"$ne": True},
+        "$and": [
+            {"$or": [
+                {"interview_link": {"$exists": True, "$nin": ["", None]}},
+                {"meet_link": {"$exists": True, "$nin": ["", None]}},
+            ]},
+            {"$or": [
+                {"meet_start_notice_retry_count": {"$exists": False}},
+                {"meet_start_notice_retry_count": {"$lt": max_retries}},
+            ]},
+            {"$or": [
+                {"meet_start_notice_retry_after": {"$exists": False}},
+                {"meet_start_notice_retry_after": None},
+                {"meet_start_notice_retry_after": {"$lte": now}},
+            ]},
+            {"$or": [
+                {"interview_at": {"$lte": window_end, "$gte": window_start}},
+                {"interview_at": {"$gte": now, "$lt": window_start}, "$or": [
+                    {"meet_start_notice_retry_after": {"$exists": False}},
+                    {"meet_start_notice_retry_after": None},
+                    {"meet_start_notice_retry_after": {"$lte": now}},
+                ]},
+            ]},
+        ],
     }
 
 
@@ -108,6 +144,94 @@ async def complete_whatsapp_interview_reminder(
             "whatsapp_reminder_status": status,
             "whatsapp_reminder_sent_at": now if status == "sent" else None,
             "updated_at": now,
+        }},
+    )
+    return {"updated": bool(result.matched_count)}
+
+
+@router.get("/meet-start-notices/due")
+async def due_meet_start_notices(
+    now: str,
+    max_retries: int = Query(default=3, ge=1, le=20),
+    limit: int = Query(default=100, ge=1, le=500),
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    if not _internal_authorized(x_internal_service_token):
+        raise HTTPException(401, "Valid internal service token required")
+    current = _parse_datetime(now, "now")
+    query = _due_meet_start_notice_query(current, max_retries)
+    items = await db["email_logs"].find(query, {"_id": 0}).limit(limit).to_list(length=limit)
+    return {"items": items}
+
+
+@router.post("/meet-start-notices/claim")
+async def claim_meet_start_notice(
+    payload: Dict[str, Any],
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    if not _internal_authorized(x_internal_service_token):
+        raise HTTPException(401, "Valid internal service token required")
+    email_id = str(payload.get("email_id") or "").strip()
+    claim_id = str(payload.get("claim_id") or "").strip()
+    if not email_id or not claim_id:
+        raise HTTPException(422, "email_id and claim_id are required")
+    now = _parse_datetime(payload.get("now"), "now")
+    interview_at = _parse_datetime(payload.get("interview_at"), "interview_at")
+    stale_before = _parse_datetime(payload.get("stale_before"), "stale_before")
+    max_retries = int(payload.get("max_retries", 3))
+    if not 1 <= max_retries <= 20:
+        raise HTTPException(422, "max_retries is out of range")
+    query = _due_meet_start_notice_query(now, max_retries)
+    claimed = await db["email_logs"].find_one_and_update(
+        {**query, "email_id": email_id, "interview_at": interview_at, "$or": [
+            {"meet_start_notice_claimed": {"$ne": True}},
+            {"meet_start_notice_claimed_at": {"$lte": stale_before}},
+            {"meet_start_notice_claimed_at": {"$exists": False}},
+        ]},
+        {"$set": {
+            "meet_start_notice_claimed": True,
+            "meet_start_notice_claimed_at": now,
+            "meet_start_notice_claim_id": claim_id,
+        }},
+        projection={"_id": 0, "email_id": 1},
+    )
+    return {"claimed": bool(claimed)}
+
+
+@router.post("/meet-start-notices/complete")
+async def complete_meet_start_notice(
+    payload: Dict[str, Any],
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    if not _internal_authorized(x_internal_service_token):
+        raise HTTPException(401, "Valid internal service token required")
+    email_id = str(payload.get("email_id") or "").strip()
+    claim_id = str(payload.get("claim_id") or "").strip()
+    if not email_id or not claim_id or not isinstance(payload.get("success"), bool):
+        raise HTTPException(422, "email_id, claim_id and success are required")
+    now = _parse_datetime(payload.get("now"), "now")
+    retry_count = payload.get("retry_count")
+    if not isinstance(retry_count, int) or not 0 <= retry_count <= 20:
+        raise HTTPException(422, "retry_count is out of range")
+    retry_after_raw = payload.get("retry_after")
+    retry_after = _parse_datetime(retry_after_raw, "retry_after") if retry_after_raw else None
+    error = str(payload.get("error") or "")[:300]
+    result = await db["email_logs"].update_one(
+        {"email_id": email_id, "meet_start_notice_claim_id": claim_id},
+        {"$set": {
+            "meet_start_notice_sent": payload["success"],
+            "meet_start_notice_sent_at": now if payload["success"] else None,
+            "meet_start_notice_error": error,
+            "meet_start_notice_retry_count": retry_count,
+            "meet_start_notice_retry_after": retry_after,
+            "updated_at": now,
+        }, "$unset": {
+            "meet_start_notice_claimed": "",
+            "meet_start_notice_claimed_at": "",
+            "meet_start_notice_claim_id": "",
         }},
     )
     return {"updated": bool(result.matched_count)}

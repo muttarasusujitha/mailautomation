@@ -101,6 +101,50 @@ async def complete_whatsapp_interview_reminder(*, email_id: str, interview_at, n
     return bool(result.get("updated"))
 
 
+async def due_meet_start_notices(*, now, max_retries: int = 3, limit: int = 100) -> list[dict]:
+    settings = get_settings()
+    result = await _request(
+        "GET", f"{settings.EMAIL_SERVICE_URL.rstrip('/')}/api/v1/internal/scheduler/meet-start-notices/due",
+        params={"now": now.isoformat(), "max_retries": max_retries, "limit": limit},
+    )
+    return result.get("items") or []
+
+
+async def claim_meet_start_notice(*, email_id: str, interview_at, now, stale_before, claim_id: str,
+                                  max_retries: int = 3) -> bool:
+    settings = get_settings()
+    result = await _request(
+        "POST", f"{settings.EMAIL_SERVICE_URL.rstrip('/')}/api/v1/internal/scheduler/meet-start-notices/claim",
+        json={
+            "email_id": email_id,
+            "interview_at": interview_at.isoformat() if hasattr(interview_at, "isoformat") else str(interview_at),
+            "now": now.isoformat(),
+            "stale_before": stale_before.isoformat(),
+            "claim_id": claim_id,
+            "max_retries": max_retries,
+        },
+    )
+    return bool(result.get("claimed"))
+
+
+async def complete_meet_start_notice(*, email_id: str, claim_id: str, now, success: bool,
+                                     retry_count: int, retry_after=None, error: str = "") -> bool:
+    settings = get_settings()
+    result = await _request(
+        "POST", f"{settings.EMAIL_SERVICE_URL.rstrip('/')}/api/v1/internal/scheduler/meet-start-notices/complete",
+        json={
+            "email_id": email_id,
+            "claim_id": claim_id,
+            "now": now.isoformat(),
+            "success": success,
+            "retry_count": retry_count,
+            "retry_after": retry_after.isoformat() if retry_after else None,
+            "error": error,
+        },
+    )
+    return bool(result.get("updated"))
+
+
 async def mark_interview_no_show(requirement_id: str, trainer_id: str) -> None:
     settings = get_settings()
     await _request(
