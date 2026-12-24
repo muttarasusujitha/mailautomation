@@ -51,14 +51,14 @@ async def _fetch_and_send_reminders():
             logger.warning("No phone for email_id=%s, skipping reminder", email_id)
             continue
 
-        claimed = await claim_whatsapp_interview_reminder(
+        claim_id = await claim_whatsapp_interview_reminder(
             email_id=email_id,
             interview_at=log["interview_at"],
             now=now,
             window_end=window_end,
             stale_before=stale_before,
         )
-        if not claimed:
+        if not claim_id:
             continue
 
         try:
@@ -84,7 +84,8 @@ async def _fetch_and_send_reminders():
 
         status = "sent" if success else "failed"
         await complete_whatsapp_interview_reminder(
-            email_id=email_id, interview_at=log["interview_at"], now=now, status=status,
+            email_id=email_id, claim_id=claim_id,
+            interview_at=log["interview_at"], now=now, status=status,
         )
         if success:
             sent += 1

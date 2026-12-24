@@ -123,8 +123,9 @@ async def claim_whatsapp_interview_reminder(
     if not _internal_authorized(x_internal_service_token):
         raise HTTPException(401, "Valid internal service token required")
     email_id = str(payload.get("email_id") or "").strip()
-    if not email_id:
-        raise HTTPException(422, "email_id is required")
+    claim_id = str(payload.get("claim_id") or "").strip()
+    if not email_id or not claim_id:
+        raise HTTPException(422, "email_id and claim_id are required")
     now = _parse_datetime(payload.get("now"), "now")
     interview_at = _parse_datetime(payload.get("interview_at"), "interview_at")
     query = _due_reminder_query(
@@ -134,7 +135,12 @@ async def claim_whatsapp_interview_reminder(
     )
     claimed = await db["email_logs"].find_one_and_update(
         {**query, "email_id": email_id, "interview_at": interview_at},
-        {"$set": {"whatsapp_reminder_status": "sending", "whatsapp_reminder_claimed_at": now, "updated_at": now}},
+        {"$set": {
+            "whatsapp_reminder_status": "sending",
+            "whatsapp_reminder_claimed_at": now,
+            "whatsapp_reminder_claim_id": claim_id,
+            "updated_at": now,
+        }},
         projection={"_id": 0, "email_id": 1},
     )
     return {"claimed": bool(claimed)}
@@ -149,18 +155,19 @@ async def complete_whatsapp_interview_reminder(
     if not _internal_authorized(x_internal_service_token):
         raise HTTPException(401, "Valid internal service token required")
     email_id = str(payload.get("email_id") or "").strip()
+    claim_id = str(payload.get("claim_id") or "").strip()
     status = str(payload.get("status") or "").strip().lower()
-    if not email_id or status not in {"sent", "failed"}:
-        raise HTTPException(422, "email_id and a sent/failed status are required")
+    if not email_id or not claim_id or status not in {"sent", "failed"}:
+        raise HTTPException(422, "email_id, claim_id and a sent/failed status are required")
     interview_at = _parse_datetime(payload.get("interview_at"), "interview_at")
     now = _parse_datetime(payload.get("now"), "now")
     result = await db["email_logs"].update_one(
-        {"email_id": email_id, "interview_at": interview_at, "whatsapp_reminder_status": "sending"},
+        {"email_id": email_id, "interview_at": interview_at, "whatsapp_reminder_claim_id": claim_id},
         {"$set": {
             "whatsapp_reminder_status": status,
             "whatsapp_reminder_sent_at": now if status == "sent" else None,
             "updated_at": now,
-        }},
+        }, "$unset": {"whatsapp_reminder_claim_id": "", "whatsapp_reminder_claimed_at": ""}},
     )
     return {"updated": bool(result.matched_count)}
 

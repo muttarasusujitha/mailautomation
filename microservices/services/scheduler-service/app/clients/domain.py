@@ -72,27 +72,30 @@ async def due_whatsapp_interview_reminders(*, now, window_end, stale_before, lim
     return result.get("items") or []
 
 
-async def claim_whatsapp_interview_reminder(*, email_id: str, interview_at, now, window_end, stale_before) -> bool:
+async def claim_whatsapp_interview_reminder(*, email_id: str, interview_at, now, window_end, stale_before) -> str | None:
     settings = get_settings()
+    claim_id = str(uuid4())
     result = await _request(
         "POST", f"{settings.EMAIL_SERVICE_URL.rstrip('/')}/api/v1/internal/scheduler/whatsapp-interview-reminders/claim",
         json={
             "email_id": email_id,
+            "claim_id": claim_id,
             "interview_at": interview_at.isoformat() if hasattr(interview_at, "isoformat") else str(interview_at),
             "now": now.isoformat(),
             "window_end": window_end.isoformat(),
             "stale_before": stale_before.isoformat(),
         },
     )
-    return bool(result.get("claimed"))
+    return claim_id if result.get("claimed") else None
 
 
-async def complete_whatsapp_interview_reminder(*, email_id: str, interview_at, now, status: str) -> bool:
+async def complete_whatsapp_interview_reminder(*, email_id: str, claim_id: str, interview_at, now, status: str) -> bool:
     settings = get_settings()
     result = await _request(
         "POST", f"{settings.EMAIL_SERVICE_URL.rstrip('/')}/api/v1/internal/scheduler/whatsapp-interview-reminders/complete",
         json={
             "email_id": email_id,
+            "claim_id": claim_id,
             "interview_at": interview_at.isoformat() if hasattr(interview_at, "isoformat") else str(interview_at),
             "now": now.isoformat(),
             "status": status,
