@@ -244,6 +244,65 @@ async def complete_toc_correction(*, email_id: str, claim_id: str, now, status: 
     return bool(result.get("updated"))
 
 
+async def due_trainer_followups(*, stage: str, cutoff, oldest_after, stale_before, limit: int = 200) -> list[dict]:
+    settings = get_settings()
+    result = await _request(
+        "GET", f"{settings.EMAIL_SERVICE_URL.rstrip('/')}/api/v1/internal/scheduler/trainer-followups/due",
+        params={
+            "stage": stage,
+            "cutoff": cutoff.isoformat(),
+            "oldest_after": oldest_after.isoformat(),
+            "stale_before": stale_before.isoformat(),
+            "limit": limit,
+        },
+    )
+    return result.get("items") or []
+
+
+async def claim_trainer_followup(*, stage: str, email_id: str, claim_id: str, now,
+                                 cutoff, oldest_after, stale_before) -> bool:
+    settings = get_settings()
+    result = await _request(
+        "POST", f"{settings.EMAIL_SERVICE_URL.rstrip('/')}/api/v1/internal/scheduler/trainer-followups/claim",
+        json={
+            "stage": stage,
+            "email_id": email_id,
+            "claim_id": claim_id,
+            "now": now.isoformat(),
+            "cutoff": cutoff.isoformat(),
+            "oldest_after": oldest_after.isoformat(),
+            "stale_before": stale_before.isoformat(),
+        },
+    )
+    return bool(result.get("claimed"))
+
+
+async def complete_trainer_followup(*, stage: str, email_id: str, claim_id: str, now, success: bool) -> bool:
+    settings = get_settings()
+    result = await _request(
+        "POST", f"{settings.EMAIL_SERVICE_URL.rstrip('/')}/api/v1/internal/scheduler/trainer-followups/complete",
+        json={"stage": stage, "email_id": email_id, "claim_id": claim_id, "now": now.isoformat(), "success": success},
+    )
+    return bool(result.get("updated"))
+
+
+async def original_followup_reply_exists(*, requirement_id: str, recipient: str) -> bool:
+    settings = get_settings()
+    result = await _request(
+        "GET", f"{settings.EMAIL_SERVICE_URL.rstrip('/')}/api/v1/internal/scheduler/trainer-followups/original-reply",
+        params={"requirement_id": requirement_id, "recipient": recipient},
+    )
+    return bool(result.get("replied"))
+
+
+async def original_followup_trainer(*, requirement_id: str, recipient: str) -> dict:
+    settings = get_settings()
+    return await _request(
+        "GET", f"{settings.EMAIL_SERVICE_URL.rstrip('/')}/api/v1/internal/scheduler/trainer-followups/original-trainer",
+        params={"requirement_id": requirement_id, "recipient": recipient},
+    )
+
+
 async def mark_interview_no_show(requirement_id: str, trainer_id: str) -> None:
     settings = get_settings()
     await _request(

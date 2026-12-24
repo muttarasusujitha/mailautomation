@@ -15,7 +15,12 @@ from app.clients.domain import (
     due_toc_corrections,
     get_requirement,
     mail1_retry_candidates,
+    original_followup_reply_exists,
+    original_followup_trainer,
     release_mail1_retry,
+    due_trainer_followups,
+    claim_trainer_followup,
+    complete_trainer_followup,
 )
 
 logger = logging.getLogger(__name__)
@@ -272,22 +277,15 @@ async def _do_followup_reminders():
         return {"sent": 0, "failed": 0, "skipped": True, "reason": "gmail_quota_cooldown", **cooldown}
 
     cutoff = datetime.utcnow() - timedelta(hours=FIRST_FOLLOWUP_AFTER_HOURS)
-    query = {
-        "mail_type": "mail1",
-        "direction": "outbound",
-        "status": "sent",
-        "replied": {"$ne": True},
-        # The inbox marks linked outbound mail with reply_received.
-        "reply_received": {"$ne": True},
-        "reminder_sent": {"$ne": True},
-        "followup_suppressed": {"$ne": True},
-        "sent_at": {"$lte": cutoff, "$gte": datetime.utcnow() - timedelta(days=FOLLOWUP_MAX_AGE_DAYS)},
-    }
+    oldest_after = datetime.utcnow() - timedelta(days=FOLLOWUP_MAX_AGE_DAYS)
+    stale_before = datetime.utcnow() - timedelta(minutes=FOLLOWUP_STALE_CLAIM_MINUTES)
     sent = failed = 0
 
     # Iterate candidates but atomically claim each log before sending to avoid duplicate sends
-    cursor = db["email_logs"].find(query).limit(200)
-    async for candidate in cursor:
+    candidates = await due_trainer_followups(
+        stage="first", cutoff=cutoff, oldest_after=oldest_after, stale_before=stale_before, limit=200,
+    )
+    for candidate in candidates:
         email_id = candidate.get("email_id")
         recipient = candidate.get("recipient") or candidate.get("trainer_email") or ""
         trainer_name = candidate.get("trainer_name") or "Trainer"
@@ -300,10 +298,10 @@ async def _do_followup_reminders():
         # Try to atomically claim this log for processing. If another worker claimed it, skip.
         now = datetime.utcnow()
         stale_before = now - timedelta(minutes=FOLLOWUP_STALE_CLAIM_MINUTES)
-        claimed = await db["email_logs"].find_one_and_update(
-            {**query, "email_id": email_id,
-             "$or": _claim_available("reminder_claimed", "reminder_claimed_at", stale_before)},
-            {"$set": {"reminder_claimed": True, "reminder_claimed_at": now}},
+        claim_id = str(uuid4())
+        claimed = await claim_trainer_followup(
+            stage="first", email_id=email_id, claim_id=claim_id, now=now,
+            cutoff=cutoff, oldest_after=oldest_after, stale_before=stale_before,
         )
         if not claimed:
             continue
@@ -354,9 +352,8 @@ async def _do_followup_reminders():
 
         now2 = datetime.utcnow()
         # Update the log: mark reminder_sent and clear claim marker
-        await db["email_logs"].update_one(
-            {"email_id": email_id},
-            {"$set": {"reminder_sent": True if success else False, "reminder_sent_at": now2 if success else None, "updated_at": now2}, "$unset": {"reminder_claimed": "", "reminder_claimed_at": ""}},
+        await complete_trainer_followup(
+            stage="first", email_id=email_id, claim_id=claim_id, now=now2, success=success,
         )
         if success:
             sent += 1
@@ -381,24 +378,14 @@ async def _do_followup2_reminders():
         return {"sent": 0, "failed": 0, "skipped": True, "reason": "gmail_quota_cooldown", **cooldown}
 
     cutoff = datetime.utcnow() - timedelta(hours=SECOND_FOLLOWUP_AFTER_FIRST_HOURS)
-    query = {
-        "mail_type": "mail1_reminder",
-        "direction": "outbound",
-        "status": "sent",
-        "replied": {"$ne": True},
-        "reply_received": {"$ne": True},
-        "followup2_sent": {"$ne": True},
-        "$or": _claim_available(
-            "followup2_claimed", "followup2_claimed_at",
-            datetime.utcnow() - timedelta(minutes=FOLLOWUP_STALE_CLAIM_MINUTES),
-        ),
-        "followup_suppressed": {"$ne": True},
-        "sent_at": {"$lte": cutoff, "$gte": datetime.utcnow() - timedelta(days=FOLLOWUP_MAX_AGE_DAYS)},
-    }
+    oldest_after = datetime.utcnow() - timedelta(days=FOLLOWUP_MAX_AGE_DAYS)
+    stale_before = datetime.utcnow() - timedelta(minutes=FOLLOWUP_STALE_CLAIM_MINUTES)
     sent = failed = 0
 
-    cursor = db["email_logs"].find(query).limit(200)
-    async for candidate in cursor:
+    candidates = await due_trainer_followups(
+        stage="second", cutoff=cutoff, oldest_after=oldest_after, stale_before=stale_before, limit=200,
+    )
+    for candidate in candidates:
         email_id = candidate.get("email_id")
         recipient = candidate.get("recipient") or candidate.get("trainer_email") or ""
         trainer_name = candidate.get("trainer_name") or "Trainer"
@@ -410,14 +397,7 @@ async def _do_followup2_reminders():
 
         # Replies may be attached to the original outreach rather than the
         # first follow-up. Either reply ends the follow-up chain.
-        same_recipient = {"$or": [{"recipient": recipient}, {"trainer_email": recipient}, {"to_email": recipient}]}
-        if req_id and await db["email_logs"].find_one({
-            "requirement_id": req_id, "mail_type": "mail1",
-            "$and": [
-                {"$or": [{"replied": True}, {"reply_received": True}]},
-                same_recipient,
-            ],
-        }, {"_id": 1}):
+        if req_id and await original_followup_reply_exists(requirement_id=req_id, recipient=recipient):
             continue
 
         # The email-service recipient guard needs the trainer identity. Older
@@ -425,17 +405,16 @@ async def _do_followup2_reminders():
         trainer_id = candidate.get("trainer_id") or ""
         trainer_log_name = candidate.get("trainer_name") or ""
         if req_id and not trainer_id:
-            original = await db["email_logs"].find_one(
-                {"requirement_id": req_id, "mail_type": "mail1", "status": "sent", **same_recipient},
-                {"_id": 0, "trainer_id": 1, "trainer_name": 1},
-            ) or {}
+            original = await original_followup_trainer(requirement_id=req_id, recipient=recipient)
             trainer_id = original.get("trainer_id") or ""
             trainer_log_name = trainer_log_name or original.get("trainer_name") or ""
 
         now = datetime.utcnow()
-        claimed = await db["email_logs"].find_one_and_update(
-            {**query, "email_id": email_id},
-            {"$set": {"followup2_claimed": True, "followup2_claimed_at": now}},
+        stale_before = now - timedelta(minutes=FOLLOWUP_STALE_CLAIM_MINUTES)
+        claim_id = str(uuid4())
+        claimed = await claim_trainer_followup(
+            stage="second", email_id=email_id, claim_id=claim_id, now=now,
+            cutoff=cutoff, oldest_after=oldest_after, stale_before=stale_before,
         )
         if not claimed:
             continue
@@ -485,9 +464,8 @@ async def _do_followup2_reminders():
             success = False
 
         now2 = datetime.utcnow()
-        await db["email_logs"].update_one(
-            {"email_id": email_id},
-            {"$set": {"followup2_sent": True if success else False, "followup2_sent_at": now2 if success else None, "updated_at": now2}, "$unset": {"followup2_claimed": "", "followup2_claimed_at": ""}},
+        await complete_trainer_followup(
+            stage="second", email_id=email_id, claim_id=claim_id, now=now2, success=success,
         )
         if success:
             sent += 1

@@ -485,3 +485,170 @@ async def complete_toc_correction(
         }, "$unset": {"toc_correction_claim_id": ""}},
     )
     return {"updated": bool(result.matched_count)}
+
+
+def _followup_query(stage: str, cutoff: datetime, oldest_after: datetime, stale_before: datetime) -> Dict[str, Any]:
+    if stage == "first":
+        return {
+            "mail_type": "mail1",
+            "direction": "outbound",
+            "status": "sent",
+            "replied": {"$ne": True},
+            "reply_received": {"$ne": True},
+            "reminder_sent": {"$ne": True},
+            "followup_suppressed": {"$ne": True},
+            "sent_at": {"$lte": cutoff, "$gte": oldest_after},
+            "$or": [
+                {"reminder_claimed": {"$ne": True}},
+                {"reminder_claimed_at": {"$lte": stale_before}},
+                {"reminder_claimed_at": {"$exists": False}},
+            ],
+        }
+    if stage == "second":
+        return {
+            "mail_type": "mail1_reminder",
+            "direction": "outbound",
+            "status": "sent",
+            "replied": {"$ne": True},
+            "reply_received": {"$ne": True},
+            "followup2_sent": {"$ne": True},
+            "followup_suppressed": {"$ne": True},
+            "sent_at": {"$lte": cutoff, "$gte": oldest_after},
+            "$or": [
+                {"followup2_claimed": {"$ne": True}},
+                {"followup2_claimed_at": {"$lte": stale_before}},
+                {"followup2_claimed_at": {"$exists": False}},
+            ],
+        }
+    raise HTTPException(422, "Follow-up stage must be first or second")
+
+
+@router.get("/trainer-followups/due")
+async def due_trainer_followups(
+    stage: str,
+    cutoff: str,
+    oldest_after: str,
+    stale_before: str,
+    limit: int = Query(default=200, ge=1, le=500),
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    if not _internal_authorized(x_internal_service_token):
+        raise HTTPException(401, "Valid internal service token required")
+    query = _followup_query(
+        stage,
+        _parse_datetime(cutoff, "cutoff"),
+        _parse_datetime(oldest_after, "oldest_after"),
+        _parse_datetime(stale_before, "stale_before"),
+    )
+    items = await db["email_logs"].find(query, {"_id": 0}).limit(limit).to_list(length=limit)
+    return {"items": items}
+
+
+@router.post("/trainer-followups/claim")
+async def claim_trainer_followup(
+    payload: Dict[str, Any],
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    if not _internal_authorized(x_internal_service_token):
+        raise HTTPException(401, "Valid internal service token required")
+    stage = str(payload.get("stage") or "")
+    email_id = str(payload.get("email_id") or "").strip()
+    claim_id = str(payload.get("claim_id") or "").strip()
+    if not email_id or not claim_id:
+        raise HTTPException(422, "email_id and claim_id are required")
+    now = _parse_datetime(payload.get("now"), "now")
+    cutoff = _parse_datetime(payload.get("cutoff"), "cutoff")
+    oldest_after = _parse_datetime(payload.get("oldest_after"), "oldest_after")
+    stale_before = _parse_datetime(payload.get("stale_before"), "stale_before")
+    query = {**_followup_query(stage, cutoff, oldest_after, stale_before), "email_id": email_id}
+    if stage == "first":
+        claim_fields = {"reminder_claimed": True, "reminder_claimed_at": now, "reminder_claim_id": claim_id}
+    elif stage == "second":
+        claim_fields = {"followup2_claimed": True, "followup2_claimed_at": now, "followup2_claim_id": claim_id}
+    else:
+        raise HTTPException(422, "Follow-up stage must be first or second")
+    claimed = await db["email_logs"].find_one_and_update(
+        query, {"$set": claim_fields}, projection={"_id": 0, "email_id": 1},
+    )
+    return {"claimed": bool(claimed)}
+
+
+@router.post("/trainer-followups/complete")
+async def complete_trainer_followup(
+    payload: Dict[str, Any],
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    if not _internal_authorized(x_internal_service_token):
+        raise HTTPException(401, "Valid internal service token required")
+    stage = str(payload.get("stage") or "")
+    email_id = str(payload.get("email_id") or "").strip()
+    claim_id = str(payload.get("claim_id") or "").strip()
+    if not email_id or not claim_id or stage not in {"first", "second"}:
+        raise HTTPException(422, "Valid stage, email_id and claim_id are required")
+    if not isinstance(payload.get("success"), bool):
+        raise HTTPException(422, "success must be boolean")
+    now = _parse_datetime(payload.get("now"), "now")
+    if stage == "first":
+        selector = {"email_id": email_id, "reminder_claim_id": claim_id}
+        updates = {
+            "reminder_sent": payload["success"],
+            "reminder_sent_at": now if payload["success"] else None,
+            "updated_at": now,
+        }
+        unsets = {"reminder_claimed": "", "reminder_claimed_at": "", "reminder_claim_id": ""}
+    else:
+        selector = {"email_id": email_id, "followup2_claim_id": claim_id}
+        updates = {
+            "followup2_sent": payload["success"],
+            "followup2_sent_at": now if payload["success"] else None,
+            "updated_at": now,
+        }
+        unsets = {"followup2_claimed": "", "followup2_claimed_at": "", "followup2_claim_id": ""}
+    result = await db["email_logs"].update_one(selector, {"$set": updates, "$unset": unsets})
+    return {"updated": bool(result.matched_count)}
+
+
+@router.get("/trainer-followups/original-reply")
+async def trainer_followup_original_reply(
+    requirement_id: str,
+    recipient: str,
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    if not _internal_authorized(x_internal_service_token):
+        raise HTTPException(401, "Valid internal service token required")
+    requirement_id = requirement_id.strip()
+    recipient = recipient.strip()
+    if not requirement_id or not recipient:
+        raise HTTPException(422, "Requirement and recipient are required")
+    same_recipient = {"$or": [{"recipient": recipient}, {"trainer_email": recipient}, {"to_email": recipient}]}
+    document = await db["email_logs"].find_one(
+        {"requirement_id": requirement_id, "mail_type": "mail1", "$and": [
+            {"$or": [{"replied": True}, {"reply_received": True}]}, same_recipient,
+        ]}, {"_id": 0, "email_id": 1},
+    )
+    return {"replied": bool(document)}
+
+
+@router.get("/trainer-followups/original-trainer")
+async def trainer_followup_original_trainer(
+    requirement_id: str,
+    recipient: str,
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    if not _internal_authorized(x_internal_service_token):
+        raise HTTPException(401, "Valid internal service token required")
+    requirement_id = requirement_id.strip()
+    recipient = recipient.strip()
+    if not requirement_id or not recipient:
+        raise HTTPException(422, "Requirement and recipient are required")
+    same_recipient = {"$or": [{"recipient": recipient}, {"trainer_email": recipient}, {"to_email": recipient}]}
+    document = await db["email_logs"].find_one(
+        {"requirement_id": requirement_id, "mail_type": "mail1", "status": "sent", **same_recipient},
+        {"_id": 0, "trainer_id": 1, "trainer_name": 1},
+    ) or {}
+    return {"trainer_id": document.get("trainer_id") or "", "trainer_name": document.get("trainer_name") or ""}
