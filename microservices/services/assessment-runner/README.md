@@ -137,6 +137,14 @@ rejects aliases/anchors and duplicate keys. These checks validate uploaded
 artifact syntax/shape only: a report or plan file does not prove that a cloud
 resource is deployed, a service is reachable, or a security control is active.
 
+Security and observability artifact gates are evaluated by separate
+`SecurityValidationAgent` and `ObservabilityValidationAgent` roles. The
+security agent checks only instructor-configured non-root Dockerfile, exact
+structured-field, and forbidden-text assertions. The observability agent checks
+Prometheus scrape configuration and Grafana dashboard query structure. These
+submission checks do not claim that a running service is secure or monitored;
+the live security and observability gates need separate live evidence.
+
 Capstone reports keep the review sequence visible: **Microservices**, **Code**,
 submitted artifacts, live infrastructure, deployed application/port, then
 live microservice readiness, security and operations. The submitted microservice
@@ -166,6 +174,17 @@ Screenshots remain supporting evidence and are not proof of live state.
 Screenshot review is an Ollama advisory only: configure
 `OLLAMA_VISION_MODEL` to an installed vision model; without it, screenshots are
 not visually interpreted.
+
+The Kubernetes verifier includes separate `SecurityValidationAgent` and
+`ObservabilityValidationAgent` roles. Live security checks inspect the exact
+learner Deployment's pod/container security context, NetworkPolicy presence,
+or disabled service-account token automount. Live observability checks query a
+fixed Prometheus API path on port 9090 at a trainer-named Service in that same
+learner namespace. They require the exact trainer-provided job to have healthy
+targets or the exact alert rule to be loaded. The verifier accepts no arbitrary
+URL, credentials, or cross-namespace target. These checks provide live
+Prometheus evidence; they do not claim to validate centralized logs, traces,
+Grafana authentication, or alert delivery.
 
 Tool checks are adapters, not a claim of universal understanding. AWS resource
 state, a Terraform apply, live Grafana/Prometheus APIs, SonarQube authentication,
