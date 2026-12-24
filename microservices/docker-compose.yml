@@ -183,6 +183,8 @@ services:
       AUTH_SERVICE_URL: http://auth-service:8008
       SECRET_KEY: ${SECRET_KEY:-}
       SCHEDULER_SERVICE_URL: ${SCHEDULER_SERVICE_URL:-http://scheduler-service:8007}
+      PURCHASE_ORDER_SERVICE_URL: http://purchase-order-service:8013
+      INVOICE_SERVICE_URL: http://invoice-service:8014
       RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:-}
       RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-}
       RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET:-}
@@ -190,6 +192,45 @@ services:
       - "8001"
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8001/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  client-requirements-service:
+    container_name: ts-client-requirements-service
+    image: ghcr.io/muttarasusujitha/trainersync/client-requirements-service:latest
+    build:
+      context: ..
+      dockerfile: microservices/services/core-api/Dockerfile
+    <<: *service-defaults
+    command: ["uvicorn", "app.domain_runtime:app", "--host", "0.0.0.0", "--port", "8018"]
+    environment:
+      <<: *common-env
+      SERVICE_NAME: client-requirements-service
+      PORT: "8018"
+      MONGODB_DB_NAME: ${CORE_API_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
+      AUTH_SERVICE_URL: http://auth-service:8008
+      SCHEDULER_SERVICE_URL: http://scheduler-service:8007
+      EMAIL_SERVICE_URL: http://email-service:8002
+      NOTIFICATION_SERVICE_URL: http://notification-service:8003
+      PURCHASE_ORDER_SERVICE_URL: http://purchase-order-service:8013
+      INVOICE_SERVICE_URL: http://invoice-service:8014
+      SECRET_KEY: ${SECRET_KEY:-}
+      RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:-}
+      RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-}
+      RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET:-}
+    depends_on:
+      auth-service:
+        condition: service_healthy
+      purchase-order-service:
+        condition: service_healthy
+      invoice-service:
+        condition: service_healthy
+    expose: ["8018"]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8018/health"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -228,6 +269,7 @@ services:
       FRONTEND_URL: ${FRONTEND_URL:-https://meetclahan.shop}
       CORE_API_URL: ${CORE_API_URL:-http://core-api:8001}
       TRAINER_SERVICE_URL: ${TRAINER_SERVICE_URL:-http://trainer-service:8004}
+      CURRICULUM_SERVICE_URL: http://curriculum-service:8011
       NOTIFICATION_SERVICE_URL: ${NOTIFICATION_SERVICE_URL:-http://notification-service:8003}
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
       SMTP_HOST: ${SMTP_HOST:-smtp.gmail.com}
@@ -394,6 +436,263 @@ services:
       retries: 3
       start_period: 10s
 
+  # Domain containers publish distinct images and each starts only its own
+  # router set behind a dedicated gateway upstream. Their Dockerfiles still
+  # package the shared trainer-service source tree; data ownership is shared.
+  curriculum-service:
+    container_name: ts-curriculum-service
+    image: ghcr.io/muttarasusujitha/trainersync/curriculum-service:latest
+    build:
+      context: ..
+      dockerfile: microservices/services/trainer-service/Dockerfile
+    <<: *service-defaults
+    command: ["uvicorn", "app.domain_runtime:app", "--host", "0.0.0.0", "--port", "8011"]
+    environment:
+      <<: *common-env
+      SERVICE_NAME: curriculum-service
+      DOMAIN_SERVICE_KIND: curriculum
+      PORT: "8011"
+      MONGODB_DB_NAME: ${TRAINER_SERVICE_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}
+      DOCUMENT_SERVICE_URL: http://document-service:8006
+      EMAIL_SERVICE_URL: http://email-service:8002
+      AUTH_SERVICE_URL: http://auth-service:8008
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
+      AI_PROVIDER: ${TRAINER_SERVICE_AI_PROVIDER:-ollama}
+      OLLAMA_URL: ${OLLAMA_URL:-http://ollama:11434/api/generate}
+      OLLAMA_MODEL: ${TRAINER_SERVICE_OLLAMA_MODEL:-${OLLAMA_MODEL:-qwen3:4b}}
+      OLLAMA_TOC_TIMEOUT_SECONDS: ${OLLAMA_TOC_TIMEOUT_SECONDS:-300}
+      TOC_EMBEDDING_MODEL: ${TOC_EMBEDDING_MODEL:-text-embedding-3-small}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-}
+      XAI_API_KEY: ${XAI_API_KEY:-}
+      XAI_MODEL: ${XAI_MODEL:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      AIMLAPI_API_KEY: ${AIMLAPI_API_KEY:-}
+      AIMLAPI_BASE_URL: ${AIMLAPI_BASE_URL:-https://api.aimlapi.com/v1}
+      AIMLAPI_MODEL: ${AIMLAPI_MODEL:-}
+      CLOUDFLARE_ACCOUNT_ID: ${CLOUDFLARE_ACCOUNT_ID:-}
+      CLOUDFLARE_API_TOKEN: ${CLOUDFLARE_API_TOKEN:-}
+      CLOUDFLARE_MODEL: ${CLOUDFLARE_MODEL:-@cf/meta/llama-3.1-8b-instruct-fp8-fast}
+      BEDROCK_REGION: ${BEDROCK_REGION:-eu-north-1}
+      BEDROCK_MODEL_ID: ${BEDROCK_MODEL_ID:-global.openai.gpt-6-luna}
+    depends_on:
+      redis:
+        condition: service_healthy
+      ollama-model-init:
+        condition: service_completed_successfully
+      document-service:
+        condition: service_healthy
+      email-service:
+        condition: service_healthy
+    expose: ["8011"]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8011/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  lab-cost-service:
+    container_name: ts-lab-cost-service
+    image: ghcr.io/muttarasusujitha/trainersync/lab-cost-service:latest
+    build:
+      context: ..
+      dockerfile: microservices/services/trainer-service/Dockerfile
+    <<: *service-defaults
+    command: ["uvicorn", "app.domain_runtime:app", "--host", "0.0.0.0", "--port", "8012"]
+    environment:
+      <<: *common-env
+      SERVICE_NAME: lab-cost-service
+      DOMAIN_SERVICE_KIND: lab-cost
+      PORT: "8012"
+      MONGODB_DB_NAME: ${TRAINER_SERVICE_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}
+      DOCUMENT_SERVICE_URL: http://document-service:8006
+      EMAIL_SERVICE_URL: http://email-service:8002
+      AUTH_SERVICE_URL: http://auth-service:8008
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
+    depends_on:
+      document-service:
+        condition: service_healthy
+    expose: ["8012"]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8012/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  purchase-order-service:
+    container_name: ts-purchase-order-service
+    image: ghcr.io/muttarasusujitha/trainersync/purchase-order-service:latest
+    build:
+      context: ..
+      dockerfile: microservices/services/trainer-service/Dockerfile
+    <<: *service-defaults
+    command: ["uvicorn", "app.domain_runtime:app", "--host", "0.0.0.0", "--port", "8013"]
+    environment:
+      <<: *common-env
+      SERVICE_NAME: purchase-order-service
+      DOMAIN_SERVICE_KIND: purchase-order
+      PORT: "8013"
+      MONGODB_DB_NAME: ${TRAINER_SERVICE_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}
+      DOCUMENT_SERVICE_URL: http://document-service:8006
+      EMAIL_SERVICE_URL: http://email-service:8002
+      AUTH_SERVICE_URL: http://auth-service:8008
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
+    depends_on:
+      document-service:
+        condition: service_healthy
+      email-service:
+        condition: service_healthy
+    expose: ["8013"]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8013/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  invoice-service:
+    container_name: ts-invoice-service
+    image: ghcr.io/muttarasusujitha/trainersync/invoice-service:latest
+    build:
+      context: ..
+      dockerfile: microservices/services/trainer-service/Dockerfile
+    <<: *service-defaults
+    command: ["uvicorn", "app.domain_runtime:app", "--host", "0.0.0.0", "--port", "8014"]
+    environment:
+      <<: *common-env
+      SERVICE_NAME: invoice-service
+      DOMAIN_SERVICE_KIND: invoice
+      PORT: "8014"
+      MONGODB_DB_NAME: ${TRAINER_SERVICE_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}
+      DOCUMENT_SERVICE_URL: http://document-service:8006
+      EMAIL_SERVICE_URL: http://email-service:8002
+      AUTH_SERVICE_URL: http://auth-service:8008
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
+    depends_on:
+      document-service:
+        condition: service_healthy
+      email-service:
+        condition: service_healthy
+    expose: ["8014"]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8014/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  learning-service:
+    container_name: ts-learning-service
+    image: ghcr.io/muttarasusujitha/trainersync/learning-service:latest
+    build:
+      context: ..
+      dockerfile: microservices/services/trainer-service/Dockerfile
+    <<: *service-defaults
+    command: ["uvicorn", "app.domain_runtime:app", "--host", "0.0.0.0", "--port", "8015"]
+    environment:
+      <<: *common-env
+      SERVICE_NAME: learning-service
+      DOMAIN_SERVICE_KIND: learning
+      PORT: "8015"
+      MONGODB_DB_NAME: ${TRAINER_SERVICE_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}
+      AUTH_SERVICE_URL: http://auth-service:8008
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
+      ASSESSMENT_RUNNER_URL: ${ASSESSMENT_RUNNER_URL:-}
+      ASSESSMENT_RUNNER_TOKEN: ${ASSESSMENT_RUNNER_TOKEN:-}
+      ASSESSMENT_CAPSTONE_VERIFIER_TOKEN: ${ASSESSMENT_CAPSTONE_VERIFIER_TOKEN:-}
+      ASSESSMENT_CODING_WORKERS: ${ASSESSMENT_CODING_WORKERS:-2}
+      KUBERNETES_VERIFIER_URL: ${KUBERNETES_VERIFIER_URL:-}
+      KUBERNETES_VERIFIER_TOKEN: ${KUBERNETES_VERIFIER_TOKEN:-}
+      CLOUD_VERIFIER_URL: ${CLOUD_VERIFIER_URL:-http://cloud-verifier:8131}
+      CLOUD_VERIFIER_TOKEN: ${CLOUD_VERIFIER_TOKEN:-}
+      DOCUMENT_SERVICE_URL: http://document-service:8006
+      EMAIL_SERVICE_URL: http://email-service:8002
+      CORE_API_URL: http://core-api:8001
+      OLLAMA_URL: ${OLLAMA_URL:-http://ollama:11434/api/generate}
+      OLLAMA_MODEL: ${TRAINER_SERVICE_OLLAMA_MODEL:-${OLLAMA_MODEL:-qwen3:4b}}
+    depends_on:
+      redis:
+        condition: service_healthy
+      auth-service:
+        condition: service_healthy
+      document-service:
+        condition: service_healthy
+    expose: ["8015"]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8015/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  interview-service:
+    container_name: ts-interview-service
+    image: ghcr.io/muttarasusujitha/trainersync/interview-service:latest
+    build:
+      context: ..
+      dockerfile: microservices/services/trainer-service/Dockerfile
+    <<: *service-defaults
+    command: ["uvicorn", "app.domain_runtime:app", "--host", "0.0.0.0", "--port", "8016"]
+    environment:
+      <<: *common-env
+      SERVICE_NAME: interview-service
+      DOMAIN_SERVICE_KIND: interview
+      PORT: "8016"
+      MONGODB_DB_NAME: ${TRAINER_SERVICE_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}
+      DOCUMENT_SERVICE_URL: http://document-service:8006
+      EMAIL_SERVICE_URL: http://email-service:8002
+      NOTIFICATION_SERVICE_URL: http://notification-service:8003
+      AUTH_SERVICE_URL: http://auth-service:8008
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
+      CORE_API_URL: http://core-api:8001
+    depends_on:
+      auth-service:
+        condition: service_healthy
+      email-service:
+        condition: service_healthy
+    expose: ["8016"]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8016/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  travel-service:
+    container_name: ts-travel-service
+    image: ghcr.io/muttarasusujitha/trainersync/travel-service:latest
+    build:
+      context: ..
+      dockerfile: microservices/services/trainer-service/Dockerfile
+    <<: *service-defaults
+    command: ["uvicorn", "app.domain_runtime:app", "--host", "0.0.0.0", "--port", "8017"]
+    environment:
+      <<: *common-env
+      SERVICE_NAME: travel-service
+      DOMAIN_SERVICE_KIND: travel
+      PORT: "8017"
+      MONGODB_DB_NAME: ${TRAINER_SERVICE_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}
+      AMADEUS_CLIENT_ID: ${AMADEUS_CLIENT_ID:-}
+      AMADEUS_CLIENT_SECRET: ${AMADEUS_CLIENT_SECRET:-}
+      AMADEUS_API_BASE_URL: ${AMADEUS_API_BASE_URL:-https://test.api.amadeus.com}
+      EMAIL_SERVICE_URL: http://email-service:8002
+      AUTH_SERVICE_URL: http://auth-service:8008
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
+    depends_on:
+      auth-service:
+        condition: service_healthy
+    expose: ["8017"]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8017/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
   cloud-verifier:
     container_name: ts-cloud-verifier
     image: ghcr.io/muttarasusujitha/trainersync/cloud-verifier:latest
@@ -453,7 +752,7 @@ services:
       TAVILY_API_KEY: ${TAVILY_API_KEY:-}
       TAVILY_API_URL: ${TAVILY_API_URL:-https://api.tavily.dev}
       TAVILY_SEARCH_DEPTH: ${TAVILY_SEARCH_DEPTH:-basic}
-      LINKEDIN_BOT_ENABLED: ${LINKEDIN_BOT_ENABLED:-false}
+      LINKEDIN_BOT_ENABLED: "false"
       LINKEDIN_RATE_LIMIT_PAUSE_HOURS: ${LINKEDIN_RATE_LIMIT_PAUSE_HOURS:-24}
       LINKEDIN_PAGE_DELAY_SECONDS: ${LINKEDIN_PAGE_DELAY_SECONDS:-5}
       TRAINER_FINDER_ENABLED: ${TRAINER_FINDER_ENABLED:-true}
@@ -461,9 +760,48 @@ services:
       TRAINER_FINDER_ENGINES: ${TRAINER_FINDER_ENGINES:-}
       TRAINER_FINDER_BROWSER: ${TRAINER_FINDER_BROWSER:-true}
       CLIENT_POST_MAX_AGE: ${CLIENT_POST_MAX_AGE:-month}
-      LINKEDIN_BOT_PROFILE_PATH: /data/linkedin-bot-profile
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    depends_on:
+      redis:
+        condition: service_healthy
+      ollama-model-init:
+        condition: service_completed_successfully
+    shm_size: "1gb"
+    expose:
+      - "8005"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8005/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  linkedin-service:
+    container_name: ts-linkedin-service
+    image: ghcr.io/muttarasusujitha/trainersync/linkedin-service:latest
+    build:
+      context: ..
+      dockerfile: microservices/services/intelligence-service/Dockerfile
+    <<: *service-defaults
+    command: ["uvicorn", "app.linkedin_runtime:app", "--host", "0.0.0.0", "--port", "8005"]
+    environment:
+      <<: *common-env
+      SERVICE_NAME: linkedin-service
+      PORT: "8005"
+      MONGODB_DB_NAME: ${INTELLIGENCE_SERVICE_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
+      LINKEDIN_BOT_ENABLED: ${LINKEDIN_BOT_ENABLED:-false}
+      LINKEDIN_RATE_LIMIT_PAUSE_HOURS: ${LINKEDIN_RATE_LIMIT_PAUSE_HOURS:-24}
+      LINKEDIN_PAGE_DELAY_SECONDS: ${LINKEDIN_PAGE_DELAY_SECONDS:-5}
+      LINKEDIN_BOT_PROFILE_PATH: /data/linkedin-bot-profile
+      PROXYCURL_API_KEY: ${PROXYCURL_API_KEY:-}
+      SERPER_API_KEY: ${SERPER_API_KEY:-}
+      TAVILY_API_KEY: ${TAVILY_API_KEY:-}
+      TAVILY_API_URL: ${TAVILY_API_URL:-https://api.tavily.dev}
+      TAVILY_SEARCH_DEPTH: ${TAVILY_SEARCH_DEPTH:-basic}
+      OLLAMA_URL: ${OLLAMA_URL:-http://ollama:11434/api/generate}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:4b}
     depends_on:
       redis:
         condition: service_healthy
@@ -472,8 +810,7 @@ services:
     volumes:
       - linkedin_bot_profile:/data/linkedin-bot-profile
     shm_size: "1gb"
-    expose:
-      - "8005"
+    expose: ["8005"]
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8005/health"]
       interval: 30s
@@ -774,13 +1111,31 @@ services:
         condition: service_healthy
       core-api:
         condition: service_healthy
+      client-requirements-service:
+        condition: service_healthy
       email-service:
         condition: service_healthy
       notification-service:
         condition: service_healthy
       trainer-service:
         condition: service_healthy
+      curriculum-service:
+        condition: service_healthy
+      lab-cost-service:
+        condition: service_healthy
+      purchase-order-service:
+        condition: service_healthy
+      invoice-service:
+        condition: service_healthy
+      learning-service:
+        condition: service_healthy
+      interview-service:
+        condition: service_healthy
+      travel-service:
+        condition: service_healthy
       intelligence-service:
+        condition: service_healthy
+      linkedin-service:
         condition: service_healthy
       document-service:
         condition: service_healthy

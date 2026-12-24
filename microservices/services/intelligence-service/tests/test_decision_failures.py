@@ -53,16 +53,16 @@ def test_anthropic_retries_without_rejected_temperature(monkeypatch):
 
 
 def test_closed_browser_noise_is_ignored_but_other_errors_are_not():
-    from app import main
+    from app import linkedin_runtime
 
     class TargetClosedError(Exception):
         pass
 
     seen = []
     loop = SimpleNamespace(default_exception_handler=seen.append)
-    main._ignore_closed_browser_noise(loop, {'exception': TargetClosedError()})
+    linkedin_runtime._ignore_closed_browser_noise(loop, {'exception': TargetClosedError()})
     assert not seen
-    main._ignore_closed_browser_noise(loop, {'exception': ValueError('real')})
+    linkedin_runtime._ignore_closed_browser_noise(loop, {'exception': ValueError('real')})
     assert len(seen) == 1
 
 

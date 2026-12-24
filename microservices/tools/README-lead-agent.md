@@ -34,7 +34,7 @@ Run these in PowerShell from `microservices\services\intelligence-service`.
 3. Get the agent token on the EC2 server:
 
    ```bash
-   docker exec ts-intelligence-service python -m app.lead_agent_token
+   docker exec ts-linkedin-service python -m app.lead_agent_token
    ```
 
 4. Save the token on your PC, outside the repository:

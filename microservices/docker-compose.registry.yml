@@ -4,6 +4,8 @@ services:
     image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/auth-service:${IMAGE_TAG:-latest}
   core-api:
     image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/core-api:${IMAGE_TAG:-latest}
+  client-requirements-service:
+    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/client-requirements-service:${IMAGE_TAG:-latest}
   client-requirement-agent:
     image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/agent-worker-service:${IMAGE_TAG:-latest}
   trainer-matching-agent:
@@ -30,10 +32,26 @@ services:
     image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/notification-service:${IMAGE_TAG:-latest}
   trainer-service:
     image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/trainer-service:${IMAGE_TAG:-latest}
+  curriculum-service:
+    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/curriculum-service:${IMAGE_TAG:-latest}
+  lab-cost-service:
+    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/lab-cost-service:${IMAGE_TAG:-latest}
+  purchase-order-service:
+    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/purchase-order-service:${IMAGE_TAG:-latest}
+  invoice-service:
+    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/invoice-service:${IMAGE_TAG:-latest}
+  learning-service:
+    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/learning-service:${IMAGE_TAG:-latest}
+  interview-service:
+    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/interview-service:${IMAGE_TAG:-latest}
+  travel-service:
+    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/travel-service:${IMAGE_TAG:-latest}
   cloud-verifier:
     image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/cloud-verifier:${IMAGE_TAG:-latest}
   intelligence-service:
     image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/intelligence-service:${IMAGE_TAG:-latest}
+  linkedin-service:
+    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/linkedin-service:${IMAGE_TAG:-latest}
   document-service:
     image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/document-service:${IMAGE_TAG:-latest}
   scheduler-service:

@@ -3,9 +3,9 @@
 Run inside the intelligence-service container. Back up the database first (mongodump), and
 pause the lead bot and searches while --apply runs, because the plan is made from one read:
 
-    docker exec ts-intelligence-service python -m app.merge_duplicate_leads      # dry run
-    docker exec ts-intelligence-service python -m app.merge_duplicate_leads --apply --backup-dir /tmp/merge
-    docker cp ts-intelligence-service:/tmp/merge ./trainer-lead-merge-backup     # keep the backup
+    docker exec ts-linkedin-service python -m app.merge_duplicate_leads      # dry run
+    docker exec ts-linkedin-service python -m app.merge_duplicate_leads --apply --backup-dir /tmp/merge
+    docker cp ts-linkedin-service:/tmp/merge ./trainer-lead-merge-backup     # keep the backup
 
 Leads are the same profile when their URLs give the same profile key (lead_identity.lead_key):
 www/in./no-www hosts, http/https, a trailing slash, query strings and /in/<slug>/details pages

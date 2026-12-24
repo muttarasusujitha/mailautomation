@@ -57,6 +57,7 @@ class OfflineCoordinationCompleteRequest(BaseModel):
 
 CORE_API_URL = settings.CORE_API_URL.rstrip("/")
 TRAINER_SERVICE_URL = settings.TRAINER_SERVICE_URL.rstrip("/")
+CURRICULUM_SERVICE_URL = settings.CURRICULUM_SERVICE_URL.rstrip("/")
 DOCUMENT_SERVICE_URL = "http://document-service:8006"
 LOCAL_TZ = timezone(timedelta(hours=5, minutes=30))
 
@@ -13379,7 +13380,7 @@ async def _create_revised_lab_cost_attachment(
         async with httpx.AsyncClient(timeout=90) as client:
             if toc is None:
                 toc_response = await _post_with_local_fallback(
-                    client, f"{TRAINER_SERVICE_URL}/api/v1/toc/generate", json=toc_payload,
+                    client, f"{CURRICULUM_SERVICE_URL}/api/v1/toc/generate", json=toc_payload,
                 )
                 if toc_response.status_code >= 400:
                     logger.error("Lab-cost TOC generation failed: %s", toc_response.text[:300])
@@ -13486,7 +13487,7 @@ async def _create_standalone_toc_attachments(
             if toc_data is None:
                 toc_response = await _post_with_local_fallback(
                     client,
-                    f"{TRAINER_SERVICE_URL}/api/v1/toc/generate",
+                    f"{CURRICULUM_SERVICE_URL}/api/v1/toc/generate",
                     json={
                         "domain": technology,
                         "duration_days": max(1, days),
@@ -13514,7 +13515,7 @@ async def _create_standalone_toc_attachments(
             try:
                 pdf_response = await _post_with_local_fallback(
                     client,
-                    f"{TRAINER_SERVICE_URL}/api/v1/toc/generate-pdf",
+                    f"{CURRICULUM_SERVICE_URL}/api/v1/toc/generate-pdf",
                     json={"toc": toc_data},
                 )
                 if pdf_response.status_code == 200 and pdf_response.content.startswith(b"%PDF"):

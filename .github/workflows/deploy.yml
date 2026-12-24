@@ -192,6 +192,9 @@ jobs:
           - image: core-api
             dockerfile: microservices/services/core-api/Dockerfile
             context: .
+          - image: client-requirements-service
+            dockerfile: microservices/services/core-api/Dockerfile
+            context: .
           - image: agent-worker-service
             dockerfile: microservices/services/agent-worker-service/Dockerfile
             context: .
@@ -204,6 +207,27 @@ jobs:
           - image: trainer-service
             dockerfile: microservices/services/trainer-service/Dockerfile
             context: .
+          - image: curriculum-service
+            dockerfile: microservices/services/trainer-service/Dockerfile
+            context: .
+          - image: lab-cost-service
+            dockerfile: microservices/services/trainer-service/Dockerfile
+            context: .
+          - image: purchase-order-service
+            dockerfile: microservices/services/trainer-service/Dockerfile
+            context: .
+          - image: invoice-service
+            dockerfile: microservices/services/trainer-service/Dockerfile
+            context: .
+          - image: learning-service
+            dockerfile: microservices/services/trainer-service/Dockerfile
+            context: .
+          - image: interview-service
+            dockerfile: microservices/services/trainer-service/Dockerfile
+            context: .
+          - image: travel-service
+            dockerfile: microservices/services/trainer-service/Dockerfile
+            context: .
           - image: assessment-runner
             dockerfile: microservices/services/assessment-runner/Dockerfile
             context: .
@@ -214,6 +238,9 @@ jobs:
             dockerfile: microservices/services/cloud-verifier/Dockerfile
             context: .
           - image: intelligence-service
+            dockerfile: microservices/services/intelligence-service/Dockerfile
+            context: .
+          - image: linkedin-service
             dockerfile: microservices/services/intelligence-service/Dockerfile
             context: .
           - image: document-service
@@ -511,7 +538,7 @@ jobs:
           set_env AZURE_TENANT_ID "$AZURE_TENANT_ID"
           set_env AZURE_CLIENT_ID "$AZURE_CLIENT_ID"
           set_env AZURE_CLIENT_SECRET "$AZURE_CLIENT_SECRET"
-          # LinkedIn runs in intelligence-service with a persistent account volume.
+          # LinkedIn runs in its own service with a persistent account volume.
           # Enabling the runtime does not prove that its saved login is valid.
           set_env LINKEDIN_BOT_ENABLED "true"
           # The dedicated Google Meet profile is persisted in meet_bot_profile.
@@ -766,7 +793,7 @@ jobs:
         working-directory: ${{ github.workspace }}
         run: |
           set -euo pipefail
-          docker exec ts-intelligence-service python -m app.linkedin_deployment
+          docker exec ts-linkedin-service python -m app.linkedin_deployment
 
       - name: Verify Meeting Bot Deployment
         run: |
