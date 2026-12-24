@@ -25,8 +25,6 @@ CLEARABLE_COLLECTIONS = [
     "client_emails",
     "client_leads",
     "trainer_profile_leads",
-    "purchase_orders",
-    "invoices",
 ]
 
 

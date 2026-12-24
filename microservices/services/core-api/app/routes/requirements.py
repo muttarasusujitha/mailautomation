@@ -18,6 +18,7 @@ from shared.trainer_availability import (
     training_date_keys,
 )
 from app.config import get_settings
+from app.clients.finance import purchase_order_for_requirement, update_purchase_order
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -1902,7 +1903,7 @@ async def generate_invoice_from_requirement_po(
     settings = get_settings()
 
     # Find linked PO
-    po = await db["purchase_orders"].find_one({"requirement_id": req_id, "po_id": {"$not": {"$regex": "^TPO-"}}}, {"_id": 0})
+    po = await purchase_order_for_requirement(req_id)
     if not po:
         trainer_id = payload.trainer_id or doc.get("selected_trainer_id") or f"MANUAL-{req_id}"
 
@@ -2005,9 +2006,8 @@ async def generate_invoice_from_requirement_po(
         "bank_ifsc": payload.bank_ifsc or po.get("bank_ifsc", ""),
         "place_of_supply": payload.place_of_supply or po.get("place_of_supply", ""),
         "signatory_name": payload.signatory_name or po.get("signatory_name", ""),
-        "updated_at": datetime.utcnow(),
     }
-    await db["purchase_orders"].update_one({"po_id": po_id}, {"$set": po_update})
+    await update_purchase_order(po_id, po_update)
     try:
         async with _httpx.AsyncClient(timeout=30) as client:
             r = await client.post(

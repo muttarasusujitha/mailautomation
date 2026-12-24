@@ -1,12 +1,13 @@
 """Invoice routes - download PDF and send by email."""
 import logging
+import hmac
 import uuid
 from datetime import datetime
 from typing import Optional
 
 import httpx
 import base64
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Response
 from motor.motor_asyncio import AsyncIOMotorDatabase
 from pydantic import BaseModel, Field
 
@@ -21,6 +22,21 @@ settings = get_settings()
 
 DOC_SVC = settings.DOCUMENT_SERVICE_URL.rstrip("/")
 EMAIL_SVC = settings.EMAIL_SERVICE_URL.rstrip("/")
+
+
+@router.get("/internal/by-requirement/{requirement_id}")
+async def internal_invoice_for_requirement(
+    requirement_id: str,
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    expected = settings.INTERNAL_SERVICE_TOKEN
+    if not expected or not x_internal_service_token or not hmac.compare_digest(expected, x_internal_service_token):
+        raise HTTPException(401, "Valid internal service token required")
+    invoice = await db["invoices"].find_one(
+        {"requirement_id": requirement_id}, {"_id": 0}, sort=[("created_at", -1)],
+    )
+    return {"invoice": invoice or {}}
 
 
 class InvoiceSendRequest(BaseModel):

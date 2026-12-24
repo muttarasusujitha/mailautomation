@@ -192,6 +192,10 @@ services:
     depends_on:
       learning-service:
         condition: service_healthy
+      purchase-order-service:
+        condition: service_healthy
+      invoice-service:
+        condition: service_healthy
     expose:
       - "8001"
     healthcheck:

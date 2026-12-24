@@ -1,12 +1,13 @@
 """Purchase orders and invoices — generate, send, download, acknowledge."""
 import logging
+import hmac
 import uuid
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 import base64
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Response
 from motor.motor_asyncio import AsyncIOMotorDatabase
 from pydantic import BaseModel
 
@@ -21,6 +22,70 @@ settings = get_settings()
 
 DOC_SVC = settings.DOCUMENT_SERVICE_URL.rstrip("/")
 EMAIL_SVC = settings.EMAIL_SERVICE_URL.rstrip("/")
+
+
+def _require_internal_token(token: str | None) -> None:
+    expected = settings.INTERNAL_SERVICE_TOKEN
+    if not expected or not token or not hmac.compare_digest(token, expected):
+        raise HTTPException(401, "Valid internal service token required")
+
+
+@router.get("/internal/by-requirement/{requirement_id}")
+async def internal_purchase_order_for_requirement(
+    requirement_id: str,
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    _require_internal_token(x_internal_service_token)
+    purchase_order = await db["purchase_orders"].find_one(
+        {"requirement_id": requirement_id, "po_id": {"$not": {"$regex": "^TPO-"}}},
+        {"_id": 0},
+        sort=[("created_at", -1)],
+    )
+    return {"purchase_order": purchase_order or {}}
+
+
+@router.get("/internal/dashboard-summary")
+async def internal_purchase_order_dashboard_summary(
+    start_at: datetime,
+    end_at: datetime,
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    _require_internal_token(x_internal_service_token)
+    projection = {"_id": 0, "requirement_id": 1, "created_at": 1, "updated_at": 1, "total_amount": 1}
+    all_docs = await db["purchase_orders"].find({}, projection).limit(10000).to_list(10000)
+    month_docs = await db["purchase_orders"].find(
+        {"created_at": {"$gte": start_at, "$lte": end_at}},
+        {"_id": 0, "total_amount": 1},
+    ).limit(10000).to_list(10000)
+    return {"purchase_orders": all_docs, "monthly_purchase_orders": month_docs}
+
+
+@router.patch("/internal/{po_id}")
+async def internal_update_purchase_order(
+    po_id: str,
+    updates: Dict[str, Any],
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    _require_internal_token(x_internal_service_token)
+    allowed = {
+        "client_name", "client_email", "client_po_number", "po_number", "client_po_date",
+        "client_billing_address", "client_gstin", "client_pan", "training_domain", "training_dates",
+        "duration", "mode", "day_rate", "total_amount", "gst_rate", "payment_terms", "items", "notes",
+        "company_name", "company_address", "company_email", "company_contact", "company_pan", "company_gst",
+        "bank_account_no", "bank_ifsc", "place_of_supply", "signatory_name", "updated_at",
+    }
+    if not updates or set(updates) - allowed or len(str(updates)) > 30000:
+        raise HTTPException(422, "Purchase order update contains unsupported fields or exceeds the size limit")
+    updates.pop("updated_at", None)
+    updates["updated_at"] = datetime.utcnow()
+    result = await db["purchase_orders"].update_one({"po_id": po_id}, {"$set": updates})
+    if not result.matched_count:
+        raise HTTPException(404, "Purchase order not found")
+    purchase_order = await db["purchase_orders"].find_one({"po_id": po_id}, {"_id": 0})
+    return {"purchase_order": purchase_order}
 
 
 class POGenerateRequest(BaseModel):
