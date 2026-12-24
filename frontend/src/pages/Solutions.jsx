@@ -1,8 +1,8 @@
 import { Link, useNavigate } from 'react-router-dom'
 import {
   ArrowRight, BookOpenCheck, BriefcaseBusiness, CalendarCheck2, CheckCircle2,
-  ClipboardList, FileCheck2, IndianRupee, Linkedin, Mail, MessageCircle,
-  Plane, Search, Send, Sparkles, UsersRound, Video, Workflow,
+  ClipboardList, FileCheck2, IndianRupee, Mail, Plane, Search, Send,
+  Sparkles, UsersRound, Workflow,
 } from 'lucide-react'
 import BrandMark from '../components/BrandMark'
 
@@ -31,26 +31,29 @@ const capabilities = [
   ['Documents and finance', 'Course records, purchase orders and invoice status linked to delivery work.'],
 ]
 
-const networkNodes = [
-  { key: 'request', x: 12, y: 18, icon: Mail, title: 'Client request', detail: 'Email intake', tone: 'amber' },
-  { key: 'resume', x: 40, y: 10, icon: FileCheck2, title: 'Resume parsing', detail: 'Profile evidence', tone: 'blue' },
-  { key: 'linkedin', x: 82, y: 18, icon: Linkedin, title: 'LinkedIn search', detail: 'Trainer discovery', tone: 'violet' },
-  { key: 'matching', x: 88, y: 48, icon: UsersRound, title: 'Match & shortlist', detail: 'Staff review', tone: 'sky' },
-  { key: 'outreach', x: 80, y: 78, icon: MessageCircle, title: 'WhatsApp & email', detail: 'Outreach tracking', tone: 'violet' },
-  { key: 'interview', x: 54, y: 91, icon: Video, title: 'Meet + calendar', detail: 'Invites & reminders', tone: 'blue' },
-  { key: 'travel', x: 24, y: 86, icon: Plane, title: 'Travel logistics', detail: 'Ticket itinerary', tone: 'pink' },
-  { key: 'learning', x: 12, y: 62, icon: BookOpenCheck, title: 'LMS assessment', detail: 'Materials · grading', tone: 'lime' },
-  { key: 'finance', x: 12, y: 38, icon: IndianRupee, title: 'PO & invoice', detail: 'Finance tracking', tone: 'amber' },
-]
-
-const networkTone = {
-  sky: { edge: '#0284C7', tile: 'border-sky-500 text-sky-700' },
-  blue: { edge: '#2563EB', tile: 'border-blue-600 text-blue-700' },
-  violet: { edge: '#9333EA', tile: 'border-fuchsia-500 text-fuchsia-700' },
-  amber: { edge: '#EAB308', tile: 'border-yellow-500 text-yellow-700' },
-  lime: { edge: '#65A30D', tile: 'border-lime-600 text-lime-700' },
-  pink: { edge: '#DB2777', tile: 'border-pink-500 text-pink-700' },
+function LinkedInLogo() {
+  return <svg viewBox="0 0 32 32" aria-hidden="true" className="h-7 w-7"><rect width="32" height="32" rx="7" fill="#0A66C2"/><path fill="#fff" d="M8 12h4v12H8zm2-5a2.3 2.3 0 1 1 0 4.6A2.3 2.3 0 0 1 10 7zm4 5h3.8v1.7h.1c.5-1 1.8-2 3.7-2 4 0 4.7 2.6 4.7 6V24h-4v-5.6c0-1.4 0-3.2-2-3.2s-2.3 1.5-2.3 3.1V24h-4z"/></svg>
 }
+
+function WhatsAppLogo() {
+  return <svg viewBox="0 0 40 40" aria-hidden="true" className="h-7 w-7"><path fill="#25D366" d="M20 3.5a16 16 0 0 0-13.7 24.3L4.5 36l8.4-2.2A16 16 0 1 0 20 3.5Z"/><path fill="#fff" d="M20 7a12.5 12.5 0 0 0-10.7 19l.4.7-1.1 4 4.1-1.1.7.4A12.5 12.5 0 1 0 20 7Zm7 17.6c-.3.8-1.7 1.5-2.4 1.6-.6.1-1.4.2-2.3-.1-.5-.2-1.2-.4-2.1-.8-3.7-1.6-6.1-5.4-6.3-5.7-.2-.2-1.5-2-.1-3.9.7-.9 1.4-1.1 1.9-1.1h.6c.2 0 .5-.1.8.6l1 2.4c.1.2.1.5 0 .7l-.4.6-.6.7c-.2.2-.4.4-.2.7.2.3.9 1.4 1.9 2.3 1.3 1.2 2.4 1.6 2.8 1.8.3.1.5.1.7-.1l1-1.2c.2-.3.5-.3.8-.2l2.3 1.1c.3.1.5.2.6.4.1.2.1.8-.2 1.6Z"/></svg>
+}
+
+function MeetLogo() {
+  return <svg viewBox="0 0 40 40" aria-hidden="true" className="h-7 w-7"><path fill="#00832D" d="M25 12.5 31 8c1-.8 2.5-.1 2.5 1.2v21.6c0 1.3-1.5 2-2.5 1.2l-6-4.5z"/><path fill="#0066DA" d="M7 11h13l5 5v8l-5 5H7a3 3 0 0 1-3-3V14a3 3 0 0 1 3-3Z"/><path fill="#2684FC" d="M4 15a4 4 0 0 1 4-4h5v10H4z"/><path fill="#00AC47" d="M13 22h12v4l-5 5h-7z"/><path fill="#FFBA00" d="M13 7h7l5 5-5 5h-7z"/><path fill="#EA4335" d="M7 11 13 5h7v6z"/></svg>
+}
+
+const networkNodes = [
+  { key: 'request', x: 12, y: 18, icon: Mail, title: 'Client request', detail: 'Email intake' },
+  { key: 'resume', x: 40, y: 10, icon: FileCheck2, title: 'Resume parsing', detail: 'Profile evidence' },
+  { key: 'linkedin', x: 82, y: 18, icon: LinkedInLogo, title: 'LinkedIn search', detail: 'Trainer discovery' },
+  { key: 'matching', x: 88, y: 48, icon: UsersRound, title: 'Match & shortlist', detail: 'Staff review' },
+  { key: 'outreach', x: 80, y: 78, icon: WhatsAppLogo, title: 'WhatsApp group', detail: 'Trainer + client' },
+  { key: 'interview', x: 54, y: 91, icon: MeetLogo, title: 'Google Meet', detail: 'Calendar + reminders' },
+  { key: 'travel', x: 24, y: 86, icon: Plane, title: 'Travel logistics', detail: 'Ticket itinerary' },
+  { key: 'learning', x: 12, y: 62, icon: BookOpenCheck, title: 'LMS assessment', detail: 'Materials · grading' },
+  { key: 'finance', x: 12, y: 38, icon: IndianRupee, title: 'PO & invoice', detail: 'Finance tracking' },
+]
 
 const teamTone = ['#2563EB', '#06B6D4', '#9333EA', '#0284C7']
 
@@ -88,17 +91,17 @@ function AgentNetwork() {
           {networkNodes.map(node => {
             const x = node.x * 8, y = node.y * 6.8
             const path = `M400 340 C${400 + (x - 400) * .34} ${340 + (y - 340) * .18} ${400 + (x - 400) * .76} ${340 + (y - 340) * .82} ${x} ${y}`
-            return <g key={`edge-${node.key}`}><path d={path} stroke={networkTone[node.tone].edge} /><circle className="solutions-motion" r="5.5" fill={networkTone[node.tone].edge}><animateMotion path={path} dur={`${5 + (node.x % 3)}s`} repeatCount="indefinite" /></circle></g>
+            return <g key={`edge-${node.key}`}><path d={path} stroke="#2563EB" /><circle className="solutions-motion" r="5.5" fill="#60A5FA"><animateMotion path={path} dur={`${5 + (node.x % 3)}s`} repeatCount="indefinite" /></circle></g>
           })}
         </g>
         <circle cx="400" cy="340" r="32" fill="#DBEAFE" opacity=".75" /><circle cx="400" cy="340" r="13" fill="#2563EB" />
       </svg>
-      {networkNodes.map(({ key, x, y, icon: Icon, title, detail, tone }, index) => <div key={key} className="solutions-node absolute -translate-x-1/2 -translate-y-1/2" style={{ left: `${x}%`, top: `${y}%`, animationDelay: `${index * 260}ms` }}>
-        <span className={`mx-auto flex h-10 w-10 items-center justify-center rounded-xl border-2 bg-white shadow-[0_8px_22px_rgba(15,23,42,.08)] sm:h-12 sm:w-12 ${networkTone[tone].tile}`}><Icon size={20} className="sm:hidden" /><Icon size={23} className="hidden sm:block" /></span>
+      {networkNodes.map(({ key, x, y, icon: Icon, title, detail }, index) => <div key={key} className="solutions-node absolute -translate-x-1/2 -translate-y-1/2" style={{ left: `${x}%`, top: `${y}%`, animationDelay: `${index * 260}ms` }}>
+        <span className="mx-auto flex h-10 w-10 items-center justify-center rounded-full border-[3px] border-blue-600 bg-white shadow-[0_8px_22px_rgba(37,99,235,.14)] sm:h-12 sm:w-12"><Icon size={21} className="text-blue-700" /></span>
         <div className="mt-1 w-[92px] text-center sm:w-[126px]"><p className="text-[9px] font-extrabold leading-3 text-slate-900 sm:text-[11px] sm:leading-4">{title}</p><p className="mt-0.5 text-[8px] leading-3 text-slate-500 sm:text-[9px]">{detail}</p></div>
       </div>)}
       <div className="absolute left-1/2 top-1/2 z-10 flex -translate-x-1/2 -translate-y-1/2 flex-col items-center">
-        <span className="flex h-12 w-12 items-center justify-center rounded-2xl border-2 border-blue-600 bg-white text-blue-700 shadow-[0_10px_30px_rgba(37,99,235,.2)] sm:h-14 sm:w-14"><Workflow size={24} /></span>
+        <span className="flex h-12 w-12 items-center justify-center rounded-full border-[3px] border-blue-600 bg-white text-blue-700 shadow-[0_10px_30px_rgba(37,99,235,.2)] sm:h-14 sm:w-14"><Workflow size={24} /></span>
         <span className="mt-1.5 whitespace-nowrap text-[8px] font-extrabold tracking-wide text-blue-800 sm:text-[9px]">WORKFLOW ORCHESTRATOR</span>
       </div>
     </div>
