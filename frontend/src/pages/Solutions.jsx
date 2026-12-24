@@ -43,30 +43,51 @@ function MeetLogo() {
   return <svg viewBox="0 0 40 40" aria-hidden="true" className="h-7 w-7"><path fill="#00832D" d="M25 12.5 31 8c1-.8 2.5-.1 2.5 1.2v21.6c0 1.3-1.5 2-2.5 1.2l-6-4.5z"/><path fill="#0066DA" d="M7 11h13l5 5v8l-5 5H7a3 3 0 0 1-3-3V14a3 3 0 0 1 3-3Z"/><path fill="#2684FC" d="M4 15a4 4 0 0 1 4-4h5v10H4z"/><path fill="#00AC47" d="M13 22h12v4l-5 5h-7z"/><path fill="#FFBA00" d="M13 7h7l5 5-5 5h-7z"/><path fill="#EA4335" d="M7 11 13 5h7v6z"/></svg>
 }
 
+function PhonePeLogo() {
+  return <svg viewBox="0 0 40 40" aria-hidden="true" className="h-7 w-7"><circle cx="20" cy="20" r="19" fill="#5F259F"/><text x="20" y="26" textAnchor="middle" fill="white" fontFamily="Arial,sans-serif" fontSize="17" fontWeight="700">पे</text></svg>
+}
+
 const networkNodes = [
-  { key: 'request', x: 12, y: 18, icon: Mail, title: 'Client request', detail: 'Email intake' },
-  { key: 'resume', x: 40, y: 10, icon: FileCheck2, title: 'Resume parsing', detail: 'Profile evidence' },
-  { key: 'linkedin', x: 82, y: 18, icon: LinkedInLogo, title: 'LinkedIn search', detail: 'Trainer discovery' },
-  { key: 'matching', x: 88, y: 48, icon: UsersRound, title: 'Match & shortlist', detail: 'Staff review' },
-  { key: 'outreach', x: 80, y: 78, icon: WhatsAppLogo, title: 'WhatsApp group', detail: 'Trainer + client' },
-  { key: 'interview', x: 54, y: 91, icon: MeetLogo, title: 'Google Meet', detail: 'Calendar + reminders' },
-  { key: 'travel', x: 24, y: 86, icon: Plane, title: 'Travel logistics', detail: 'Ticket itinerary' },
+  { key: 'request', x: 13, y: 15, icon: Mail, title: 'Client request', detail: 'Email intake' },
+  { key: 'resume', x: 42, y: 11, icon: FileCheck2, title: 'Resume parsing', detail: 'Profile evidence' },
+  { key: 'linkedin', x: 81, y: 16, icon: LinkedInLogo, title: 'LinkedIn search', detail: 'Trainer discovery' },
+  { key: 'matching', x: 88, y: 42, icon: UsersRound, title: 'Match & shortlist', detail: 'Staff review' },
+  { key: 'outreach', x: 83, y: 73, icon: WhatsAppLogo, title: 'WhatsApp group', detail: 'Trainer + client' },
+  { key: 'interview', x: 58, y: 89, icon: MeetLogo, title: 'Google Meet', detail: 'Calendar + reminders' },
+  { key: 'travel', x: 25, y: 86, icon: Plane, title: 'Travel logistics', detail: 'Ticket itinerary' },
   { key: 'learning', x: 12, y: 62, icon: BookOpenCheck, title: 'LMS assessment', detail: 'Materials · grading' },
-  { key: 'finance', x: 12, y: 38, icon: IndianRupee, title: 'PO & invoice', detail: 'Finance tracking' },
+  { key: 'finance', x: 15, y: 39, icon: PhonePeLogo, title: 'PO & invoice', detail: 'Payment tracking' },
 ]
+
+const networkEdges = [
+  'M104 102 C175 58 265 58 336 75',
+  'M336 75 C430 24 552 45 648 109',
+  'M648 109 C716 145 728 215 704 286',
+  'M704 286 C757 352 738 436 664 496',
+  'M664 496 C603 560 526 606 464 605',
+  'M464 605 C370 648 276 632 200 585',
+  'M200 585 C130 552 78 490 96 422',
+  'M96 422 C62 353 78 295 120 265',
+  'M120 265 C76 205 74 147 104 102',
+  'M400 340 C373 245 354 156 336 75',
+  'M400 340 C510 302 615 280 704 286',
+  'M400 340 C506 390 585 445 664 496',
+  'M400 340 C304 370 194 396 96 422',
+  'M400 340 C300 300 206 276 120 265',
+].map((path, index) => ({ path, begin: `${-index * 0.42}s`, duration: `${4.8 + (index % 4) * 0.55}s` }))
 
 const teamTone = ['#2563EB', '#06B6D4', '#9333EA', '#0284C7']
 
 function TeamNetwork() {
   return <div className="relative mt-10 md:h-[470px]">
-    <style>{`.team-flow-line{stroke-dasharray:10 10;animation:solutionsFlow 3.6s linear infinite}.team-flow-node{animation:solutionsNodeGlow 4s ease-in-out infinite}@media(prefers-reduced-motion:reduce){.team-flow-line,.team-flow-node{animation:none!important}}`}</style>
+    <style>{`.team-flow-node{animation:solutionsNodeGlow 4s ease-in-out infinite}@media(prefers-reduced-motion:reduce){.team-flow-node,.team-flow-particle{animation:none!important;display:none}}`}</style>
     <svg className="pointer-events-none absolute inset-0 hidden h-full w-full md:block" viewBox="0 0 1000 470" preserveAspectRatio="none" aria-hidden="true">
-      <defs><linearGradient id="teamFlowColor" x1="0" y1="0" x2="1" y2="1"><stop stopColor="#2563EB"/><stop offset=".45" stopColor="#38BDF8"/><stop offset="1" stopColor="#D946EF"/></linearGradient></defs>
-      <g fill="none" stroke="url(#teamFlowColor)" strokeWidth="5" strokeLinecap="round" opacity=".8">
-        <path className="team-flow-line" d="M500 235 C410 185 330 130 210 92"/><path className="team-flow-line" d="M500 235 C590 185 670 130 790 92"/>
-        <path className="team-flow-line" d="M500 235 C410 285 330 340 210 378"/><path className="team-flow-line" d="M500 235 C590 285 670 340 790 378"/>
+      <g fill="none" stroke="#2563EB" strokeWidth="6" strokeLinecap="round" opacity=".78">
+        <path id="team-flow-a" d="M500 235 C410 185 330 130 210 92"/><path id="team-flow-b" d="M500 235 C590 185 670 130 790 92"/>
+        <path id="team-flow-c" d="M500 235 C410 285 330 340 210 378"/><path id="team-flow-d" d="M500 235 C590 285 670 340 790 378"/>
         <path d="M210 92 C330 30 670 30 790 92 M210 378 C330 440 670 440 790 378" strokeWidth="2" opacity=".25"/>
       </g>
+      <g className="team-flow-particle" fill="#60A5FA"><circle r="5"><animateMotion path="M500 235 C410 185 330 130 210 92" dur="5s" repeatCount="indefinite"/></circle><circle r="5"><animateMotion path="M500 235 C590 185 670 130 790 92" dur="5.8s" begin="-1.8s" repeatCount="indefinite"/></circle><circle r="5"><animateMotion path="M500 235 C410 285 330 340 210 378" dur="6.2s" begin="-2.8s" repeatCount="indefinite"/></circle><circle r="5"><animateMotion path="M500 235 C590 285 670 340 790 378" dur="5.4s" begin="-3.5s" repeatCount="indefinite"/></circle></g>
       <g className="team-flow-node"><circle cx="500" cy="235" r="20" fill="#fff" stroke="#2563EB" strokeWidth="5"/><circle cx="500" cy="235" r="6" fill="#38BDF8"/></g>
     </svg>
     <div className="relative mb-8 flex items-center gap-3 border-b border-blue-100 pb-5 md:absolute md:left-1/2 md:top-1/2 md:z-10 md:mb-0 md:-translate-x-1/2 md:-translate-y-1/2 md:border-0 md:bg-[#F7FAFF] md:px-5 md:py-3">
@@ -88,11 +109,7 @@ function AgentNetwork() {
     <div className="solutions-network-grid relative aspect-[1.17/1] min-h-[390px] overflow-hidden sm:min-h-[470px]">
       <svg className="absolute inset-0 h-full w-full" viewBox="0 0 800 680" preserveAspectRatio="none" aria-hidden="true">
         <g fill="none" strokeWidth="6" strokeLinecap="round" strokeLinejoin="round" opacity=".9">
-          {networkNodes.map(node => {
-            const x = node.x * 8, y = node.y * 6.8
-            const path = `M400 340 C${400 + (x - 400) * .34} ${340 + (y - 340) * .18} ${400 + (x - 400) * .76} ${340 + (y - 340) * .82} ${x} ${y}`
-            return <g key={`edge-${node.key}`}><path d={path} stroke="#2563EB" /><circle className="solutions-motion" r="5.5" fill="#60A5FA"><animateMotion path={path} dur={`${5 + (node.x % 3)}s`} repeatCount="indefinite" /></circle></g>
-          })}
+          {networkEdges.map(({ path, begin, duration }, index) => <g key={`edge-${index}`}><path d={path} stroke="#2563EB" /><circle className="solutions-motion" r="5.5" fill="#60A5FA"><animateMotion path={path} begin={begin} dur={duration} repeatCount="indefinite" /></circle></g>)}
         </g>
         <circle cx="400" cy="340" r="32" fill="#DBEAFE" opacity=".75" /><circle cx="400" cy="340" r="13" fill="#2563EB" />
       </svg>
