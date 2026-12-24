@@ -30,6 +30,8 @@ from fastapi.responses import JSONResponse
 from app.kubernetes_manifests import validate_kubernetes_manifest
 from app.tool_artifacts import SUPPORTED_TOOL_CHECKS, validate_tool_artifact
 from app.deployment_exposure_agent import DeploymentExposureAgent
+from app.security_validation_agent import SecurityValidationAgent
+from app.observability_validation_agent import ObservabilityValidationAgent
 
 app = FastAPI(title="TrainerSync assessment runner", docs_url=None, redoc_url=None)
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
@@ -394,6 +396,10 @@ def _run_devops_artifact_checks(files: dict[str, bytes], cases: list[dict[str, A
                 passed, message = True, "Artifact is present"
             elif case["check_type"] == "kubernetes_manifest":
                 passed, message = validate_kubernetes_manifest(content, case.get("expected", ""))
+            elif case.get("gate") == "security_artifacts":
+                passed, message = SecurityValidationAgent.evaluate(case["check_type"], content, case.get("expected", ""))
+            elif case.get("gate") == "observability_artifacts":
+                passed, message = ObservabilityValidationAgent.evaluate(case["check_type"], content, case.get("expected", ""))
             elif case["check_type"] in SUPPORTED_TOOL_CHECKS:
                 passed, message = validate_tool_artifact(case["check_type"], content, case.get("expected", ""))
             else:

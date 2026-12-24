@@ -114,3 +114,32 @@ root-cause explanation or validate every AWS, Docker, Terraform, Ansible,
 Prometheus, Grafana, or SonarQube requirement. Those need assignment-specific
 artifact expectations, application probes, or read-only integrations with the
 relevant service. Missing evidence remains pending/error rather than passing.
+
+## Security and observability agents
+
+`SecurityValidationAgent` reports live evidence for configured pod security
+context, NetworkPolicy presence, and disabled service-account token automount.
+The instructor must choose the checks required by the assignment; an omitted
+security control is not inferred as passing.
+
+`ObservabilityValidationAgent` supports two live Prometheus checks: require at
+least the configured number of healthy targets for an exact job name, or verify
+that an exact alert rule is loaded. The `name` is the Prometheus Service in the
+same learner namespace; `expected_value` is the exact job or alert name. The
+agent sends only fixed GET requests to that Service on TCP 9090, caps response
+size, and does not accept a URL, credentials, or cross-namespace target. Allow
+the verifier pod to reach that learner-local Service on TCP 9090 where network
+policy permits it. `KUBERNETES_CLUSTER_DOMAIN` may override the default
+`cluster.local` DNS suffix for clusters that use a different service domain.
+These checks do not prove logs, traces, Grafana authentication, or alert
+delivery.
+
+Example:
+
+```json
+[
+  {"id":"prom-targets","title":"Prometheus scrapes the API","check_type":"prometheus_targets_healthy","gate":"observability","name":"prometheus","expected_value":"api","minimum":1},
+  {"id":"prom-alert","title":"API alert rule is loaded","check_type":"prometheus_alert_rule_loaded","gate":"observability","name":"prometheus","expected_value":"ApiUnavailable","minimum":1},
+  {"id":"api-security","title":"API uses restricted pod settings","check_type":"deployment_pod_security","gate":"security","name":"api","minimum":1}
+]
+```

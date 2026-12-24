@@ -10,15 +10,18 @@ from typing import Any
 from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 from app.container_validation_agent import ALLOWED_PARAMETERS, ContainerValidationAgent
+from app.security_validation_agent import SecurityValidationAgent
+from app.observability_validation_agent import ObservabilityValidationAgent
 
 app = FastAPI(title="TrainerSync Kubernetes verifier", docs_url=None, redoc_url=None)
 CHECK_TYPES = {
     "deployment_ready", "deployment_pods_healthy", "service_endpoints",
     "service_load_balancer", "job_complete", "ingress_ready", "nodes_ready",
     "deployment_has_probes", "deployment_pod_security", "network_policy_present",
-    "container_parameters_match",
+    "service_account_token_automount_disabled", "container_parameters_match",
+    "prometheus_targets_healthy", "prometheus_alert_rule_loaded",
 }
-CHECK_GATES = {"kubernetes_workloads", "microservices_runtime", "security", "reliability"}
+CHECK_GATES = {"kubernetes_workloads", "microservices_runtime", "security", "observability", "reliability"}
 _clients = None
 
 
@@ -27,11 +30,12 @@ class Check(BaseModel):
     id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,60}$")
     title: str = Field(min_length=1, max_length=120)
     check_type: str
-    gate: str = Field(default="kubernetes_workloads", pattern=r"^(kubernetes_workloads|microservices_runtime|security|reliability)$")
+    gate: str = Field(default="kubernetes_workloads", pattern=r"^(kubernetes_workloads|microservices_runtime|security|observability|reliability)$")
     name: str = Field(pattern=r"^[a-z0-9](?:[-a-z0-9]*[a-z0-9]){0,61}$")
     minimum: int = Field(default=1, ge=1, le=100)
     container_name: str = Field(default="", max_length=63)
     parameters: dict[str, str] = Field(default_factory=dict)
+    expected_value: str = Field(default="", max_length=120)
 
 
 class CheckRequest(BaseModel):
@@ -85,6 +89,15 @@ def check_cluster(payload: CheckRequest, authorization: str = Header(default="")
                     not row.parameters["container_port"].isdigit() or
                     not 1 <= int(row.parameters["container_port"]) <= 65535):
                 raise HTTPException(400, "Expected container port must be between 1 and 65535")
+        if row.check_type in {"prometheus_targets_healthy", "prometheus_alert_rule_loaded"} and (
+                row.gate != "observability" or not row.expected_value.strip() or
+                any(ord(char) < 33 for char in row.expected_value)):
+            raise HTTPException(400, "Prometheus checks need the observability gate and an exact job or alert name")
+        if row.check_type in {"deployment_pod_security", "network_policy_present",
+                              "service_account_token_automount_disabled"} and row.gate != "security":
+            raise HTTPException(400, "Kubernetes security checks must use the security gate")
+        if row.check_type in {"prometheus_targets_healthy", "prometheus_alert_rule_loaded"} and row.gate != "observability":
+            raise HTTPException(400, "Prometheus checks must use the observability gate")
     try:
         clients = _get_clients()
     except Exception as exc:
@@ -133,6 +146,16 @@ def _finding(check: Check, evidence: str) -> dict[str, str]:
             "summary": "One or more selected deployment pods are not Ready.",
             "next_step": "Inspect readiness-probe results, pod conditions, and namespace events."}
     findings = {
+        "deployment_pod_security": ("K8S_POD_SECURITY_POLICY", "The workload does not meet the configured pod security requirements.",
+            "Set runAsNonRoot, disable privilege escalation, use a read-only root filesystem, drop all capabilities, and keep containers unprivileged."),
+        "network_policy_present": ("K8S_NETWORK_POLICY_INCOMPLETE", "The named learner-scoped NetworkPolicy is missing or has no effective ingress or egress policy type.",
+            "Add an instructor-approved NetworkPolicy that selects the intended learner workload and declares the required ingress or egress policy type and rules."),
+        "service_account_token_automount_disabled": ("K8S_SERVICE_ACCOUNT_TOKEN_MOUNTED", "The workload does not explicitly disable automatic service-account token mounting.",
+            "Set automountServiceAccountToken: false on the workload pod spec unless the assignment requires a service-account token."),
+        "prometheus_targets_healthy": ("PROMETHEUS_TARGET_UNHEALTHY", "The exact configured Prometheus job did not have the required healthy targets.",
+            "Check the named learner-local Prometheus service, the configured job name, service discovery, and target health."),
+        "prometheus_alert_rule_loaded": ("PROMETHEUS_ALERT_RULE_MISSING", "The exact configured alert rule was not found in Prometheus loaded rules.",
+            "Check the alert rule name, rule file, and Prometheus rule reload status in the learner namespace."),
         "deployment_ready": ("K8S_ROLLOUT_INCOMPLETE", "The deployment has not observed the requested ready rollout.",
             "Compare desired, updated, available, and ready replicas; inspect pod events and rollout conditions."),
         "service_endpoints": ("K8S_NO_SERVICE_ENDPOINTS", "The service has fewer ready endpoints than required.",
@@ -152,6 +175,8 @@ def _finding(check: Check, evidence: str) -> dict[str, str]:
 
 
 def _run_check(clients: dict[str, Any], namespace: str, check: Check) -> tuple[bool, str]:
+    if check.check_type in {"prometheus_targets_healthy", "prometheus_alert_rule_loaded"}:
+        return ObservabilityValidationAgent.evaluate(namespace, check)
     if check.check_type == "container_parameters_match":
         deployment = clients["apps"].read_namespaced_deployment(check.name, namespace)
         containers = [item for item in (deployment.spec.template.spec.containers or [])
@@ -185,42 +210,21 @@ def _run_check(clients: dict[str, Any], namespace: str, check: Check) -> tuple[b
         return not mismatches, evidence[:900]
     if check.check_type == "network_policy_present":
         item = clients["networking"].read_namespaced_network_policy(check.name, namespace)
-        spec = item.spec
-        has_rules = bool(spec.ingress or spec.egress)
-        isolates_egress = spec.policy_types and "Egress" in spec.policy_types
-        isolates_ingress = spec.policy_types and "Ingress" in spec.policy_types
-        passed = has_rules and bool(spec.pod_selector) and (isolates_egress or isolates_ingress)
-        return passed, f"NetworkPolicy {check.name}: ingress_rules={len(spec.ingress or [])}, egress_rules={len(spec.egress or [])}, policy_types={','.join(spec.policy_types or [])}"
-    if check.check_type in {"deployment_has_probes", "deployment_pod_security"}:
+        return SecurityValidationAgent.network_policy_present(item)
+    if check.check_type in {"deployment_has_probes", "deployment_pod_security", "service_account_token_automount_disabled"}:
         deployment = clients["apps"].read_namespaced_deployment(check.name, namespace)
         pod_spec = deployment.spec.template.spec
         containers = pod_spec.containers or []
+        if check.check_type == "service_account_token_automount_disabled":
+            return SecurityValidationAgent.service_account_token_disabled(deployment)
         if not containers:
             return False, f"Deployment {check.name}: no containers found"
         if check.check_type == "deployment_has_probes":
             missing = [container.name or "unnamed" for container in containers
                        if not container.readiness_probe or not container.liveness_probe]
             return not missing, f"Deployment {check.name}: containers missing readiness/liveness probes={','.join(missing) or 'none'}"
-        problems = []
-        pod_context = pod_spec.security_context
-        if not pod_context or pod_context.run_as_non_root is not True:
-            problems.append("pod runAsNonRoot is not true")
-        for container in containers:
-            context = container.security_context
-            label = container.name or "unnamed"
-            if not context:
-                problems.append(f"{label}: securityContext missing")
-                continue
-            if context.privileged is True:
-                problems.append(f"{label}: privileged=true")
-            if context.allow_privilege_escalation is not False:
-                problems.append(f"{label}: allowPrivilegeEscalation is not false")
-            if context.read_only_root_filesystem is not True:
-                problems.append(f"{label}: readOnlyRootFilesystem is not true")
-            dropped = {str(value).upper() for value in ((context.capabilities.drop or []) if context.capabilities else [])}
-            if "ALL" not in dropped:
-                problems.append(f"{label}: capabilities.drop does not include ALL")
-        return not problems, f"Deployment {check.name}: " + ("restricted pod/container security context present" if not problems else "; ".join(problems[:8]))
+        passed, evidence = SecurityValidationAgent.deployment_pod_security(deployment)
+        return passed, f"Deployment {check.name}: {evidence}"
     if check.check_type == "deployment_ready":
         item = clients["apps"].read_namespaced_deployment(check.name, namespace)
         status, spec = item.status, item.spec
