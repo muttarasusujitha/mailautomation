@@ -1,6 +1,7 @@
 """Shortlist management — send mail, send interview link, send client slots."""
 import asyncio
 import base64
+import hmac
 from html import escape
 import logging
 import math
@@ -12,7 +13,7 @@ from typing import Any, Dict, List, Optional
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from motor.motor_asyncio import AsyncIOMotorDatabase
 from pydantic import BaseModel
 
@@ -33,6 +34,20 @@ router = APIRouter()
 logger = logging.getLogger(__name__)
 settings = get_settings()
 LOCAL_TZ = timezone(timedelta(hours=5, minutes=30))
+
+
+@router.get("/internal/by-requirement/{requirement_id}")
+async def internal_shortlist_by_requirement(
+    requirement_id: str,
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    if not settings.INTERNAL_SERVICE_TOKEN or not x_internal_service_token or not hmac.compare_digest(
+        settings.INTERNAL_SERVICE_TOKEN, x_internal_service_token
+    ):
+        raise HTTPException(401, "Valid internal service token required")
+    document = await db["shortlists"].find_one({"requirement_id": requirement_id}, {"_id": 0})
+    return {"shortlist": document or {}}
 
 
 def _sample_availability_slots() -> str:

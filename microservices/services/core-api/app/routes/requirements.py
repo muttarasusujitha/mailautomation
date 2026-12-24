@@ -1,10 +1,11 @@
 import re
+import hmac
 import uuid
 import logging
 import httpx
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, HTTPException, Depends, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from motor.motor_asyncio import AsyncIOMotorDatabase
 from bson import ObjectId
 from datetime import datetime
@@ -26,6 +27,21 @@ logger = logging.getLogger(__name__)
 
 EXCLUDED_TRAINER_STATUSES = {"interested", "confirmed", "declined"}
 PIPELINE_VERSION = "trainer-match-microservice-v1"
+
+
+@router.get("/internal/by-id/{requirement_id}")
+async def internal_requirement_by_id(
+    requirement_id: str,
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    settings = get_settings()
+    if not settings.INTERNAL_SERVICE_TOKEN or not x_internal_service_token or not hmac.compare_digest(
+        settings.INTERNAL_SERVICE_TOKEN, x_internal_service_token
+    ):
+        raise HTTPException(401, "Valid internal service token required")
+    document = await db.requirements.find_one(_requirement_query(requirement_id), {"_id": 0})
+    return {"requirement": document or {}}
 
 
 def _public_doc(doc: Optional[dict]) -> Optional[dict]:
