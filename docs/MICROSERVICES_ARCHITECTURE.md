@@ -8,7 +8,7 @@ TrainerSync is a **microservices-based application with shared-data and domain-b
 
 ## Runtime inventory
 
-The source of the Compose topology is [`microservices/docker-compose.yml`](../microservices/docker-compose.yml). It defines these application-facing services:
+The source of the Compose topology is [`microservices/docker-compose.yml`](../microservices/docker-compose.yml). It defines 21 application-facing service entries, including the gateway:
 
 | Runtime service | Current responsibility | Boundary status |
 | --- | --- | --- |
@@ -31,16 +31,19 @@ The source of the Compose topology is [`microservices/docker-compose.yml`](../mi
 | `scheduler-service` | Scheduling API and scheduled work | Separate process |
 | `meet-bot-service` | Meeting attendance automation | Separate process |
 | `cloud-verifier` | Scoped cloud-capstone checks | Separate process; learner access must remain read-only and scoped |
+| `workflow-orchestrator-service` | Durable workflow state, specialist task leases, step evidence, retries and explicit approval gates | New deterministic control-plane API; workers claim only their assigned, current step |
 | `gateway` | Public ingress and routing | Separate edge process |
 
-Compose also runs infrastructure and worker processes: Redis, Ollama/model initialization, Celery worker/beat, and ten role-specific agent-worker containers. These are not ten additional domain APIs. The assessment runner and Kubernetes verifier have separate deployment definitions and are **not** part of the main Compose application stack; they must be deployed and health-checked separately before their live validation features are considered active.
+Compose also runs infrastructure and worker processes: Redis, Ollama/model initialization, Celery worker/beat, and ten role-specific agent-worker containers. The workflow orchestrator is a deterministic state machine, not an eleventh LLM agent; it stores task plans and evidence, applies leases and approval gates, and exposes internal claim/complete APIs. The agent-worker processes are not yet wired to poll these new claim APIs automatically, so existing scheduled agent execution continues until each worker is migrated to the claim contract. The assessment runner and Kubernetes verifier have separate deployment definitions and are **not** part of the main Compose application stack; they must be deployed and health-checked separately before their live validation features are considered active.
+
+The workflow API is internal-only by token: `POST /api/v1/workflows` creates a bounded plan with an idempotency key, role/task allowlists, ordered steps and optional human gates; workers claim only the current step and complete it with evidence. Claims use expiring leases, so a crashed worker's step can be reclaimed. Approval and retry routes require the separate `WORKFLOW_APPROVER_TOKEN`; configure that value only in a trusted backend that has already verified the approver's application role. The API rejects secret-shaped fields so cloud credentials belong in the scoped verifier, not workflow records.
 
 ## Current coupling that prevents a “complete” claim
 
 1. `trainer-service` still combines trainer, resume, matching, shortlist, finance approval and voice workflows. ToC, lab-cost, PO, invoice, LMS, interview and travel APIs now run as separate processes through gateway routes.
 2. `core-api` still registers customer and requirement routes for internal compatibility, along with client portal, trainer membership, journeys, automation, dashboard, logs, client pipeline, database and orchestration routes. Public customer and requirement traffic is routed to `client-requirements-service`.
 3. `core-api` client-portal code reads LMS collections directly, while LMS routes and indexes live in `trainer-service`. Other services also use the shared business database. This means database ownership is not yet aligned with service ownership.
-4. Some scheduled and agent workflows call services over HTTP, but there is not yet a single enforced, versioned contract/event policy across every service.
+4. The workflow orchestrator now provides a durable internal task-claim contract, but existing scheduled agent workflows have not yet migrated to it. Some scheduled and agent workflows still call services directly, and there is not yet a single enforced, versioned contract/event policy across every service.
 5. A healthy container or `/health` response confirms process liveness. It does not prove end-to-end business flow, data isolation, resiliency, security, or cloud account access.
 6. Finance still has cross-domain callers: `finance_approvals.py` writes PO and invoice collections and imports invoice route functions; email and shortlist workflows also include domain handoff logic. Move these calls behind authenticated service APIs before revoking trainer-service database access.
 7. The extracted runtimes now have distinct image tags and deployment entries. Their Dockerfiles still package the broader core-api, trainer-service or intelligence-service source tree, and they still share business databases; code-module and data ownership remain coupled.
@@ -80,6 +83,7 @@ The following is the intended ownership map. Some domains already have separate 
 6. **Enforce ownership:** give each domain a database/schema owner. Replace cross-service collection reads/writes with APIs or events, then migrate the collections and credentials.
 7. **Harden contracts and operations:** add OpenAPI compatibility checks, idempotency, timeouts/retries, dead-letter handling, per-service SLO dashboards, trace propagation, security checks and restore drills.
 8. **Prove the whole path:** run end-to-end flows through gateway, auth, service APIs, persistent storage, workers, notifications and browser-visible results. Report failures and unavailable integrations explicitly.
+9. **Adopt the orchestrator contract:** migrate each specialist worker to claim, execute and complete leased workflow steps; add authenticated approval callers and domain-specific task adapters before using the service as the sole workflow controller.
 
 ## Deployment and verification notes
 

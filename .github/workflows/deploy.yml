@@ -89,6 +89,7 @@ jobs:
           - assessment-runner
           - kubernetes-verifier
           - cloud-verifier
+          - workflow-orchestrator-service
           - intelligence-service
           - document-service
           - scheduler-service
@@ -236,6 +237,9 @@ jobs:
             context: .
           - image: cloud-verifier
             dockerfile: microservices/services/cloud-verifier/Dockerfile
+            context: .
+          - image: workflow-orchestrator-service
+            dockerfile: microservices/services/workflow-orchestrator-service/Dockerfile
             context: .
           - image: intelligence-service
             dockerfile: microservices/services/intelligence-service/Dockerfile

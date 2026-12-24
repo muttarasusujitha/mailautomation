@@ -43,37 +43,41 @@ function MeetLogo() {
   return <svg viewBox="0 0 40 40" aria-hidden="true" className="h-7 w-7"><path fill="#00832D" d="M25 12.5 31 8c1-.8 2.5-.1 2.5 1.2v21.6c0 1.3-1.5 2-2.5 1.2l-6-4.5z"/><path fill="#0066DA" d="M7 11h13l5 5v8l-5 5H7a3 3 0 0 1-3-3V14a3 3 0 0 1 3-3Z"/><path fill="#2684FC" d="M4 15a4 4 0 0 1 4-4h5v10H4z"/><path fill="#00AC47" d="M13 22h12v4l-5 5h-7z"/><path fill="#FFBA00" d="M13 7h7l5 5-5 5h-7z"/><path fill="#EA4335" d="M7 11 13 5h7v6z"/></svg>
 }
 
+function GmailLogo() {
+  return <svg viewBox="0 0 40 40" aria-hidden="true" className="h-7 w-7"><path d="M5 30V11a2 2 0 0 1 3.2-1.6L20 18l11.8-8.6A2 2 0 0 1 35 11v19h-6V17l-9 6.5L11 17v13z" fill="#EA4335"/><path d="M5 14v16h6V17z" fill="#4285F4"/><path d="M29 17v13h6V14z" fill="#34A853"/><path d="M5 11v4l15 11 15-11v-4a2 2 0 0 0-3.2-1.6L20 18 8.2 9.4A2 2 0 0 0 5 11" fill="#FBBC04"/></svg>
+}
+
 function PhonePeLogo() {
-  return <svg viewBox="0 0 40 40" aria-hidden="true" className="h-7 w-7"><circle cx="20" cy="20" r="19" fill="#5F259F"/><text x="20" y="26" textAnchor="middle" fill="white" fontFamily="Arial,sans-serif" fontSize="17" fontWeight="700">पे</text></svg>
+  return <svg viewBox="0 0 40 40" aria-hidden="true" className="h-7 w-7"><circle cx="20" cy="20" r="19" fill="#5F259F"/><text x="20" y="27" textAnchor="middle" fill="white" fontFamily="Arial,sans-serif" fontSize="22" fontWeight="700">&#8377;</text></svg>
 }
 
 const networkNodes = [
-  { key: 'request', x: 13, y: 15, icon: Mail, title: 'Client request', detail: 'Email intake' },
-  { key: 'resume', x: 42, y: 11, icon: FileCheck2, title: 'Resume parsing', detail: 'Profile evidence' },
-  { key: 'linkedin', x: 81, y: 16, icon: LinkedInLogo, title: 'LinkedIn search', detail: 'Trainer discovery' },
-  { key: 'matching', x: 88, y: 42, icon: UsersRound, title: 'Match & shortlist', detail: 'Staff review' },
-  { key: 'outreach', x: 83, y: 73, icon: WhatsAppLogo, title: 'WhatsApp group', detail: 'Trainer + client' },
-  { key: 'interview', x: 58, y: 89, icon: MeetLogo, title: 'Google Meet', detail: 'Calendar + reminders' },
-  { key: 'travel', x: 25, y: 86, icon: Plane, title: 'Travel logistics', detail: 'Ticket itinerary' },
-  { key: 'learning', x: 12, y: 62, icon: BookOpenCheck, title: 'LMS assessment', detail: 'Materials · grading' },
-  { key: 'finance', x: 15, y: 39, icon: PhonePeLogo, title: 'PO & invoice', detail: 'Payment tracking' },
+  { key: 'request', x: 12, y: 17, icon: GmailLogo, title: 'Client request', detail: 'Email intake' },
+  { key: 'resume', x: 39, y: 9, icon: FileCheck2, title: 'Resume evidence', detail: 'Profile parsing' },
+  { key: 'linkedin', x: 80, y: 16, icon: LinkedInLogo, title: 'LinkedIn search', detail: 'Client + trainer leads' },
+  { key: 'matching', x: 88, y: 44, icon: UsersRound, title: 'Match & shortlist', detail: 'Staff review' },
+  { key: 'outreach', x: 79, y: 77, icon: WhatsAppLogo, title: 'WhatsApp group', detail: 'Trainer + client' },
+  { key: 'interview', x: 55, y: 91, icon: MeetLogo, title: 'Google Meet', detail: 'Calendar + reminders' },
+  { key: 'travel', x: 27, y: 83, icon: Plane, title: 'Travel logistics', detail: 'Ticket itinerary' },
+  { key: 'learning', x: 12, y: 62, icon: BookOpenCheck, title: 'LMS assessment', detail: 'Materials + grading' },
+  { key: 'finance', x: 15, y: 39, icon: PhonePeLogo, title: 'PO + invoice', detail: 'Finance tracking' },
 ]
 
 const networkEdges = [
-  'M104 102 C175 58 265 58 336 75',
-  'M336 75 C430 24 552 45 648 109',
-  'M648 109 C716 145 728 215 704 286',
-  'M704 286 C757 352 738 436 664 496',
-  'M664 496 C603 560 526 606 464 605',
-  'M464 605 C370 648 276 632 200 585',
-  'M200 585 C130 552 78 490 96 422',
-  'M96 422 C62 353 78 295 120 265',
-  'M120 265 C76 205 74 147 104 102',
-  'M400 340 C373 245 354 156 336 75',
-  'M400 340 C510 302 615 280 704 286',
-  'M400 340 C506 390 585 445 664 496',
-  'M400 340 C304 370 194 396 96 422',
-  'M400 340 C300 300 206 276 120 265',
+  'M120 116 C210 78 285 54 390 61',
+  'M390 61 C520 20 650 42 800 109',
+  'M520 347 C395 245 255 167 120 116',
+  'M520 347 C480 240 433 143 390 61',
+  'M800 109 C875 150 906 220 880 299',
+  'M520 347 C635 300 770 285 880 299',
+  'M880 299 C918 385 870 470 790 524',
+  'M520 347 C620 405 710 472 790 524',
+  'M520 347 C550 435 548 536 550 619',
+  'M550 619 C430 644 350 600 270 564',
+  'M270 564 C170 530 91 473 120 422',
+  'M120 422 C75 365 72 304 150 265',
+  'M520 347 C395 320 270 288 150 265',
+  'M520 347 C415 420 342 493 270 564',
 ].map((path, index) => ({ path, begin: `${-index * 0.42}s`, duration: `${4.8 + (index % 4) * 0.55}s` }))
 
 const teamTone = ['#2563EB', '#06B6D4', '#9333EA', '#0284C7']
@@ -104,22 +108,21 @@ function TeamNetwork() {
 }
 
 function AgentNetwork() {
-  return <div className="relative mx-auto w-full max-w-xl" aria-label="Animated TrainerSync workflow graph">
-    <style>{`.solutions-network-grid{background-image:linear-gradient(rgba(37,99,235,.045) 1px,transparent 1px),linear-gradient(90deg,rgba(37,99,235,.045) 1px,transparent 1px);background-size:36px 36px}.solutions-node{animation:solutionsNodeGlow 4s ease-in-out infinite}@keyframes solutionsNodeGlow{0%,100%{filter:drop-shadow(0 0 0 rgba(56,189,248,0))}50%{filter:drop-shadow(0 0 9px rgba(56,189,248,.32))}}@media(prefers-reduced-motion:reduce){.solutions-node{animation:none!important}.solutions-motion{display:none}}`}</style>
-    <div className="solutions-network-grid relative aspect-[1.17/1] min-h-[390px] overflow-hidden sm:min-h-[470px]">
-      <svg className="absolute inset-0 h-full w-full" viewBox="0 0 800 680" preserveAspectRatio="none" aria-hidden="true">
-        <g fill="none" strokeWidth="6" strokeLinecap="round" strokeLinejoin="round" opacity=".9">
+  return <div className="relative mx-auto w-full max-w-[610px]" aria-label="TrainerSync connected workflow map">
+    <style>{`.solutions-network-grid{background-image:linear-gradient(rgba(37,99,235,.035) 1px,transparent 1px),linear-gradient(90deg,rgba(37,99,235,.035) 1px,transparent 1px);background-size:42px 42px}.solutions-node{animation:solutionsNodeGlow 4.5s ease-in-out infinite}@keyframes solutionsNodeGlow{0%,100%{filter:drop-shadow(0 2px 3px rgba(37,99,235,.08))}50%{filter:drop-shadow(0 5px 12px rgba(37,99,235,.2))}}@media(prefers-reduced-motion:reduce){.solutions-node{animation:none!important}.solutions-motion{display:none}}`}</style>
+    <div className="solutions-network-grid relative aspect-[1.34/1] min-h-[420px] overflow-hidden sm:min-h-[480px]">
+      <svg className="pointer-events-none absolute inset-0 h-full w-full" viewBox="0 0 1000 680" preserveAspectRatio="none" aria-hidden="true">
+        <g fill="none" strokeWidth="6" strokeLinecap="round" strokeLinejoin="round" opacity=".94">
           {networkEdges.map(({ path, begin, duration }, index) => <g key={`edge-${index}`}><path d={path} stroke="#2563EB" /><circle className="solutions-motion" r="5.5" fill="#60A5FA"><animateMotion path={path} begin={begin} dur={duration} repeatCount="indefinite" /></circle></g>)}
         </g>
-        <circle cx="400" cy="340" r="32" fill="#DBEAFE" opacity=".75" /><circle cx="400" cy="340" r="13" fill="#2563EB" />
       </svg>
-      {networkNodes.map(({ key, x, y, icon: Icon, title, detail }, index) => <div key={key} className="solutions-node absolute -translate-x-1/2 -translate-y-1/2" style={{ left: `${x}%`, top: `${y}%`, animationDelay: `${index * 260}ms` }}>
-        <span className="mx-auto flex h-10 w-10 items-center justify-center rounded-full border-[3px] border-blue-600 bg-white shadow-[0_8px_22px_rgba(37,99,235,.14)] sm:h-12 sm:w-12"><Icon size={21} className="text-blue-700" /></span>
-        <div className="mt-1 w-[92px] text-center sm:w-[126px]"><p className="text-[9px] font-extrabold leading-3 text-slate-900 sm:text-[11px] sm:leading-4">{title}</p><p className="mt-0.5 text-[8px] leading-3 text-slate-500 sm:text-[9px]">{detail}</p></div>
+      {networkNodes.map(({ key, x, y, icon: Icon, title, detail }, index) => <div key={key} className="solutions-node absolute z-10 -translate-x-1/2 -translate-y-1/2" style={{ left: `${x}%`, top: `${y}%`, animationDelay: `${index * 260}ms` }}>
+        <span className="mx-auto flex h-11 w-11 items-center justify-center rounded-[13px] border-2 border-blue-600 bg-white shadow-[0_5px_16px_rgba(37,99,235,.13)] sm:h-[52px] sm:w-[52px]"><Icon size={25} className="text-blue-700" /></span>
+        <div className="mt-1 w-[112px] text-center sm:w-[142px]"><p className="text-[10px] font-extrabold leading-4 text-slate-950 sm:text-xs">{title}</p><p className="text-[9px] leading-3 text-slate-500 sm:text-[10px]">{detail}</p></div>
       </div>)}
-      <div className="absolute left-1/2 top-1/2 z-10 flex -translate-x-1/2 -translate-y-1/2 flex-col items-center">
-        <span className="flex h-12 w-12 items-center justify-center rounded-full border-[3px] border-blue-600 bg-white text-blue-700 shadow-[0_10px_30px_rgba(37,99,235,.2)] sm:h-14 sm:w-14"><Workflow size={24} /></span>
-        <span className="mt-1.5 whitespace-nowrap text-[8px] font-extrabold tracking-wide text-blue-800 sm:text-[9px]">WORKFLOW ORCHESTRATOR</span>
+      <div className="absolute left-[52%] top-[51%] z-20 flex -translate-x-1/2 -translate-y-1/2 flex-col items-center">
+        <span className="flex h-[54px] w-[54px] items-center justify-center rounded-[15px] border-[3px] border-blue-700 bg-blue-600 text-white shadow-[0_10px_28px_rgba(37,99,235,.3)] sm:h-[62px] sm:w-[62px]"><Workflow size={27} /></span>
+        <span className="mt-1 whitespace-nowrap bg-white/95 px-2 py-0.5 text-[8px] font-extrabold tracking-wide text-blue-800 sm:text-[9px]">WORKFLOW ORCHESTRATOR</span>
       </div>
     </div>
   </div>
