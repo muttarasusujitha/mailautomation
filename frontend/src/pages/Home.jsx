@@ -264,7 +264,7 @@ const CSS = `
   .hero-scene { position:relative; width:100%; height:clamp(620px,74vh,780px); min-height:clamp(620px,74vh,780px); perspective:1500px; isolation:isolate; overflow:visible; }
   .hero-person { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; object-position:61% center; border-radius:34px; box-shadow:0 30px 75px rgba(30,64,175,.2); }
   .hero-scene::after { content:''; position:absolute; inset:0; z-index:1; border-radius:34px; pointer-events:none; background:linear-gradient(90deg,rgba(245,249,255,.94) 0%,rgba(245,249,255,.44) 38%,rgba(37,99,235,.04) 76%),linear-gradient(0deg,rgba(29,78,216,.13),transparent 45%); }
-  .hero-image-panel { --hero-preview-scale:.52; position:absolute; z-index:2; left:3%; top:49%; width:92%; height:72%; min-height:0; padding:17px 19px; border:2px solid rgba(255,255,255,.96); border-radius:25px; background:rgba(255,255,255,.98); box-shadow:0 24px 58px rgba(30,64,175,.2),0 0 0 1px rgba(37,99,235,.13),inset 0 1px 0 #fff; backdrop-filter:blur(8px); transform-origin:top left; transform-style:preserve-3d; animation:dashboardDrift 8s ease-in-out infinite; }
+  .hero-image-panel { --hero-preview-scale:.44; position:absolute; z-index:2; left:3%; top:49%; width:92%; height:72%; min-height:0; padding:17px 19px; border:2px solid rgba(255,255,255,.96); border-radius:25px; background:rgba(255,255,255,.98); box-shadow:0 24px 58px rgba(30,64,175,.2),0 0 0 1px rgba(37,99,235,.13),inset 0 1px 0 #fff; backdrop-filter:blur(8px); transform-origin:top left; transform-style:preserve-3d; animation:dashboardDrift 8s ease-in-out infinite; }
   .hero-floating-match { position:absolute; z-index:4; left:2%; right:auto; top:4%; display:grid; gap:5px; width:204px; padding:15px 16px; border:1px solid rgba(255,255,255,.98); border-radius:18px; color:#16233A; background:rgba(255,255,255,.98); box-shadow:0 14px 34px rgba(30,64,175,.16); backdrop-filter:blur(8px); transform:translateZ(82px) rotateY(-4deg); animation:floatUp 5.2s ease-in-out infinite; }
   .hero-floating-match-label { display:flex; align-items:center; gap:7px; color:#2563EB; font-size:9px; font-weight:800; text-transform:uppercase; letter-spacing:.07em; }
   .hero-floating-match strong { font-size:13px; line-height:1.3; }
@@ -1332,7 +1332,7 @@ const CSS = `
     .hero-grid { grid-template-columns: 1fr; }
     .hero-image-panel { min-height: 0; }
     .hero-scene { height: 620px; min-height: 620px; }
-    .hero-image-panel { --hero-preview-scale:.68; left:4%; top:38%; width:92%; height:60%; }
+    .hero-image-panel { --hero-preview-scale:.58; left:4%; top:38%; width:92%; height:60%; }
     .workflow-grid { min-width: 1120px; gap: 30px; padding-inline: 24px; }
     .workflow-card { padding-inline: 11px; }
     .workflow-step-state { padding-inline: 9px; font-size: 10px; }
@@ -1345,7 +1345,7 @@ const CSS = `
     .hero-scene { height: 760px; min-height: 760px; margin-inline: 12px; }
     .hero-person { object-position:62% center; border-radius:26px; }
     .hero-scene::after { border-radius:26px; }
-    .hero-image-panel { --hero-preview-scale:.72; left:5%; top:34%; width:90%; height:62%; min-height:0; padding:14px; border-radius:22px; animation:none; transform:scale(var(--hero-preview-scale)); transform-origin:top left; }
+    .hero-image-panel { --hero-preview-scale:.62; left:5%; top:34%; width:90%; height:62%; min-height:0; padding:14px; border-radius:22px; animation:none; transform:scale(var(--hero-preview-scale)); transform-origin:top left; }
     .hero-floating-match { left:2%; right:auto; top:3%; width:190px; }
     .preview-body { flex: initial; grid-template-rows: none; align-content: initial; padding: 13px; }
     .preview-lower-grid { grid-template-columns: 1fr; min-height: auto; }
@@ -1366,7 +1366,7 @@ const CSS = `
     .cols-mobile-2 { grid-template-columns: 1fr !important; }
     .hero-main { padding-inline: 16px; }
     .hero-scene { height: 800px; min-height: 800px; margin-inline: 0; }
-    .hero-image-panel { --hero-preview-scale:.72; left:5%; top:35%; width:90%; height:60%; min-height:0; padding:12px; border-width:2px; border-radius:18px; }
+    .hero-image-panel { --hero-preview-scale:.62; left:5%; top:35%; width:90%; height:60%; min-height:0; padding:12px; border-width:2px; border-radius:18px; }
     .hero-floating-match { left:2%; right:auto; top:3%; }
     .hero-floating-match { width:168px; padding:12px; }
     .preview-search { width:38%; gap:5px; font-size:7px; }
