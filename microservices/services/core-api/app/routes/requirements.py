@@ -1,10 +1,11 @@
 import re
+import hmac
 import uuid
 import logging
 import httpx
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, HTTPException, Depends, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from motor.motor_asyncio import AsyncIOMotorDatabase
 from bson import ObjectId
 from datetime import datetime
@@ -18,6 +19,7 @@ from shared.trainer_availability import (
     training_date_keys,
 )
 from app.config import get_settings
+from app.clients.finance import purchase_order_for_requirement, update_purchase_order
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -25,6 +27,81 @@ logger = logging.getLogger(__name__)
 
 EXCLUDED_TRAINER_STATUSES = {"interested", "confirmed", "declined"}
 PIPELINE_VERSION = "trainer-match-microservice-v1"
+
+
+@router.get("/internal/by-id/{requirement_id}")
+async def internal_requirement_by_id(
+    requirement_id: str,
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    settings = get_settings()
+    if not settings.INTERNAL_SERVICE_TOKEN or not x_internal_service_token or not hmac.compare_digest(
+        settings.INTERNAL_SERVICE_TOKEN, x_internal_service_token
+    ):
+        raise HTTPException(401, "Valid internal service token required")
+    document = await db.requirements.find_one(_requirement_query(requirement_id), {"_id": 0})
+    return {"requirement": document or {}}
+
+
+@router.patch("/internal/by-id/{requirement_id}/finance-status")
+async def internal_update_requirement_finance_status(
+    requirement_id: str,
+    updates: Dict[str, Any],
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    settings = get_settings()
+    if not settings.INTERNAL_SERVICE_TOKEN or not x_internal_service_token or not hmac.compare_digest(
+        settings.INTERNAL_SERVICE_TOKEN, x_internal_service_token
+    ):
+        raise HTTPException(401, "Valid internal service token required")
+    allowed = {
+        "invoice_status", "invoice_id", "invoice_number", "client_po_status", "po_id",
+        "lab_invoice_status", "trainer_po_approval_status", "trainer_po_id", "updated_at",
+    }
+    if not updates or set(updates) - allowed:
+        raise HTTPException(422, "Requirement finance update contains unsupported fields")
+    updates = dict(updates)
+    updates["updated_at"] = datetime.utcnow()
+    result = await db.requirements.update_one(_requirement_query(requirement_id), {"$set": updates})
+    if not result.matched_count:
+        raise HTTPException(404, "Requirement not found")
+    return {"updated": True, "requirement_id": requirement_id}
+
+
+@router.patch("/internal/by-id/{requirement_id}/whatsapp-group")
+async def internal_update_requirement_whatsapp_group(
+    requirement_id: str,
+    payload: Dict[str, Any],
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    settings = get_settings()
+    if not settings.INTERNAL_SERVICE_TOKEN or not x_internal_service_token or not hmac.compare_digest(
+        settings.INTERNAL_SERVICE_TOKEN, x_internal_service_token
+    ):
+        raise HTTPException(401, "Valid internal service token required")
+    scope = payload.get("scope")
+    if scope not in {"offline_logistics", "training"} or set(payload) - {"scope", "status", "group_id", "invite_link"}:
+        raise HTTPException(422, "WhatsApp group update contains unsupported fields")
+    prefix = "offline_logistics.whatsapp_group" if scope == "offline_logistics" else "whatsapp_training_group"
+    updates = {f"{prefix}_status" if scope == "offline_logistics" else f"{prefix}.status": payload.get("status", "")}
+    if scope == "offline_logistics":
+        updates = {"offline_logistics.whatsapp_group_status": payload.get("status", "")}
+        if "invite_link" in payload:
+            updates["offline_logistics.whatsapp_group_invite_link"] = payload["invite_link"]
+    else:
+        if "group_id" in payload:
+            updates["whatsapp_training_group.group_id"] = payload["group_id"]
+        if "invite_link" in payload:
+            updates["whatsapp_training_group.invite_link"] = payload["invite_link"]
+        updates["whatsapp_training_group.updated_at"] = datetime.utcnow()
+    updates["updated_at"] = datetime.utcnow()
+    result = await db.requirements.update_one(_requirement_query(requirement_id), {"$set": updates})
+    if not result.matched_count:
+        raise HTTPException(404, "Requirement not found")
+    return {"updated": True, "requirement_id": requirement_id}
 
 
 def _public_doc(doc: Optional[dict]) -> Optional[dict]:
@@ -1902,7 +1979,7 @@ async def generate_invoice_from_requirement_po(
     settings = get_settings()
 
     # Find linked PO
-    po = await db["purchase_orders"].find_one({"requirement_id": req_id, "po_id": {"$not": {"$regex": "^TPO-"}}}, {"_id": 0})
+    po = await purchase_order_for_requirement(req_id)
     if not po:
         trainer_id = payload.trainer_id or doc.get("selected_trainer_id") or f"MANUAL-{req_id}"
 
@@ -2005,9 +2082,8 @@ async def generate_invoice_from_requirement_po(
         "bank_ifsc": payload.bank_ifsc or po.get("bank_ifsc", ""),
         "place_of_supply": payload.place_of_supply or po.get("place_of_supply", ""),
         "signatory_name": payload.signatory_name or po.get("signatory_name", ""),
-        "updated_at": datetime.utcnow(),
     }
-    await db["purchase_orders"].update_one({"po_id": po_id}, {"$set": po_update})
+    await update_purchase_order(po_id, po_update)
     try:
         async with _httpx.AsyncClient(timeout=30) as client:
             r = await client.post(

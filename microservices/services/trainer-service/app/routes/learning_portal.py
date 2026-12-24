@@ -3,6 +3,7 @@ import asyncio
 import ast
 import base64
 import hmac
+import hmac
 import os
 import secrets
 import hashlib
@@ -25,10 +26,12 @@ from motor.motor_asyncio import AsyncIOMotorGridFSBucket
 from pymongo import ReturnDocument
 
 from app.clients.auth import get_user as get_auth_user
+from app.config import get_settings
 from shared.database.service import get_db
 from app.project_capstone_profile import PROFILE_ID as PROJECT_CAPSTONE_PROFILE_ID, REQUIRED_GATES, RUBRIC_CATEGORIES, build_validation_report, namespace_for
 
 router = APIRouter()
+settings = get_settings()
 MAX_ASSESSMENT_UPLOAD_BYTES = 20 * 1024 * 1024
 MAX_ARCHIVE_TEXT_BYTES = 8 * 1024 * 1024
 MAX_REPORT_UPLOAD_BYTES = 20 * 1024 * 1024
@@ -3002,5 +3005,154 @@ async def download_assessment_file(submission_id: str, x_authenticated_user_id: 
         raise HTTPException(404, 'Uploaded assessment file is unavailable') from exc
     filename = submission.get('uploaded_file_name') or 'assessment-submission'
     content_type = submission.get('uploaded_file_content_type') or mimetypes.guess_type(filename)[0] or 'application/octet-stream'
+    return Response(content=content, media_type=content_type,
+        headers={'Content-Disposition': f"attachment; filename*=UTF-8''{quote(filename)}"})
+
+
+def _require_learning_internal_token(token: str | None) -> None:
+    expected = settings.INTERNAL_SERVICE_TOKEN
+    if not expected or not token or not hmac.compare_digest(token, expected):
+        raise HTTPException(401, 'Valid internal service token required')
+
+
+@router.get('/internal/client-portal/{client_user_id}')
+async def internal_client_learning_records(
+    client_user_id: str,
+    x_internal_service_token: str | None = Header(default=None, alias='X-Internal-Service-Token'),
+    db=Depends(get_db),
+):
+    """Client-safe LMS view for the authenticated core-api boundary."""
+    _require_learning_internal_token(x_internal_service_token)
+    cursor = db['learning_courses'].find(
+        {'client_portal_user_id': client_user_id}, {'_id': 0},
+    ).sort('updated_at', -1).limit(200)
+    courses = [course async for course in cursor]
+    if not courses:
+        return {'courses': []}
+    course_ids = [course['course_id'] for course in courses]
+    learners_cursor = db['learning_learners'].find(
+        {'course_id': {'$in': course_ids}},
+        {'_id': 0, 'access_token_hash': 0, 'trainer_user_id': 0, 'cloud_access': 0},
+    ).sort('name', 1)
+    assessments_cursor = db['learning_assessments'].find(
+        {'course_id': {'$in': course_ids}}, {'_id': 0, 'trainer_user_id': 0},
+    ).sort('created_at', 1)
+    submissions_cursor = db['learning_submissions'].find(
+        {'course_id': {'$in': course_ids}},
+        {'_id': 0, 'trainer_user_id': 0, 'uploaded_file_id': 0, 'submission_text': 0},
+    ).sort('submitted_at', -1).limit(5000)
+    documents_cursor = db['learning_documents'].find(
+        {'course_id': {'$in': course_ids}, 'category': {'$ne': 'internal_assessment_import'}},
+        {'_id': 0, 'gridfs_id': 0, 'trainer_user_id': 0, 'uploaded_by': 0},
+    ).sort('created_at', -1).limit(2000)
+    status_cursor = db['learning_assessment_status'].find(
+        {'course_id': {'$in': course_ids}}, {'_id': 0, 'imported_by': 0},
+    ).limit(5000)
+    learners = [item async for item in learners_cursor]
+    assessments = [item async for item in assessments_cursor]
+    submissions = [item async for item in submissions_cursor]
+    documents = [item async for item in documents_cursor]
+    attempt_statuses = [item async for item in status_cursor]
+    for assessment in assessments:
+        assessment['questions'] = [
+            {key: value for key, value in question.items()
+             if key not in {'correct_index', 'rubric', 'reference_answer'}}
+            for question in assessment.get('questions', [])
+        ]
+    assessment_titles = {item['assessment_id']: item.get('title', 'Assessment') for item in assessments}
+    for attempt in submissions:
+        attempt['assessment_title'] = assessment_titles.get(attempt.get('assessment_id'), 'Assessment')
+        attempt['uploaded_file_name'] = attempt.get('uploaded_file_name', '')
+        for field in ('imported_score', 'imported_max_score', 'imported_question_scores'):
+            attempt.pop(field, None)
+        attempt['history'] = [{'event': item.get('event'), 'at': item.get('at')} for item in attempt.get('history', [])]
+        for answer in attempt.get('answers', []):
+            for field in ('ai_suggested_points', 'ai_evidence', 'ai_confidence', 'imported_points'):
+                answer.pop(field, None)
+            if attempt.get('grading_status') != 'graded':
+                answer['points_awarded'] = None
+                answer.pop('trainer_feedback', None)
+            else:
+                answer.pop('auto_correct', None)
+        if attempt.get('grading_status') != 'graded':
+            attempt['score'] = None
+    grouped = {'learners': {}, 'assessments': {}, 'submissions': {}, 'documents': {}, 'assessment_statuses': {}}
+    for key, items in (
+        ('learners', learners), ('assessments', assessments), ('submissions', submissions),
+        ('documents', documents), ('assessment_statuses', attempt_statuses),
+    ):
+        for item in items:
+            grouped[key].setdefault(item['course_id'], []).append(item)
+    result = []
+    for course in courses:
+        for field in ('trainer_user_id', 'client_portal_user_id', 'client_email'):
+            course.pop(field, None)
+        result.append({**course, **{
+            key: grouped[key].get(course['course_id'], [])
+            for key in grouped
+        }})
+    return {'courses': result}
+
+
+@router.get('/internal/client-portal/{client_user_id}/submissions/{submission_id}/file')
+async def internal_client_assessment_file(
+    client_user_id: str,
+    submission_id: str,
+    x_internal_service_token: str | None = Header(default=None, alias='X-Internal-Service-Token'),
+    db=Depends(get_db),
+):
+    _require_learning_internal_token(x_internal_service_token)
+    submission = await db['learning_submissions'].find_one(
+        {'submission_id': submission_id, 'grading_status': 'graded'},
+        {'_id': 0, 'course_id': 1, 'uploaded_file_id': 1, 'uploaded_file_name': 1,
+         'uploaded_file_content_type': 1},
+    )
+    if not submission or not submission.get('uploaded_file_id'):
+        raise HTTPException(404, 'Finalized assessment file not found')
+    course = await db['learning_courses'].find_one(
+        {'course_id': submission['course_id'], 'client_portal_user_id': client_user_id},
+        {'_id': 0, 'course_id': 1},
+    )
+    if not course:
+        raise HTTPException(404, 'Assessment record not found')
+    try:
+        bucket = AsyncIOMotorGridFSBucket(db, bucket_name='learning_assessment_files')
+        stream = await bucket.open_download_stream(ObjectId(submission['uploaded_file_id']))
+        content = await stream.read()
+    except Exception as exc:
+        raise HTTPException(404, 'Assessment file is unavailable') from exc
+    filename = submission.get('uploaded_file_name') or 'assessment-submission'
+    content_type = submission.get('uploaded_file_content_type') or mimetypes.guess_type(filename)[0] or 'application/octet-stream'
+    return Response(content=content, media_type=content_type,
+        headers={'Content-Disposition': f"attachment; filename*=UTF-8''{quote(filename)}"})
+
+
+@router.get('/internal/client-portal/{client_user_id}/documents/{document_id}/file')
+async def internal_client_course_document(
+    client_user_id: str,
+    document_id: str,
+    x_internal_service_token: str | None = Header(default=None, alias='X-Internal-Service-Token'),
+    db=Depends(get_db),
+):
+    _require_learning_internal_token(x_internal_service_token)
+    document = await db['learning_documents'].find_one(
+        {'document_id': document_id, 'category': {'$ne': 'internal_assessment_import'}}, {'_id': 0},
+    )
+    if not document:
+        raise HTTPException(404, 'Course document not found')
+    course = await db['learning_courses'].find_one(
+        {'course_id': document['course_id'], 'client_portal_user_id': client_user_id},
+        {'_id': 0, 'course_id': 1},
+    )
+    if not course:
+        raise HTTPException(404, 'Course document not found')
+    try:
+        bucket = AsyncIOMotorGridFSBucket(db, bucket_name='learning_course_documents')
+        stream = await bucket.open_download_stream(ObjectId(document['gridfs_id']))
+        content = await stream.read()
+    except Exception as exc:
+        raise HTTPException(404, 'Course document is unavailable') from exc
+    filename = document.get('filename') or 'course-document'
+    content_type = document.get('content_type') or mimetypes.guess_type(filename)[0] or 'application/octet-stream'
     return Response(content=content, media_type=content_type,
         headers={'Content-Disposition': f"attachment; filename*=UTF-8''{quote(filename)}"})

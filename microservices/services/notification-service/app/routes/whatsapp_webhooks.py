@@ -10,6 +10,7 @@ from motor.motor_asyncio import AsyncIOMotorDatabase
 
 from shared.database.service import get_db
 from app.config import get_settings
+from app.clients.requirements import update_whatsapp_group
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -232,9 +233,9 @@ async def meta_webhook_receive(request: Request, db: AsyncIOMotorDatabase = Depe
                                     update["whatsapp_group_error"] = str(group["errors"])[:500]
                                 await db["offline_coordination_tasks"].update_one({"_id": task.get("task_id")}, {"$set": update})
                                 if invite_link:
-                                    await db["requirements"].update_one(
-                                        {"requirement_id": task.get("requirement_id")},
-                                        {"$set": {"offline_logistics.whatsapp_group_invite_link": invite_link, "offline_logistics.whatsapp_group_status": "invite_link_ready", "updated_at": datetime.utcnow()}},
+                                    await update_whatsapp_group(
+                                        task.get("requirement_id"), scope="offline_logistics",
+                                        status="invite_link_ready", invite_link=invite_link,
                                     )
                         selection_query = {"$or": [q for q in (
                             {"whatsapp_group_id": group_id} if group_id else None,
@@ -256,14 +257,9 @@ async def meta_webhook_receive(request: Request, db: AsyncIOMotorDatabase = Depe
                                         "updated_at": datetime.utcnow(),
                                     }},
                                 )
-                                await db["requirements"].update_one(
-                                    {"requirement_id": selection_task.get("requirement_id")},
-                                    {"$set": {
-                                        "whatsapp_training_group.group_id": group_id,
-                                        "whatsapp_training_group.invite_link": invite_link,
-                                        "whatsapp_training_group.status": status,
-                                        "whatsapp_training_group.updated_at": datetime.utcnow(),
-                                    }},
+                                await update_whatsapp_group(
+                                    selection_task.get("requirement_id"), scope="training", status=status,
+                                    group_id=group_id, invite_link=invite_link,
                                 )
                                 if created and group_id:
                                     await _send_trainer_selection_group_invites(db, selection_task, group_id)

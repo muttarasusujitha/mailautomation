@@ -1,5 +1,6 @@
 """A small state machine; it never lets an LLM choose tools or bypass approvals."""
 from datetime import datetime, timezone
+import asyncio
 import hmac
 import re
 import secrets
@@ -7,6 +8,7 @@ import uuid
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
+import httpx
 from motor.motor_asyncio import AsyncIOMotorDatabase
 from pydantic import BaseModel, Field, field_validator
 from pymongo import ReturnDocument
@@ -17,6 +19,7 @@ from shared.database.service import get_db
 
 router = APIRouter()
 settings = get_settings()
+AGENT_HTTP_TIMEOUT = httpx.Timeout(100.0, connect=10.0)
 
 AGENT_ROLES = {
     "client_requirement_agent",
@@ -175,6 +178,12 @@ class ReviewRequest(BaseModel):
     comment: str = Field(default="", max_length=2000)
 
 
+class AgentDispatchRequest(BaseModel):
+    orchestration_id: str = Field(pattern=r"^ORC-[A-F0-9]{12}$")
+    limit: int = Field(default=25, ge=1, le=100)
+    dry_run: bool = False
+
+
 def _public(workflow: dict[str, Any]) -> dict[str, Any]:
     workflow.pop("_id", None)
     for step in workflow.get("steps", []):
@@ -195,6 +204,125 @@ async def list_worker_roles():
             for role, task_types in ROLE_TASKS.items()
         ],
     }
+
+
+async def _dispatch_one(
+    client: httpx.AsyncClient,
+    role: str,
+    service_url: str,
+    request: AgentDispatchRequest,
+    headers: dict[str, str],
+) -> tuple[str, dict[str, Any] | None, str | None]:
+    url = f"{service_url.rstrip('/')}/api/v1/agent-orchestrator/agents/{role}/run"
+    try:
+        response = await client.post(
+            url,
+            params={
+                "limit": request.limit,
+                "dry_run": request.dry_run,
+                "orchestration_id": request.orchestration_id,
+            },
+            headers=headers,
+        )
+        response.raise_for_status()
+        result = response.json()
+        if not isinstance(result, dict) or result.get("orchestration_id") != request.orchestration_id:
+            return role, None, "worker_returned_mismatched_orchestration_id"
+        return role, result, None
+    except Exception as exc:
+        return role, None, f"{type(exc).__name__}: {str(exc)[:450]}"
+
+
+@router.post("/dispatch-agents", dependencies=[Depends(require_internal)])
+async def dispatch_agents(
+    payload: AgentDispatchRequest,
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    """Own the scheduled fan-out and persist its role-level execution record."""
+    now = utcnow()
+    run = {
+        "orchestration_id": payload.orchestration_id,
+        "run_type": "scheduled_agent_fanout",
+        "status": "running",
+        "dry_run": payload.dry_run,
+        "limit": payload.limit,
+        "roles_expected": list(settings.agent_workers),
+        "roles": {},
+        "created_at": now,
+        "updated_at": now,
+    }
+    try:
+        await db["orchestration_runs"].insert_one(run)
+    except DuplicateKeyError:
+        existing = await db["orchestration_runs"].find_one(
+            {"orchestration_id": payload.orchestration_id}, {"_id": 0}
+        )
+        if existing:
+            return {"success": True, "idempotent_replay": True, **existing}
+        raise HTTPException(409, "Orchestration ID is already in use")
+
+    if not settings.INTERNAL_SERVICE_TOKEN:
+        await db["orchestration_runs"].update_one(
+            {"orchestration_id": payload.orchestration_id},
+            {"$set": {"status": "failed", "error": "internal_token_not_configured", "updated_at": utcnow()}},
+        )
+        raise HTTPException(503, "Agent worker token is not configured")
+
+    headers = {"X-Internal-Service-Token": settings.INTERNAL_SERVICE_TOKEN}
+    async with httpx.AsyncClient(timeout=AGENT_HTTP_TIMEOUT) as client:
+        dispatched = await asyncio.gather(*(
+            _dispatch_one(client, role, url, payload, headers)
+            for role, url in settings.agent_workers.items()
+        ))
+
+    results = {role: result for role, result, error in dispatched if result is not None}
+    failures = {role: error for role, result, error in dispatched if error is not None}
+    totals = {
+        key: sum(int(result.get(key, 0) or 0) for result in results.values())
+        for key in (
+            "created", "previewed", "would_execute", "executed",
+            "execution_failed", "pending_payment_approval",
+        )
+    }
+    finished_at = utcnow()
+    status = "completed" if not failures else "partial_failure" if results else "failed"
+    run_result = {
+        "status": status,
+        "roles": {
+            role: {"status": "completed", "result": result}
+            for role, result in results.items()
+        } | {
+            role: {"status": "failed", "error": error}
+            for role, error in failures.items()
+        },
+        "roles_succeeded": len(results),
+        "roles_failed": len(failures),
+        "totals": totals,
+        "updated_at": finished_at,
+    }
+    await db["orchestration_runs"].update_one(
+        {"orchestration_id": payload.orchestration_id}, {"$set": run_result}
+    )
+    return {
+        "success": not failures,
+        "orchestration_id": payload.orchestration_id,
+        "dry_run": payload.dry_run,
+        "roles_run": len(results),
+        **totals,
+        "agents": results,
+        "failures": failures,
+    }
+
+
+@router.get("/runs", dependencies=[Depends(require_internal)])
+async def list_orchestration_runs(
+    status: str | None = Query(None, max_length=32),
+    limit: int = Query(50, ge=1, le=200),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    query = {"status": status} if status else {}
+    runs = await db["orchestration_runs"].find(query, {"_id": 0}).sort("created_at", -1).limit(limit).to_list(limit)
+    return {"success": True, "runs": runs, "count": len(runs)}
 
 
 @router.post("", dependencies=[Depends(require_internal)], status_code=201)

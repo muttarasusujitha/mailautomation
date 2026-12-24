@@ -14,7 +14,17 @@ from motor.motor_asyncio import AsyncIOMotorDatabase
 from pydantic import BaseModel
 
 from app.config import get_settings
-from app.routes.invoices import InvoiceSendRequest, LabInvoiceRequest, generate_lab_invoice, send_invoice
+from app.clients.finance import (
+    create_lab_invoice,
+    get_invoice,
+    get_invoice_by_finance,
+    get_purchase_order_by_finance,
+    send_invoice,
+    update_invoice,
+    update_purchase_order,
+    upsert_invoice,
+    upsert_purchase_order,
+)
 from app.travel_supplier import (
     TravelLiveBookingDisabled,
     TravelSupplierConfigurationError,
@@ -512,7 +522,7 @@ async def approve_and_send_trainer_po(finance_id: str, db: AsyncIOMotorDatabase 
         "items": [{"description": f"Training services for {approval.get('requirement_id')}", "quantity": 1, "rate": trainer_amount, "amount": trainer_amount}],
         "status": "draft", "created_at": now, "updated_at": now,
     }
-    await db["purchase_orders"].update_one({"po_id": po_id}, {"$set": po}, upsert=True)
+    await upsert_purchase_order(po)
     try:
         async with httpx.AsyncClient(timeout=60) as client:
             pdf = await client.post(f"{settings.DOCUMENT_SERVICE_URL.rstrip('/')}/api/v1/documents/pdf/purchase-order", json=jsonable_encoder(po))
@@ -531,7 +541,7 @@ async def approve_and_send_trainer_po(finance_id: str, db: AsyncIOMotorDatabase 
     except Exception as exc:
         await db["finance_approvals"].update_one({"finance_id": finance_id}, {"$set": {"status": "trainer_po_send_failed", "error": str(exc), "updated_at": datetime.utcnow()}})
         raise HTTPException(502, f"Trainer PO created but could not be sent: {exc}")
-    await db["purchase_orders"].update_one({"po_id": po_id}, {"$set": {"status": "sent", "sent_to": approval.get("trainer_email"), "sent_at": datetime.utcnow()}})
+    await update_purchase_order(po_id, {"status": "sent", "sent_to": approval.get("trainer_email"), "sent_at": datetime.utcnow()})
     await db["finance_approvals"].update_one({"finance_id": finance_id}, {"$set": {"status": "trainer_po_sent", "po_id": po_id, "total_amount": trainer_amount, "commercial_breakdown": commercials, "reviewed_at": datetime.utcnow(), "updated_at": datetime.utcnow()}})
     await db["requirements"].update_one({"requirement_id": approval.get("requirement_id")}, {"$set": {"trainer_po_approval_status": "sent", "trainer_po_id": po_id, "updated_at": datetime.utcnow()}})
     await db["offline_coordination_tasks"].update_one(
@@ -652,22 +662,21 @@ async def _send_lab_invoice_for_po(db, finance_id: str, approval: Dict[str, Any]
         result = {"lab_invoice_status": "review_required", "lab_invoice_error": f"Training invoice amount {payload.total_amount:.2f} exceeds the training share {training_amount:.2f}; lab invoice not created to avoid billing the lab twice"}
     else:
         try:
-            created = await generate_lab_invoice(
-                requirement_id, LabInvoiceRequest(lab_amount=lab_amount, gst_rate=payload.gst_rate, due_date=payload.due_date), db,
+            created = await create_lab_invoice(
+                requirement_id, lab_amount=lab_amount, gst_rate=payload.gst_rate, due_date=payload.due_date,
             )
             lab_invoice = created["invoice"]
             lab_invoice_id = lab_invoice["invoice_id"]
             if _clean(lab_invoice.get("status")).lower() != "sent":
                 # Bill the lab share against the same PO and billing details as the training invoice.
-                await db["invoices"].update_one({"invoice_id": lab_invoice_id}, {"$set": {
+                await update_invoice(lab_invoice_id, {
                     "client_name": payload.client_name, "client_email": payload.client_email,
                     "client_billing_address": payload.billing_address, "client_address": payload.billing_address,
                     "client_po_number": payload.po_number, "client_po_date": payload.po_date,
                     "client_gstin": payload.gstin, "payment_terms": payload.payment_terms,
                     "source_finance_id": finance_id, "trainer_id": _clean(approval.get("trainer_id")),
-                    "updated_at": datetime.utcnow(),
-                }})
-            await send_invoice(lab_invoice_id, InvoiceSendRequest(to_email=payload.client_email), db)
+                })
+            await send_invoice(lab_invoice_id, payload.client_email)
             result = {"lab_invoice_status": "sent", "lab_invoice_id": lab_invoice_id, "lab_invoice_error": ""}
         except Exception as exc:
             logger.exception("Automatic lab invoice failed for finance item %s", finance_id)
@@ -712,14 +721,11 @@ async def _finance_document_ids(db, finance_id: str, approval: Dict[str, Any]):
     invoice_id = _clean(approval.get("invoice_id"))
     if not invoice_id:
         # The training invoice only; the PO's lab invoice has invoice_kind "lab".
-        existing = await db["invoices"].find_one(
-            {"source_finance_id": finance_id, "invoice_kind": {"$ne": "lab"}, "status": {"$ne": "superseded"}},
-            {"_id": 0, "invoice_id": 1, "po_id": 1},
-        ) or {}
+        existing = await get_invoice_by_finance(finance_id)
         invoice_id = _clean(existing.get("invoice_id"))
         po_id = po_id or _clean(existing.get("po_id"))
     if not po_id:
-        existing_po = await db["purchase_orders"].find_one({"source_finance_id": finance_id}, {"_id": 0, "po_id": 1}) or {}
+        existing_po = await get_purchase_order_by_finance(finance_id)
         po_id = _clean(existing_po.get("po_id"))
     return (po_id or f"PO-{uuid.uuid4().hex[:10].upper()}", invoice_id or f"INV-{uuid.uuid4().hex[:10].upper()}")
 
@@ -747,13 +753,13 @@ async def approve_and_send_invoice(finance_id: str, payload: FinanceApproveReque
     # idempotency key) and is emailed. The previous invoice, which may already
     # have reached the client, is kept and marked superseded, so the records
     # never show figures the client did not receive.
-    previous_invoice = await db["invoices"].find_one({"invoice_id": invoice_id}, {"_id": 0}) or {}
+    previous_invoice = await get_invoice(invoice_id)
     if previous_invoice and _invoice_terms_changed(previous_invoice, payload):
         superseded_id = invoice_id
         invoice_id = f"INV-{uuid.uuid4().hex[:10].upper()}"
-        await db["invoices"].update_one({"invoice_id": superseded_id}, {"$set": {
+        await update_invoice(superseded_id, {
             "status": "superseded", "superseded_by": invoice_id, "updated_at": now,
-        }})
+        })
     item = {"description": payload.description, "quantity": 1, "rate": payload.total_amount, "amount": payload.total_amount}
     gst_amount = round(payload.total_amount * payload.gst_rate / 100, 2)
     grand_total = round(payload.total_amount + gst_amount, 2)
@@ -766,9 +772,10 @@ async def approve_and_send_invoice(finance_id: str, payload: FinanceApproveReque
     po_created = po.pop("created_at")
     invoice_created = invoice.pop("created_at")
     # Keyed by ID: the lab invoice of the same PO also carries source_finance_id.
-    await db["purchase_orders"].update_one({"po_id": po_id}, {"$set": po, "$setOnInsert": {"created_at": po_created}}, upsert=True)
-    await db["invoices"].update_one({"invoice_id": invoice_id}, {"$set": invoice, "$setOnInsert": {"created_at": invoice_created}}, upsert=True)
-    po["created_at"], invoice["created_at"] = po_created, invoice_created
+    po["created_at"] = po_created
+    invoice["created_at"] = invoice_created
+    await upsert_purchase_order(po)
+    await upsert_invoice(invoice)
     doc_url, email_url = settings.DOCUMENT_SERVICE_URL.rstrip("/"), settings.EMAIL_SERVICE_URL.rstrip("/")
     try:
         async with httpx.AsyncClient(timeout=60) as client:
@@ -792,7 +799,7 @@ async def approve_and_send_invoice(finance_id: str, payload: FinanceApproveReque
             )
             # From here the client may receive this invoice even if the reply is
             # lost, so a retry with different figures must use a new invoice.
-            await db["invoices"].update_one({"invoice_id": invoice_id}, {"$set": {"send_attempted_at": datetime.utcnow()}})
+            await update_invoice(invoice_id, {"send_attempted_at": datetime.utcnow()})
             mail = await client.post(f"{email_url}/api/v1/email/send", json={
                 "to": payload.client_email,
                 "subject": f"Invoice {invoice_id} - Clahan Technologies",
@@ -818,7 +825,7 @@ async def approve_and_send_invoice(finance_id: str, payload: FinanceApproveReque
         await db["finance_approvals"].update_one({"finance_id": finance_id}, {"$set": {"status": "approved_invoice_send_failed", "error": str(exc), "po_id": po_id, "invoice_id": invoice_id, "updated_at": datetime.utcnow()}})
         raise HTTPException(502, f"Invoice created but email failed: {exc}")
     email_id = _clean((mail.json() or {}).get("email_id"))
-    await db["invoices"].update_one({"invoice_id": invoice_id}, {"$set": {"status": "sent", "sent_to": payload.client_email, "email_id": email_id, "sent_at": datetime.utcnow()}})
+    await update_invoice(invoice_id, {"status": "sent", "sent_to": payload.client_email, "email_id": email_id, "sent_at": datetime.utcnow()})
     await db["finance_approvals"].update_one({"finance_id": finance_id}, {"$set": {"status": "invoice_sent", "po_id": po_id, "invoice_id": invoice_id, "email_id": email_id, "sent_to": payload.client_email, "reviewed_at": datetime.utcnow(), "updated_at": datetime.utcnow()}})
     try:
         lab_result = await _send_lab_invoice_for_po(db, finance_id, approval, payload)

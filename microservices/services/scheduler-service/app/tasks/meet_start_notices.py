@@ -3,12 +3,19 @@ import hashlib
 import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any
+from uuid import uuid4
 
 import httpx
 
 from app.celery_app import celery_app
 from app.config import get_settings
-from app.database import get_db, run_async
+from app.database import run_async
+from app.clients.domain import (
+    claim_meet_start_notice,
+    complete_meet_start_notice,
+    due_meet_start_notices,
+    get_shortlist,
+)
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -143,23 +150,22 @@ def _due_notice_query(now: datetime) -> dict:
     }
 
 
-async def _reschedule_in_progress(db, log: dict) -> bool:
+async def _reschedule_in_progress(db_or_log, log: dict | None = None) -> bool:
     """True while the trainer's interview is being rescheduled.
 
     The inbox marks the shortlist entry (pipeline_status and
     reschedule_requested) and only retires the old mail4 log after the new
     booking succeeds, so the old log alone still looks due.
     """
+    if log is None:
+        log = db_or_log
     if log.get("reschedule_requested") is True:
         return True
     requirement_id = _clean(log.get("requirement_id"))
     trainer_id = _clean(log.get("trainer_id"))
     if not requirement_id or not trainer_id:
         return False
-    shortlist = await db["shortlists"].find_one(
-        {"requirement_id": requirement_id, "top_trainers.trainer_id": trainer_id},
-        {"_id": 0, "top_trainers.$": 1},
-    ) or {}
+    shortlist = await get_shortlist(requirement_id)
     trainer = next(
         (item for item in shortlist.get("top_trainers") or [] if _clean(item.get("trainer_id")) == trainer_id),
         {},
@@ -171,15 +177,13 @@ async def _reschedule_in_progress(db, log: dict) -> bool:
 
 
 async def _send_start_notices(*, dry_run: bool = False):
-    db = get_db()
     now = datetime.utcnow()
     # Beat runs every minute. Select ten-minute notices and bounded retries.
-    query = _due_notice_query(now)
 
     sent = failed = skipped = would_send = 0
     planned = []
-    cursor = db["email_logs"].find(query).limit(100)
-    async for log in cursor:
+    logs = await due_meet_start_notices(now=now, max_retries=MEET_START_NOTICE_MAX_RETRIES, limit=100)
+    for log in logs:
         email_id = _clean(log.get("email_id"))
         if not email_id:
             skipped += 1
@@ -189,7 +193,7 @@ async def _send_start_notices(*, dry_run: bool = False):
         interview_link = _clean(log.get("interview_link") or log.get("meet_link"))
         interview_date = _clean(log.get("interview_date") or log.get("date_time_text") or log.get("interview_at"))
         recipients = _notice_recipients(log)
-        if await _reschedule_in_progress(db, log):
+        if await _reschedule_in_progress(log):
             skipped += 1
             continue
         if dry_run:
@@ -200,34 +204,27 @@ async def _send_start_notices(*, dry_run: bool = False):
             planned.append({"email_id": email_id, "recipients": [item["email"] for item in recipients]})
             continue
 
-        claimed = await db["email_logs"].find_one_and_update(
-            {
-                "email_id": email_id,
-                "meet_start_notice_sent": {"$ne": True},
-                "$or": [
-                    {"meet_start_notice_claimed": {"$ne": True}},
-                    {"meet_start_notice_claimed_at": {"$lte": now - timedelta(minutes=MEET_START_NOTICE_STALE_CLAIM_MINUTES)}},
-                    {"meet_start_notice_claimed_at": {"$exists": False}},
-                ],
-            },
-            {"$set": {"meet_start_notice_claimed": True, "meet_start_notice_claimed_at": now}},
+        claim_id = str(uuid4())
+        claimed = await claim_meet_start_notice(
+            email_id=email_id,
+            interview_at=log["interview_at"],
+            now=now,
+            stale_before=now - timedelta(minutes=MEET_START_NOTICE_STALE_CLAIM_MINUTES),
+            claim_id=claim_id,
+            max_retries=MEET_START_NOTICE_MAX_RETRIES,
         )
         if not claimed:
             skipped += 1
             continue
 
         if not recipients or not interview_link:
-            await db["email_logs"].update_one(
-                {"email_id": email_id},
-                {
-                    "$set": {
-                        "meet_start_notice_sent": False,
-                        "meet_start_notice_error": "Missing recipient or meeting link",
-                        "meet_start_notice_retry_count": MEET_START_NOTICE_MAX_RETRIES,
-                        "updated_at": now,
-                    },
-                    "$unset": {"meet_start_notice_claimed": "", "meet_start_notice_claimed_at": ""},
-                },
+            await complete_meet_start_notice(
+                email_id=email_id,
+                claim_id=claim_id,
+                now=now,
+                success=False,
+                retry_count=MEET_START_NOTICE_MAX_RETRIES,
+                error="Missing recipient or meeting link",
             )
             skipped += 1
             continue
@@ -285,19 +282,14 @@ async def _send_start_notices(*, dry_run: bool = False):
             # One-minute spacing keeps the alarm useful while allowing a
             # temporary DNS/SMTP outage to recover before the meeting.
             retry_after = now + timedelta(minutes=1)
-        await db["email_logs"].update_one(
-            {"email_id": email_id},
-            {
-                "$set": {
-                    "meet_start_notice_sent": success,
-                    "meet_start_notice_sent_at": now if success else None,
-                    "meet_start_notice_error": "" if success else f"{log_failed} notice(s) failed",
-                    "meet_start_notice_retry_count": retry_count,
-                    "meet_start_notice_retry_after": None if success else retry_after,
-                    "updated_at": now,
-                },
-                "$unset": {"meet_start_notice_claimed": "", "meet_start_notice_claimed_at": ""},
-            },
+        await complete_meet_start_notice(
+            email_id=email_id,
+            claim_id=claim_id,
+            now=now,
+            success=success,
+            retry_count=retry_count,
+            retry_after=retry_after,
+            error="" if success else f"{log_failed} notice(s) failed",
         )
         sent += log_sent
         failed += log_failed

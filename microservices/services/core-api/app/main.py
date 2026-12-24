@@ -58,8 +58,6 @@ async def _ensure_indexes(db) -> None:
         ("client_emails", [("requirement_id", 1), ("updated_at", -1)], {}),
         ("trainers", [("trainer_id", 1)], {}),
         ("trainers", [("created_at", -1)], {}),
-        ("purchase_orders", [("requirement_id", 1), ("created_at", -1)], {}),
-        ("invoices", [("requirement_id", 1), ("created_at", -1)], {}),
         ("whatsapp_logs", [("status", 1), ("created_at", -1)], {}),
         ("agent_decisions", [("created_at", -1)], {}),
         ("agent_decisions", [("agent_role", 1), ("created_at", -1)], {}),
