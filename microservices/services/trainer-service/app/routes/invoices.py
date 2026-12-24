@@ -12,6 +12,7 @@ from motor.motor_asyncio import AsyncIOMotorDatabase
 from pydantic import BaseModel, Field
 
 from app.config import get_settings
+from app.clients.workflow_context import get_requirement, update_requirement_finance_status
 from shared.database.service import get_db
 from shared.generation_mode import application_ai_enabled
 from shared.document_amounts import calculate_document
@@ -141,9 +142,7 @@ async def _lab_invoice_source(requirement_id: str, db):
     request = await db["lab_cost_requests"].find_one(
         {"requirement_id": requirement_id}, {"_id": 0},
     ) or {}
-    requirement = await db["requirements"].find_one(
-        {"requirement_id": requirement_id}, {"_id": 0},
-    ) or {}
+    requirement = await get_requirement(requirement_id)
     source = request or requirement
     if not source:
         raise HTTPException(404, "Lab-cost request not found")
@@ -284,9 +283,7 @@ async def send_invoice(
     if not doc:
         raise HTTPException(404, "Invoice not found")
 
-    req = await db["requirements"].find_one(
-        {"requirement_id": doc.get("requirement_id")}, {"_id": 0}
-    ) or {}
+    req = await get_requirement(str(doc.get("requirement_id") or "")) if doc.get("requirement_id") else {}
     to_email = payload.to_email or doc.get("client_email") or req.get("client_email") or ""
     if not to_email:
         raise HTTPException(400, "to_email is required")
@@ -409,13 +406,9 @@ async def send_invoice(
         {"$set": {"status": "sent", "sent_to": to_email, "sent_at": now, "updated_at": now}},
     )
     if doc.get("requirement_id"):
-        await db["requirements"].update_one(
-            {"requirement_id": doc.get("requirement_id")},
-            {"$set": {
+        await update_requirement_finance_status(str(doc["requirement_id"]), {
                 "invoice_status": "sent",
                 "client_po_status": "invoice_sent",
-                "updated_at": now,
-            }},
-        )
+            })
     invoice = await db["invoices"].find_one({"invoice_id": invoice_id}, {"_id": 0})
     return {"success": True, "invoice_id": invoice_id, "sent_to": to_email, "invoice": invoice}

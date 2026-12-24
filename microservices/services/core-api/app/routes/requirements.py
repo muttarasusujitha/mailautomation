@@ -44,6 +44,32 @@ async def internal_requirement_by_id(
     return {"requirement": document or {}}
 
 
+@router.patch("/internal/by-id/{requirement_id}/finance-status")
+async def internal_update_requirement_finance_status(
+    requirement_id: str,
+    updates: Dict[str, Any],
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    settings = get_settings()
+    if not settings.INTERNAL_SERVICE_TOKEN or not x_internal_service_token or not hmac.compare_digest(
+        settings.INTERNAL_SERVICE_TOKEN, x_internal_service_token
+    ):
+        raise HTTPException(401, "Valid internal service token required")
+    allowed = {
+        "invoice_status", "invoice_id", "invoice_number", "client_po_status", "po_id",
+        "lab_invoice_status", "trainer_po_approval_status", "trainer_po_id", "updated_at",
+    }
+    if not updates or set(updates) - allowed:
+        raise HTTPException(422, "Requirement finance update contains unsupported fields")
+    updates = dict(updates)
+    updates["updated_at"] = datetime.utcnow()
+    result = await db.requirements.update_one(_requirement_query(requirement_id), {"$set": updates})
+    if not result.matched_count:
+        raise HTTPException(404, "Requirement not found")
+    return {"updated": True, "requirement_id": requirement_id}
+
+
 def _public_doc(doc: Optional[dict]) -> Optional[dict]:
     if not doc:
         return None

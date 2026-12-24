@@ -556,6 +556,8 @@ services:
       MONGODB_DB_NAME: ${TRAINER_SERVICE_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}
       DOCUMENT_SERVICE_URL: http://document-service:8006
       EMAIL_SERVICE_URL: http://email-service:8002
+      CORE_API_URL: http://client-requirements-service:8018
+      TRAINER_SERVICE_URL: http://trainer-service:8004
       AUTH_SERVICE_URL: http://auth-service:8008
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
     depends_on:
@@ -587,6 +589,7 @@ services:
       MONGODB_DB_NAME: ${TRAINER_SERVICE_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}
       DOCUMENT_SERVICE_URL: http://document-service:8006
       EMAIL_SERVICE_URL: http://email-service:8002
+      CORE_API_URL: http://client-requirements-service:8018
       AUTH_SERVICE_URL: http://auth-service:8008
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
     depends_on:

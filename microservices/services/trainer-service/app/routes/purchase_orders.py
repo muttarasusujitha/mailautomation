@@ -12,6 +12,7 @@ from motor.motor_asyncio import AsyncIOMotorDatabase
 from pydantic import BaseModel
 
 from app.config import get_settings
+from app.clients.workflow_context import get_requirement, get_trainer, update_requirement_finance_status
 from shared.database.service import get_db
 from shared.generation_mode import application_ai_enabled
 from shared.document_amounts import calculate_document
@@ -220,8 +221,7 @@ async def generate_purchase_order(payload: POGenerateRequest, db: AsyncIOMotorDa
     po_id = f"PO-{uuid.uuid4().hex[:10].upper()}"
     now = datetime.utcnow()
 
-    req = await db["requirements"].find_one({"requirement_id": payload.requirement_id}, {"_id": 0}) or {}
-    trainer = await db["trainers"].find_one({"trainer_id": payload.trainer_id}, {"_id": 0}) or {}
+    req, trainer = await get_requirement(payload.requirement_id), await get_trainer(payload.trainer_id)
 
     if not req:
         raise HTTPException(404, "Requirement not found")
@@ -521,15 +521,12 @@ async def generate_invoice_from_po(po_id: str, payload: InvoiceGenerateRequest, 
         "updated_at": now,
     }
     await db["invoices"].insert_one(invoice)
-    await db["requirements"].update_one(
-        {"requirement_id": po.get("requirement_id")},
-        {"$set": {
+    if po.get("requirement_id"):
+        await update_requirement_finance_status(po["requirement_id"], {
             "invoice_status": "generated",
             "invoice_id": inv_id,
             "invoice_number": invoice["invoice_number"],
             "client_po_status": "invoice_generated",
-            "updated_at": now,
-        }},
-    )
+        })
     invoice.pop("_id", None)
     return {"success": True, "invoice_id": inv_id, "invoice": invoice}
