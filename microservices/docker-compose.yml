@@ -278,6 +278,7 @@ services:
       CORE_API_URL: ${CORE_API_URL:-http://core-api:8001}
       TRAINER_SERVICE_URL: ${TRAINER_SERVICE_URL:-http://trainer-service:8004}
       CURRICULUM_SERVICE_URL: http://curriculum-service:8011
+      LAB_COST_SERVICE_URL: http://lab-cost-service:8012
       PURCHASE_ORDER_SERVICE_URL: http://purchase-order-service:8013
       INVOICE_SERVICE_URL: http://invoice-service:8014
       NOTIFICATION_SERVICE_URL: ${NOTIFICATION_SERVICE_URL:-http://notification-service:8003}

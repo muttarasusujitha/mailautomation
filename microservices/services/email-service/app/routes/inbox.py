@@ -26,6 +26,7 @@ from pymongo.errors import DuplicateKeyError
 
 from app.config import get_settings
 from app.clients.finance import get_invoice_by_finance, upsert_invoice, upsert_purchase_order
+from app.clients.lab_cost import get_by_thread, upsert_by_source, update_by_source
 from app.agents.email_classifier import SAFETY_SCENARIOS, classify_email
 from app.agents.po_document import extract_purchase_order_attachments
 from app.agents.natural_voice import ANNAPURNA, MURALI, apply_voice, greeting_line, signature_for
@@ -14067,12 +14068,7 @@ async def _process_client_requirement_email(
         # client's reply so answering one missing question can complete the
         # quote instead of starting the discovery again.
         lab_thread_id = _clean(email_doc.get("gmail_thread_id") or email_doc.get("thread_id"))
-        previous_lab_query: Dict[str, Any] = {"client_email": sender_email}
-        if lab_thread_id:
-            previous_lab_query["gmail_thread_id"] = lab_thread_id
-        previous_lab_request = await db["lab_cost_requests"].find_one(
-            previous_lab_query, {"_id": 0}, sort=[("updated_at", -1)],
-        )
+        previous_lab_request = await get_by_thread(sender_email, lab_thread_id)
         if previous_lab_request:
             for field in (
                 "technology_needed", "technology", "domain", "duration_days",
@@ -14206,9 +14202,8 @@ async def _process_client_requirement_email(
                 "client_name": email_doc.get("from_name") or "",
                 "toc_requested": asks_toc,
             }
-            await db["lab_cost_requests"].update_one(
-                {"source_email_id": email_doc.get("email_id") or lab_request_id},
-                {"$set": {
+            source_request_id = email_doc.get("email_id") or lab_request_id
+            await upsert_by_source(source_request_id, {
                     **standalone_requirement,
                     "source_email_id": email_doc.get("email_id") or "",
                     "gmail_thread_id": _clean(email_doc.get("gmail_thread_id") or email_doc.get("thread_id")),
@@ -14218,9 +14213,7 @@ async def _process_client_requirement_email(
                     "lab_context": lab_context,
                     "status": "generating_workbook",
                     "updated_at": _now(),
-                }, "$setOnInsert": {"created_at": _now()}},
-                upsert=True,
-            )
+                })
             source_agenda = {}
             attachment = await _create_revised_lab_cost_attachment(
                 db,
@@ -14258,9 +14251,7 @@ async def _process_client_requirement_email(
                 reply = await _humanize_verified_client_reply(db, email_doc, lab_classification, standalone_requirement, subject, body, reply)
                 if attachment.get("pricing_review_required"):
                     now = _now()
-                    await db["lab_cost_requests"].update_one(
-                        {"source_email_id": email_doc.get("email_id") or lab_request_id},
-                        {"$set": {
+                    await update_by_source(source_request_id, {
                             "status": "auto_repriced",
                             "pricing_review_required": False,
                             "auto_accepted_rate_change": True,
@@ -14268,8 +14259,7 @@ async def _process_client_requirement_email(
                             "workbook_filename": attachment.get("filename"),
                             "quote_toc": source_agenda["toc"],
                             "updated_at": now,
-                        }},
-                    )
+                        })
                 send_result = await _send_client_auto_reply(
                     db, {**email_doc, "from_email": sender_email, "email_classification": lab_classification,
                          "office_mail_category": scenario}, reply,
@@ -14277,24 +14267,20 @@ async def _process_client_requirement_email(
                     mail_type_override="client_toc_and_lab_cost" if asks_toc else "client_lab_cost_estimate",
                 )
                 success = bool(send_result.get("success"))
-                await db["lab_cost_requests"].update_one(
-                    {"source_email_id": email_doc.get("email_id") or lab_request_id},
-                    {"$set": {
+                await update_by_source(source_request_id, {
                         "status": "reviewed_no_reply" if send_result.get("suppressed") else (("toc_and_lab_sent" if asks_toc else "estimate_sent") if success else "estimate_send_failed"),
                         "workbook_filename": attachment["filename"],
                         "lab_client_price": float(attachment.get("client_lab_amount") or 0),
                         "updated_at": _now(),
-                    }},
-                )
+                    })
                 await db["client_emails"].update_one({"email_id": email_doc.get("email_id")}, {"$set": {"processed": True, "status": "reviewed_no_reply" if send_result.get("suppressed") else ("auto_sent" if success else "reply_failed"), "reply_status": "not_sent" if send_result.get("suppressed") else ("sent" if success else "failed"), "classification_reason": "toc_and_lab_sent" if asks_toc else "standalone_lab_cost_estimate_sent", "reply_template_key": reply.get("template_key") or "", "lab_cost_context": lab_context, "lab_cost_attachments": [item["filename"] for item in delivery_files], "updated_at": _now()}})
                 return {"processed": True, "email_id": email_doc.get("email_id"), "status": "reviewed_no_reply" if send_result.get("suppressed") else ("auto_sent" if success else "reply_failed"), "reason": "toc_and_lab_sent" if asks_toc else "standalone_lab_cost_estimate_sent", "auto_reply": send_result}
         # Persist incomplete standalone enquiries too.  The next reply in
         # this client thread will merge these fields and generate the workbook
         # as soon as the final required input is supplied.
         lab_request_id = f"LAB-{uuid.uuid4().hex[:10].upper()}"
-        await db["lab_cost_requests"].update_one(
-            {"source_email_id": email_doc.get("email_id") or lab_request_id},
-            {"$set": {
+        source_request_id = email_doc.get("email_id") or lab_request_id
+        await upsert_by_source(source_request_id, {
                 **extracted,
                 "requirement_id": lab_request_id,
                 "client_email": sender_email,
@@ -14305,9 +14291,7 @@ async def _process_client_requirement_email(
                 "lab_context": lab_context,
                 "status": "awaiting_inputs",
                 "updated_at": _now(),
-            }, "$setOnInsert": {"created_at": _now()}},
-            upsert=True,
-        )
+            })
         lab_scenario = "client_asks_toc_and_lab_cost" if asks_toc else "client_asks_lab_cost"
         lab_classification = {
             "person_type": "corporate_client",

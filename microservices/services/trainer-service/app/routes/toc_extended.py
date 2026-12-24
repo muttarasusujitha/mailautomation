@@ -1,5 +1,6 @@
 """TOC extended routes — knowledge base CRUD, PDF generation, email, auto-generate."""
 import logging
+import hmac
 import uuid
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
@@ -7,7 +8,7 @@ from typing import Any, Dict, List, Optional
 
 import httpx
 import base64
-from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Body, Depends, Header, HTTPException, Query, Response
 from motor.motor_asyncio import AsyncIOMotorDatabase
 from pydantic import BaseModel
 
@@ -23,6 +24,141 @@ logger = logging.getLogger(__name__)
 
 DOC_SVC = settings.DOCUMENT_SERVICE_URL.rstrip("/")
 EMAIL_SVC = settings.EMAIL_SERVICE_URL.rstrip("/")
+
+
+def _require_internal_token(token: str | None) -> None:
+    expected = settings.INTERNAL_SERVICE_TOKEN
+    if not expected or not token or not hmac.compare_digest(expected, token):
+        raise HTTPException(401, "Valid internal service token required")
+
+
+def _validate_internal_lab_payload(payload: Dict[str, Any]) -> None:
+    if not isinstance(payload, dict) or len(str(payload)) > 12_000_000:
+        raise HTTPException(422, "Lab-cost payload is invalid or exceeds the size limit")
+    if "_id" in payload or any(str(key).startswith("$") or "." in str(key) for key in payload):
+        raise HTTPException(422, "Lab-cost payload contains unsupported fields")
+    nested_updates = payload.get("set")
+    if isinstance(nested_updates, dict) and any(
+        str(key).startswith("$") or "." in str(key) or str(key) == "_id" for key in nested_updates
+    ):
+        raise HTTPException(422, "Lab-cost update contains unsupported fields")
+    if any(str(key).startswith("$") or "." in str(key) or str(key) == "_id" for key in payload.get("unset", [])):
+        raise HTTPException(422, "Lab-cost update contains unsupported fields")
+
+
+@router.get("/lab-cost/internal/requests/by-source/{source_email_id}")
+async def internal_lab_cost_request_by_source(
+    source_email_id: str,
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    _require_internal_token(x_internal_service_token)
+    request = await db["lab_cost_requests"].find_one({"source_email_id": source_email_id}, {"_id": 0})
+    return {"request": request or {}}
+
+
+@router.get("/lab-cost/internal/requests/by-thread")
+async def internal_lab_cost_request_by_thread(
+    client_email: str,
+    gmail_thread_id: str = "",
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    _require_internal_token(x_internal_service_token)
+    query: Dict[str, Any] = {"client_email": client_email}
+    if gmail_thread_id:
+        query["gmail_thread_id"] = gmail_thread_id
+    request = await db["lab_cost_requests"].find_one(query, {"_id": 0}, sort=[("updated_at", -1)])
+    return {"request": request or {}}
+
+
+@router.get("/lab-cost/internal/requests/by-requirement/{requirement_id}")
+async def internal_lab_cost_request_by_requirement(
+    requirement_id: str,
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    _require_internal_token(x_internal_service_token)
+    request = await db["lab_cost_requests"].find_one({"requirement_id": requirement_id}, {"_id": 0})
+    return {"request": request or {}}
+
+
+@router.put("/lab-cost/internal/requests/by-source/{source_email_id}")
+async def internal_upsert_lab_cost_request(
+    source_email_id: str,
+    document: Dict[str, Any],
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    _require_internal_token(x_internal_service_token)
+    _validate_internal_lab_payload(document)
+    if not source_email_id:
+        raise HTTPException(422, "Source email ID is required")
+    document = dict(document)
+    inserted_at = document.pop("created_at", datetime.utcnow())
+    document["source_email_id"] = document.get("source_email_id") or ""
+    document["updated_at"] = datetime.utcnow()
+    await db["lab_cost_requests"].update_one(
+        {"source_email_id": source_email_id},
+        {"$set": document, "$setOnInsert": {"created_at": inserted_at}},
+        upsert=True,
+    )
+    request = await db["lab_cost_requests"].find_one({"source_email_id": source_email_id}, {"_id": 0})
+    return {"request": request or {}}
+
+
+@router.patch("/lab-cost/internal/requests/by-source/{source_email_id}")
+async def internal_update_lab_cost_request_by_source(
+    source_email_id: str,
+    payload: Dict[str, Any],
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    _require_internal_token(x_internal_service_token)
+    _validate_internal_lab_payload(payload)
+    updates = payload.get("set") or {}
+    unset = payload.get("unset") or []
+    if not updates and not unset:
+        raise HTTPException(422, "At least one lab-cost update is required")
+    if not isinstance(updates, dict) or not isinstance(unset, list) or any(not isinstance(key, str) for key in unset):
+        raise HTTPException(422, "Lab-cost update format is invalid")
+    updates = dict(updates)
+    updates["updated_at"] = datetime.utcnow()
+    operation: Dict[str, Any] = {"$set": updates}
+    if unset:
+        operation["$unset"] = {key: "" for key in unset}
+    result = await db["lab_cost_requests"].update_one({"source_email_id": source_email_id}, operation)
+    if not result.matched_count:
+        raise HTTPException(404, "Lab-cost request not found")
+    request = await db["lab_cost_requests"].find_one({"source_email_id": source_email_id}, {"_id": 0})
+    return {"request": request or {}}
+
+
+@router.patch("/lab-cost/internal/requests/by-requirement/{requirement_id}")
+async def internal_update_lab_cost_request_by_requirement(
+    requirement_id: str,
+    payload: Dict[str, Any],
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    _require_internal_token(x_internal_service_token)
+    _validate_internal_lab_payload(payload)
+    updates = payload.get("set") or {}
+    unset = payload.get("unset") or []
+    query: Dict[str, Any] = {"requirement_id": requirement_id}
+    if "expected_status" in payload:
+        query["status"] = payload["expected_status"]
+    if "expected_pending_attachments" in payload:
+        query["pending_attachments"] = payload["expected_pending_attachments"]
+    if not isinstance(updates, dict) or not isinstance(unset, list) or any(not isinstance(key, str) for key in unset):
+        raise HTTPException(422, "Lab-cost update format is invalid")
+    updates = dict(updates)
+    updates["updated_at"] = datetime.utcnow()
+    operation: Dict[str, Any] = {"$set": updates}
+    if unset:
+        operation["$unset"] = {key: "" for key in unset}
+    result = await db["lab_cost_requests"].update_one(query, operation)
+    return {"updated": bool(result.modified_count)}
 
 
 def _toc_ready_for_internal_quote(toc: Dict[str, Any]) -> Dict[str, Any]:

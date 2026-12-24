@@ -18,6 +18,7 @@ from pydantic import BaseModel
 from shared.database.service import get_db
 from app.clients.finance import get_invoice_by_requirement, get_purchase_order_by_requirement
 from app.clients.curriculum import get_toc_by_requirement
+from app.clients.lab_cost import get_by_requirement, update_by_requirement
 from app.agents.email_classifier import classify_email
 from app.agents.natural_voice import (
     ANNAPURNA,
@@ -691,10 +692,8 @@ async def approve_inbox_reply(
 @router.post("/lab-cost-requests/{requirement_id}/approve")
 async def approve_lab_cost_request(requirement_id: str, db: AsyncIOMotorDatabase = Depends(get_db)):
     """Send the saved lab estimate and reply after an explicit human approval."""
-    request = await db["lab_cost_requests"].find_one(
-        {"requirement_id": requirement_id, "lab_cost_only": True, "status": "awaiting_review"}, {"_id": 0}
-    )
-    if not request:
+    request = await get_by_requirement(requirement_id)
+    if not request or not request.get("lab_cost_only") or request.get("status") != "awaiting_review":
         raise HTTPException(404, "Pending lab-cost review not found")
     source_id = request.get("source_email_id")
     source = await db["client_emails"].find_one({"email_id": source_id}, {"_id": 0}) if source_id else None
@@ -726,10 +725,14 @@ async def approve_lab_cost_request(requirement_id: str, db: AsyncIOMotorDatabase
             if not toc_files:
                 raise HTTPException(503, "Could not render the agenda for the refreshed estimate.")
             replacements.extend(toc_files)
-        await db["lab_cost_requests"].update_one(
-            {"requirement_id": requirement_id, "status": "awaiting_review", "pending_attachments": attachments},
-            {"$set": {"pending_attachments": replacements, "quote_toc": agenda["toc"],
-                      "rate_change_summary": fresh["pricing_review_reasons"], "updated_at": datetime.utcnow()}})
+        updated = await update_by_requirement(
+            requirement_id,
+            {"pending_attachments": replacements, "quote_toc": agenda["toc"],
+             "rate_change_summary": fresh["pricing_review_reasons"]},
+            expected_status="awaiting_review", expected_pending_attachments=attachments,
+        )
+        if not updated:
+            raise HTTPException(409, "The pending estimate changed while it was being refreshed. Reload and review it again.")
         raise HTTPException(409, "Pricing was refreshed. Review the updated workbook before approving.")
     reply = request.get("pending_reply") or {}
     subject = str(reply.get("subject") or (source or {}).get("subject") or "Lab Cost Estimate")
@@ -745,11 +748,11 @@ async def approve_lab_cost_request(requirement_id: str, db: AsyncIOMotorDatabase
     except Exception as exc:
         raise HTTPException(422, "A saved attachment is invalid") from exc
     now = datetime.utcnow()
-    claim = await db["lab_cost_requests"].update_one(
-        {"requirement_id": requirement_id, "status": "awaiting_review", "pending_attachments": attachments},
-        {"$set": {"status": "sending_approved", "approved_at": now, "updated_at": now}},
+    claimed = await update_by_requirement(
+        requirement_id, {"status": "sending_approved", "approved_at": now},
+        expected_status="awaiting_review", expected_pending_attachments=attachments,
     )
-    if not claim.modified_count:
+    if not claimed:
         raise HTTPException(409, "This estimate is already being sent or has been approved")
     message_id = generate_message_id()
     success, error = await send_email_async(
@@ -757,9 +760,9 @@ async def approve_lab_cost_request(requirement_id: str, db: AsyncIOMotorDatabase
         attachments=send_attachments, message_id_header=message_id,
     )
     if not success:
-        await db["lab_cost_requests"].update_one(
-            {"requirement_id": requirement_id, "status": "sending_approved"},
-            {"$set": {"status": "awaiting_review", "send_error": error, "updated_at": datetime.utcnow()}},
+        await update_by_requirement(
+            requirement_id, {"status": "awaiting_review", "send_error": error},
+            expected_status="sending_approved",
         )
         raise HTTPException(502, f"Email could not be sent: {error}")
     workbooks = [item for item in attachments if str(item.get("subtype") or "").endswith("spreadsheetml.sheet")]
@@ -771,11 +774,12 @@ async def approve_lab_cost_request(requirement_id: str, db: AsyncIOMotorDatabase
         "source_email_id": source_id, "gmail_message_id": message_id, "message_id_header": message_id,
         "lab_cost_workbooks": workbooks, "sent_at": now, "created_at": now, "updated_at": now,
     })
-    await db["lab_cost_requests"].update_one(
-        {"requirement_id": requirement_id},
-        {"$set": {"status": "toc_and_lab_sent" if request.get("toc_requested") else "estimate_sent", "sent_at": now,
-                  "lab_client_price": float(lab_file.get("client_lab_amount") or 0), "updated_at": now},
-         "$unset": {"pending_attachments": "", "pending_reply": "", "send_error": ""}},
+    await update_by_requirement(
+        requirement_id,
+        {"status": "toc_and_lab_sent" if request.get("toc_requested") else "estimate_sent",
+         "sent_at": now, "lab_client_price": float(lab_file.get("client_lab_amount") or 0)},
+        unset=["pending_attachments", "pending_reply", "send_error"],
+        expected_status="sending_approved",
     )
     if source_id:
         await db["client_emails"].update_one({"email_id": source_id}, {"$set": {
