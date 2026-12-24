@@ -729,10 +729,43 @@ services:
       <<: *common-env
       SERVICE_NAME: workflow-orchestrator-service
       PORT: "8020"
-      MONGODB_DB_NAME: ${WORKFLOW_ORCHESTRATOR_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}
+      MONGODB_DB_NAME: ${WORKFLOW_ORCHESTRATOR_MONGODB_DB_NAME:-workflow_orchestrator}
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
       WORKFLOW_APPROVER_TOKEN: ${WORKFLOW_APPROVER_TOKEN:-}
+      AGENT_CLIENT_REQUIREMENT_URL: http://client-requirement-agent:8010
+      AGENT_TRAINER_MATCHING_URL: http://trainer-matching-agent:8010
+      AGENT_OUTREACH_URL: http://outreach-agent:8010
+      AGENT_COMMERCIAL_URL: http://commercial-agent:8010
+      AGENT_INTERVIEW_SCHEDULING_URL: http://interview-scheduling-agent:8010
+      AGENT_EXCEPTION_REVIEW_URL: http://exception-review-agent:8010
+      AGENT_CURRICULUM_TOC_URL: http://curriculum-toc-agent:8010
+      AGENT_RESUME_EVIDENCE_URL: http://resume-evidence-agent:8010
+      AGENT_TRAVEL_LOGISTICS_URL: http://travel-logistics-agent:8010
+      AGENT_PAYMENT_CONTROL_URL: http://payment-control-agent:8010
     expose: ["8020"]
+    depends_on:
+      redis:
+        condition: service_healthy
+      client-requirement-agent:
+        condition: service_healthy
+      trainer-matching-agent:
+        condition: service_healthy
+      outreach-agent:
+        condition: service_healthy
+      commercial-agent:
+        condition: service_healthy
+      interview-scheduling-agent:
+        condition: service_healthy
+      exception-review-agent:
+        condition: service_healthy
+      curriculum-toc-agent:
+        condition: service_healthy
+      resume-evidence-agent:
+        condition: service_healthy
+      travel-logistics-agent:
+        condition: service_healthy
+      payment-control-agent:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8020/health"]
       interval: 30s
@@ -885,6 +918,7 @@ services:
       NOTIFICATION_SERVICE_URL: http://notification-service:8003
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
       CORE_API_URL: ${CORE_API_URL:-http://core-api:8001}
+      WORKFLOW_ORCHESTRATOR_URL: http://workflow-orchestrator-service:8020
       CLAHAN_NOTIFICATION_EMAIL: ${CLAHAN_NOTIFICATION_EMAIL:-sujithaofficial784@gmail.com}
       INTERVIEW_NO_SHOW_MINUTES_AFTER: ${INTERVIEW_NO_SHOW_MINUTES_AFTER:-10}
       INTERVIEW_REMINDER_HOURS_BEFORE: ${INTERVIEW_REMINDER_HOURS_BEFORE:-1}

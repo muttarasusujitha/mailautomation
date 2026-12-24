@@ -39,6 +39,7 @@ class Settings(BaseSettings):
     TRAINER_SERVICE_URL: str = "http://trainer-service:8004"
     NOTIFICATION_SERVICE_URL: str = "http://notification-service:8003"
     CORE_API_URL: str = "http://core-api:8001"
+    WORKFLOW_ORCHESTRATOR_URL: str = "http://workflow-orchestrator-service:8020"
     AGENT_CLIENT_REQUIREMENT_URL: str = "http://client-requirement-agent:8010"
     AGENT_TRAINER_MATCHING_URL: str = "http://trainer-matching-agent:8010"
     AGENT_OUTREACH_URL: str = "http://outreach-agent:8010"
