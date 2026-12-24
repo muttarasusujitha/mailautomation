@@ -1,13 +1,22 @@
 """General reminder tasks — follow-ups and log cleanup."""
 import logging
 from datetime import datetime, timedelta
+from uuid import uuid4
 
 import httpx
 
 from app.celery_app import celery_app
 from app.config import get_settings
 from app.database import get_db, run_async
-from app.clients.domain import get_requirement, mail1_retry_candidates, claim_mail1_retry, release_mail1_retry
+from app.clients.domain import (
+    claim_mail1_retry,
+    claim_toc_correction,
+    complete_toc_correction,
+    due_toc_corrections,
+    get_requirement,
+    mail1_retry_candidates,
+    release_mail1_retry,
+)
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -193,46 +202,23 @@ async def _do_send_missing_toc_followups():
     now = datetime.utcnow()
     recent_cutoff = now - timedelta(days=30)
     retry_before = now - timedelta(hours=TOC_CORRECTION_RETRY_HOURS)
-    missing_toc_attachment = {
-        "$or": [
-            {"attachment_names": {"$exists": False}},
-            {"attachment_names": {"$not": {"$elemMatch": {"$regex": "toc", "$options": "i"}}}},
-        ]
-    }
-    query = {
-        "direction": "outbound",
-        "status": "sent",
-        "mail_type": {"$in": ["mail1", "first"]},
-        "sent_at": {"$gte": recent_cutoff},
-        "requirement_id": {"$exists": True, "$nin": [None, ""]},
-        "trainer_id": {"$exists": True, "$nin": [None, ""]},
-        # Without this, finished logs keep matching (the original Mail 1 still
-        # lacks the workbook) and fill the batch every run.
-        "toc_correction_status": {"$nin": TOC_CORRECTION_TERMINAL_STATUSES},
-        "$and": [
-            missing_toc_attachment,
-            {"$or": [
-                {"toc_correction_attempted_at": {"$exists": False}},
-                {"toc_correction_attempted_at": {"$lte": retry_before}},
-            ]},
-        ],
-    }
     sent = pending_review = failed = attempted = 0
-    cursor = db["email_logs"].find(query, {
-        "_id": 0, "email_id": 1, "requirement_id": 1, "trainer_id": 1,
-    }).sort("sent_at", 1).limit(25)
+    candidates = await due_toc_corrections(recent_cutoff=recent_cutoff, retry_before=retry_before, limit=25)
 
     async with httpx.AsyncClient(timeout=300) as client:
-        async for original in cursor:
+        for original in candidates:
             email_id = original.get("email_id")
             requirement_id = str(original.get("requirement_id") or "").strip()
             trainer_id = str(original.get("trainer_id") or "").strip()
             if not email_id or not requirement_id or not trainer_id:
                 continue
-            claimed = await db["email_logs"].find_one_and_update(
-                {"email_id": email_id, **query},
-                {"$set": {"toc_correction_attempted_at": now, "toc_correction_status": "processing"}},
-                projection={"_id": 0, "email_id": 1},
+            claim_id = str(uuid4())
+            claimed = await claim_toc_correction(
+                email_id=email_id,
+                claim_id=claim_id,
+                now=now,
+                recent_cutoff=recent_cutoff,
+                retry_before=retry_before,
             )
             if not claimed:
                 continue
@@ -247,28 +233,28 @@ async def _do_send_missing_toc_followups():
                 status = str(result.get("status") or "")
                 if result.get("success") is True and status in {"sent", "already_sent", "already_attached"}:
                     sent += 1
-                    await db["email_logs"].update_one(
-                        {"email_id": email_id},
-                        {"$set": {"toc_correction_status": "sent", "toc_correction_email_id": result.get("email_id") or "", "toc_correction_updated_at": datetime.utcnow()}, "$unset": {"toc_correction_last_error": ""}},
+                    await complete_toc_correction(
+                        email_id=email_id, claim_id=claim_id, now=datetime.utcnow(), status="sent",
+                        correction_email_id=result.get("email_id") or "",
                     )
                 elif status in {"quality_review", "export_failed", "needs_email"}:
                     pending_review += 1
-                    await db["email_logs"].update_one(
-                        {"email_id": email_id},
-                        {"$set": {"toc_correction_status": status, "toc_correction_last_error": str(result.get("message") or result.get("quality") or "")[:1000], "toc_correction_updated_at": datetime.utcnow()}},
+                    await complete_toc_correction(
+                        email_id=email_id, claim_id=claim_id, now=datetime.utcnow(), status=status,
+                        error=str(result.get("message") or result.get("quality") or "")[:1000],
                     )
                 else:
                     failed += 1
-                    await db["email_logs"].update_one(
-                        {"email_id": email_id},
-                        {"$set": {"toc_correction_status": "failed", "toc_correction_last_error": str(result.get("message") or status)[:1000], "toc_correction_updated_at": datetime.utcnow()}},
+                    await complete_toc_correction(
+                        email_id=email_id, claim_id=claim_id, now=datetime.utcnow(), status="failed",
+                        error=str(result.get("message") or status)[:1000],
                     )
             except Exception as exc:
                 failed += 1
                 logger.error("ToC correction follow-up failed: requirement=%s trainer=%s error=%s", requirement_id, trainer_id, exc)
-                await db["email_logs"].update_one(
-                    {"email_id": email_id},
-                    {"$set": {"toc_correction_status": "failed", "toc_correction_last_error": str(exc)[:1000], "toc_correction_updated_at": datetime.utcnow()}},
+                await complete_toc_correction(
+                    email_id=email_id, claim_id=claim_id, now=datetime.utcnow(), status="failed",
+                    error=str(exc)[:1000],
                 )
 
     return {"attempted": attempted, "sent": sent, "pending_review": pending_review, "failed": failed}

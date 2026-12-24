@@ -379,3 +379,102 @@ async def suppress_no_show_followups(
         {"$set": {"followup_suppressed": True, "followup_suppressed_at": now}},
     )
     return {"updated_count": int(result.modified_count)}
+
+
+def _due_toc_correction_query(recent_cutoff: datetime, retry_before: datetime) -> Dict[str, Any]:
+    missing_toc_attachment = {
+        "$or": [
+            {"attachment_names": {"$exists": False}},
+            {"attachment_names": {"$not": {"$elemMatch": {"$regex": "toc", "$options": "i"}}}},
+        ]
+    }
+    return {
+        "direction": "outbound",
+        "status": "sent",
+        "mail_type": {"$in": ["mail1", "first"]},
+        "sent_at": {"$gte": recent_cutoff},
+        "requirement_id": {"$exists": True, "$nin": [None, ""]},
+        "trainer_id": {"$exists": True, "$nin": [None, ""]},
+        "toc_correction_status": {"$nin": ["sent", "needs_email"]},
+        "$and": [
+            missing_toc_attachment,
+            {"$or": [
+                {"toc_correction_attempted_at": {"$exists": False}},
+                {"toc_correction_attempted_at": {"$lte": retry_before}},
+            ]},
+        ],
+    }
+
+
+@router.get("/toc-corrections/due")
+async def due_toc_corrections(
+    recent_cutoff: str,
+    retry_before: str,
+    limit: int = Query(default=25, ge=1, le=100),
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    if not _internal_authorized(x_internal_service_token):
+        raise HTTPException(401, "Valid internal service token required")
+    query = _due_toc_correction_query(
+        _parse_datetime(recent_cutoff, "recent_cutoff"),
+        _parse_datetime(retry_before, "retry_before"),
+    )
+    cursor = db["email_logs"].find(
+        query, {"_id": 0, "email_id": 1, "requirement_id": 1, "trainer_id": 1},
+    ).sort("sent_at", 1).limit(limit)
+    return {"items": [item async for item in cursor]}
+
+
+@router.post("/toc-corrections/claim")
+async def claim_toc_correction(
+    payload: Dict[str, Any],
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    if not _internal_authorized(x_internal_service_token):
+        raise HTTPException(401, "Valid internal service token required")
+    email_id = str(payload.get("email_id") or "").strip()
+    claim_id = str(payload.get("claim_id") or "").strip()
+    if not email_id or not claim_id:
+        raise HTTPException(422, "email_id and claim_id are required")
+    now = _parse_datetime(payload.get("now"), "now")
+    recent_cutoff = _parse_datetime(payload.get("recent_cutoff"), "recent_cutoff")
+    retry_before = _parse_datetime(payload.get("retry_before"), "retry_before")
+    claimed = await db["email_logs"].find_one_and_update(
+        {**_due_toc_correction_query(recent_cutoff, retry_before), "email_id": email_id},
+        {"$set": {
+            "toc_correction_attempted_at": now,
+            "toc_correction_status": "processing",
+            "toc_correction_claim_id": claim_id,
+        }},
+        projection={"_id": 0, "email_id": 1},
+    )
+    return {"claimed": bool(claimed)}
+
+
+@router.post("/toc-corrections/complete")
+async def complete_toc_correction(
+    payload: Dict[str, Any],
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    if not _internal_authorized(x_internal_service_token):
+        raise HTTPException(401, "Valid internal service token required")
+    email_id = str(payload.get("email_id") or "").strip()
+    claim_id = str(payload.get("claim_id") or "").strip()
+    status = str(payload.get("status") or "").strip()
+    if not email_id or not claim_id or status not in {"sent", "quality_review", "export_failed", "needs_email", "failed"}:
+        raise HTTPException(422, "Valid email, claim and ToC correction status are required")
+    now = _parse_datetime(payload.get("now"), "now")
+    result = await db["email_logs"].update_one(
+        {"email_id": email_id, "toc_correction_claim_id": claim_id},
+        {"$set": {
+            "toc_correction_status": status,
+            "toc_correction_email_id": str(payload.get("toc_correction_email_id") or ""),
+            "toc_correction_last_error": str(payload.get("error") or "")[:1000],
+            "toc_correction_updated_at": now,
+            "updated_at": now,
+        }, "$unset": {"toc_correction_claim_id": ""}},
+    )
+    return {"updated": bool(result.matched_count)}

@@ -200,6 +200,47 @@ async def suppress_no_show_followups(*, requirement_id: str, trainer_id: str, no
     )
 
 
+async def due_toc_corrections(*, recent_cutoff, retry_before, limit: int = 25) -> list[dict]:
+    settings = get_settings()
+    result = await _request(
+        "GET", f"{settings.EMAIL_SERVICE_URL.rstrip('/')}/api/v1/internal/scheduler/toc-corrections/due",
+        params={"recent_cutoff": recent_cutoff.isoformat(), "retry_before": retry_before.isoformat(), "limit": limit},
+    )
+    return result.get("items") or []
+
+
+async def claim_toc_correction(*, email_id: str, claim_id: str, now, recent_cutoff, retry_before) -> bool:
+    settings = get_settings()
+    result = await _request(
+        "POST", f"{settings.EMAIL_SERVICE_URL.rstrip('/')}/api/v1/internal/scheduler/toc-corrections/claim",
+        json={
+            "email_id": email_id,
+            "claim_id": claim_id,
+            "now": now.isoformat(),
+            "recent_cutoff": recent_cutoff.isoformat(),
+            "retry_before": retry_before.isoformat(),
+        },
+    )
+    return bool(result.get("claimed"))
+
+
+async def complete_toc_correction(*, email_id: str, claim_id: str, now, status: str,
+                                  correction_email_id: str = "", error: str = "") -> bool:
+    settings = get_settings()
+    result = await _request(
+        "POST", f"{settings.EMAIL_SERVICE_URL.rstrip('/')}/api/v1/internal/scheduler/toc-corrections/complete",
+        json={
+            "email_id": email_id,
+            "claim_id": claim_id,
+            "now": now.isoformat(),
+            "status": status,
+            "toc_correction_email_id": correction_email_id,
+            "error": error,
+        },
+    )
+    return bool(result.get("updated"))
+
+
 async def mark_interview_no_show(requirement_id: str, trainer_id: str) -> None:
     settings = get_settings()
     await _request(
