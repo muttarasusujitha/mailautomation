@@ -16,6 +16,8 @@ from motor.motor_asyncio import AsyncIOMotorDatabase
 from pydantic import BaseModel
 
 from shared.database.service import get_db
+from app.clients.finance import get_invoice_by_requirement, get_purchase_order_by_requirement
+from app.clients.curriculum import get_toc_by_requirement
 from app.agents.email_classifier import classify_email
 from app.agents.natural_voice import (
     ANNAPURNA,
@@ -1343,21 +1345,9 @@ async def _load_reply_workflow_context(
     if requirement_id:
         requirement = await db["requirements"].find_one({"requirement_id": requirement_id}, {"_id": 0}) or {}
         shortlist = await db["shortlists"].find_one({"requirement_id": requirement_id}, {"_id": 0}) or {}
-        toc = await db["toc_generations"].find_one(
-            {"requirement_id": requirement_id},
-            {"_id": 0},
-            sort=[("created_at", -1)],
-        ) or {}
-        purchase_order = await db["purchase_orders"].find_one(
-            {"requirement_id": requirement_id, "po_id": {"$not": {"$regex": "^TPO-"}}},
-            {"_id": 0},
-            sort=[("created_at", -1)],
-        ) or {}
-        invoice = await db["invoices"].find_one(
-            {"requirement_id": requirement_id},
-            {"_id": 0},
-            sort=[("created_at", -1)],
-        ) or {}
+        toc = await get_toc_by_requirement(requirement_id)
+        purchase_order = await get_purchase_order_by_requirement(requirement_id)
+        invoice = await get_invoice_by_requirement(requirement_id)
 
     # Give the writer a small amount of real conversation history. This prevents
     # the same client from receiving near-identical acknowledgements repeatedly.

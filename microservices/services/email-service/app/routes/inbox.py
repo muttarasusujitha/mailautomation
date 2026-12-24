@@ -25,6 +25,7 @@ from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
 from app.config import get_settings
+from app.clients.finance import get_invoice_by_finance, upsert_invoice, upsert_purchase_order
 from app.agents.email_classifier import SAFETY_SCENARIOS, classify_email
 from app.agents.po_document import extract_purchase_order_attachments
 from app.agents.natural_voice import ANNAPURNA, MURALI, apply_voice, greeting_line, signature_for
@@ -15458,10 +15459,7 @@ async def _process_client_requirement_email(
         ):
             # The training invoice only; the PO's separate lab invoice also
             # carries source_finance_id and must not be overwritten here.
-            training_invoice_query = {"source_finance_id": finance_id, "invoice_kind": {"$ne": "lab"}, "status": {"$ne": "superseded"}}
-            existing_invoice = await db["invoices"].find_one(
-                training_invoice_query, {"_id": 0, "invoice_id": 1, "po_id": 1},
-            ) or {}
+            existing_invoice = await get_invoice_by_finance(finance_id)
             po_id = existing_invoice.get("po_id") or f"PO-{uuid.uuid4().hex[:10].upper()}"
             invoice_id = existing_invoice.get("invoice_id") or f"INV-{uuid.uuid4().hex[:10].upper()}"
             # A combined client PO is still fulfilled by two client invoices.
@@ -15495,8 +15493,8 @@ async def _process_client_requirement_email(
                 "balance_due": round(amount + gst_amount, 2), "status": "draft", "source_finance_id": finance_id,
                 "requirement_id": email_doc.get("requirement_id") or "", "updated_at": now,
             }
-            await db["purchase_orders"].update_one({"source_finance_id": finance_id}, {"$set": draft_po, "$setOnInsert": {"created_at": now}}, upsert=True)
-            await db["invoices"].update_one(training_invoice_query, {"$set": draft_invoice, "$setOnInsert": {"created_at": now}}, upsert=True)
+            await upsert_purchase_order(draft_po)
+            await upsert_invoice(draft_invoice)
             await db["finance_approvals"].update_one(
                 {"finance_id": finance_id},
                 {"$set": {"po_id": po_id, "invoice_id": invoice_id, "invoice_status": "draft", "status": "pending_human_approval", "updated_at": now}},
