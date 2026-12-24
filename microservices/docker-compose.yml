@@ -348,6 +348,7 @@ services:
       SERVICE_NAME: notification-service
       PORT: "8003"
       MONGODB_DB_NAME: ${NOTIFICATION_SERVICE_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}
+      CORE_API_URL: http://client-requirements-service:8018
       TWILIO_ACCOUNT_SID: ${TWILIO_ACCOUNT_SID:-}
       TWILIO_AUTH_TOKEN: ${TWILIO_AUTH_TOKEN:-}
       TWILIO_WEBHOOK_BASE_URL: ${TWILIO_WEBHOOK_BASE_URL:-}

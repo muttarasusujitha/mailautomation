@@ -70,6 +70,40 @@ async def internal_update_requirement_finance_status(
     return {"updated": True, "requirement_id": requirement_id}
 
 
+@router.patch("/internal/by-id/{requirement_id}/whatsapp-group")
+async def internal_update_requirement_whatsapp_group(
+    requirement_id: str,
+    payload: Dict[str, Any],
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    settings = get_settings()
+    if not settings.INTERNAL_SERVICE_TOKEN or not x_internal_service_token or not hmac.compare_digest(
+        settings.INTERNAL_SERVICE_TOKEN, x_internal_service_token
+    ):
+        raise HTTPException(401, "Valid internal service token required")
+    scope = payload.get("scope")
+    if scope not in {"offline_logistics", "training"} or set(payload) - {"scope", "status", "group_id", "invite_link"}:
+        raise HTTPException(422, "WhatsApp group update contains unsupported fields")
+    prefix = "offline_logistics.whatsapp_group" if scope == "offline_logistics" else "whatsapp_training_group"
+    updates = {f"{prefix}_status" if scope == "offline_logistics" else f"{prefix}.status": payload.get("status", "")}
+    if scope == "offline_logistics":
+        updates = {"offline_logistics.whatsapp_group_status": payload.get("status", "")}
+        if "invite_link" in payload:
+            updates["offline_logistics.whatsapp_group_invite_link"] = payload["invite_link"]
+    else:
+        if "group_id" in payload:
+            updates["whatsapp_training_group.group_id"] = payload["group_id"]
+        if "invite_link" in payload:
+            updates["whatsapp_training_group.invite_link"] = payload["invite_link"]
+        updates["whatsapp_training_group.updated_at"] = datetime.utcnow()
+    updates["updated_at"] = datetime.utcnow()
+    result = await db.requirements.update_one(_requirement_query(requirement_id), {"$set": updates})
+    if not result.matched_count:
+        raise HTTPException(404, "Requirement not found")
+    return {"updated": True, "requirement_id": requirement_id}
+
+
 def _public_doc(doc: Optional[dict]) -> Optional[dict]:
     if not doc:
         return None
