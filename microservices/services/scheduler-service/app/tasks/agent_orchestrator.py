@@ -1,6 +1,7 @@
 """Dispatch one bounded run to each independently deployed agent worker."""
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import logging
+import uuid
 
 import httpx
 import redis
@@ -19,18 +20,21 @@ RUN_LOCK_NAME = "lock:agent-orchestrator:run"
 RUN_LOCK_SECONDS = 280
 
 
-def _run_agent(agent_role: str, service_url: str, limit: int, dry_run: bool):
+def _run_agent(agent_role: str, service_url: str, limit: int, dry_run: bool, orchestration_id: str):
     if not settings.INTERNAL_SERVICE_TOKEN:
         raise RuntimeError("INTERNAL_SERVICE_TOKEN is required to dispatch agent workers")
     url = f"{service_url.rstrip('/')}/api/v1/agent-orchestrator/agents/{agent_role}/run"
     response = httpx.post(
         url,
-        params={"limit": limit, "dry_run": dry_run},
+        params={"limit": limit, "dry_run": dry_run, "orchestration_id": orchestration_id},
         headers={"X-Internal-Service-Token": settings.INTERNAL_SERVICE_TOKEN},
         timeout=AGENT_HTTP_TIMEOUT,
     )
     response.raise_for_status()
-    return response.json()
+    result = response.json()
+    if not isinstance(result, dict) or result.get("orchestration_id") != orchestration_id:
+        raise RuntimeError(f"{agent_role} returned a missing or mismatched orchestration ID")
+    return result
 
 
 def _acquire_run_lock():
@@ -53,11 +57,12 @@ def run_agent_orchestrator(dry_run: bool = False, limit: int = 25):
         logger.warning("Agent orchestrator run skipped: the previous run is still in progress")
         return {"success": True, "skipped": True, "reason": "previous_run_in_progress"}
     try:
+        orchestration_id = "ORC-" + uuid.uuid4().hex[:12].upper()
         results = {}
         failures = {}
         with ThreadPoolExecutor(max_workers=len(settings.agent_services)) as pool:
             jobs = {
-                pool.submit(_run_agent, role, url, limit, dry_run): role
+                pool.submit(_run_agent, role, url, limit, dry_run, orchestration_id): role
                 for role, url in settings.agent_services.items()
             }
             for future in as_completed(jobs):
@@ -83,7 +88,8 @@ def run_agent_orchestrator(dry_run: bool = False, limit: int = 25):
         )
     }
     logger.info(
-        "Independent agent workers: dry_run=%s roles=%s created=%s previewed=%s executed=%s failed=%s payment_approval=%s",
+        "Independent agent workers: orchestration_id=%s dry_run=%s roles=%s created=%s previewed=%s executed=%s failed=%s payment_approval=%s",
+        orchestration_id,
         dry_run,
         len(results),
         totals["created"],
@@ -94,6 +100,7 @@ def run_agent_orchestrator(dry_run: bool = False, limit: int = 25):
     )
     return {
         "success": not failures,
+        "orchestration_id": orchestration_id,
         "dry_run": dry_run,
         "roles_run": len(results),
         **totals,

@@ -101,17 +101,21 @@ Terraform apply, change infrastructure, validate arbitrary firewall rules,
 read secrets, or replace review of an operational root-cause explanation.
 
 Deployment configuration uses `CLOUD_VERIFIER_TOKEN` (random, at least 32
-characters), `AWS_VERIFIER_ROLE_ARN`, `AWS_VERIFIER_ACCOUNT_ID`,
-`AWS_VERIFIER_REGION`, and `AZURE_VERIFIER_SUBSCRIPTION_ID`. The cloud verifier
-is private on the Compose network. AWS requires the verifier host identity to
-be allowed to assume the configured read-only role. Because the current
-verifier runs on EC2, Azure can use protected deployment secrets
-`AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, and `AZURE_CLIENT_SECRET` for a service
-principal with Reader limited to learner resource groups. If the verifier is
-moved to Azure, it can instead use a managed identity. Provider identities and
-learner resource groups have not been provisioned or tested in the target
-accounts; until then cloud checks return pending/error and cannot finalize a
-capstone grade.
+characters), an `AWS_VERIFIER_ALLOWED_ACCOUNT_IDS` allowlist, and
+`AZURE_VERIFIER_ALLOWED_SUBSCRIPTION_IDS` plus
+`AZURE_VERIFIER_ALLOWED_TENANT_IDS` allowlists. Each LMS learner record stores
+its approved AWS role/account/region/ExternalId and/or Azure tenant/subscription.
+AWS requires the EC2/task identity to assume only approved
+read-only learner roles. Because the current verifier runs on EC2, Azure uses
+protected deployment secrets `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, and
+`AZURE_CLIENT_SECRET` for a service principal granted Reader at approved
+learner resource groups. Cross-tenant checks require a multi-tenant app
+registration with admin consent in each learner tenant. A managed identity can replace the service principal
+if the verifier is moved to Azure. LMS admins attach scopes from the LMS Team
+portal; uploads and students cannot provide them. Target cloud roles, RBAC
+assignments, allowlists, and resource tags still need to be provisioned and
+verified in their accounts. Until then, cloud checks return pending/error and
+cannot finalize a capstone grade.
 
 ## References
 

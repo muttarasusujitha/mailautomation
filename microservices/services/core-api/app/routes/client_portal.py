@@ -393,7 +393,7 @@ async def client_learning_records(x_authenticated_user_id: str = Header(default=
     if not courses:
         return {'courses': []}
     course_ids = [course['course_id'] for course in courses]
-    learners_cursor = db['learning_learners'].find({'course_id': {'$in': course_ids}}, {'_id': 0, 'access_token_hash': 0, 'trainer_user_id': 0}).sort('name', 1)
+    learners_cursor = db['learning_learners'].find({'course_id': {'$in': course_ids}}, {'_id': 0, 'access_token_hash': 0, 'trainer_user_id': 0, 'cloud_access': 0}).sort('name', 1)
     assessments_cursor = db['learning_assessments'].find({'course_id': {'$in': course_ids}}, {'_id': 0, 'trainer_user_id': 0}).sort('created_at', 1)
     submissions_cursor = db['learning_submissions'].find({'course_id': {'$in': course_ids}}, {'_id': 0, 'trainer_user_id': 0, 'uploaded_file_id': 0, 'submission_text': 0}).sort('submitted_at', -1).limit(5000)
     documents_cursor = db['learning_documents'].find({'course_id': {'$in': course_ids}, 'category': {'$ne': 'internal_assessment_import'}}, {'_id': 0, 'gridfs_id': 0, 'trainer_user_id': 0, 'uploaded_by': 0}).sort('created_at', -1).limit(2000)

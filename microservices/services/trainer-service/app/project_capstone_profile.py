@@ -16,14 +16,19 @@ def namespace_for(course_id, learner_id):
     return "tscap-" + digest
 
 REQUIRED_GATES = (
+    {"id": "microservices", "label": "Microservice boundaries, dependencies and health checks", "mode": "submission"},
+    {"id": "code", "label": "Instructor-authored code tests in the isolated runner", "mode": "submission"},
     {"id": "artifacts", "label": "Source, configuration and deployment artifacts", "mode": "submission"},
     {"id": "infrastructure", "label": "Deployed infrastructure, network and firewall rules", "mode": "live"},
     {"id": "deployment_exposure", "label": "Instructor-specified HTTPS port and deployed application response", "mode": "live"},
+    {"id": "microservices_runtime", "label": "Live microservice readiness, endpoints and dependency response", "mode": "live"},
     {"id": "cloud_cost", "label": "Observed cloud spend against the approved budget", "mode": "live"},
     {"id": "kubernetes_workloads", "label": "Kubernetes deployment, service, job and ingress status", "mode": "live"},
     {"id": "application", "label": "Application URL, health and required behavior", "mode": "live"},
     {"id": "acceptance_scenarios", "label": "Assignment-specific acceptance scenarios and outputs", "mode": "live"},
+    {"id": "security_artifacts", "label": "Submitted security configuration and dependency evidence", "mode": "submission"},
     {"id": "security", "label": "Identity, permissions, secrets and data boundaries", "mode": "live"},
+    {"id": "observability_artifacts", "label": "Submitted metrics, dashboard and alert configuration", "mode": "submission"},
     {"id": "observability", "label": "Logs, metrics, traces and alert evidence", "mode": "live"},
     {"id": "reliability", "label": "Failure handling, recovery and stated service objectives", "mode": "live"},
     {"id": "reproducibility", "label": "Clean deployment and documented handoff", "mode": "live"},

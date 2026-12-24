@@ -18,7 +18,7 @@ CHECK_TYPES = {
     "deployment_has_probes", "deployment_pod_security", "network_policy_present",
     "container_parameters_match",
 }
-CHECK_GATES = {"kubernetes_workloads", "security", "reliability"}
+CHECK_GATES = {"kubernetes_workloads", "microservices_runtime", "security", "reliability"}
 _clients = None
 
 
@@ -27,7 +27,7 @@ class Check(BaseModel):
     id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,60}$")
     title: str = Field(min_length=1, max_length=120)
     check_type: str
-    gate: str = Field(default="kubernetes_workloads", pattern=r"^(kubernetes_workloads|security|reliability)$")
+    gate: str = Field(default="kubernetes_workloads", pattern=r"^(kubernetes_workloads|microservices_runtime|security|reliability)$")
     name: str = Field(pattern=r"^[a-z0-9](?:[-a-z0-9]*[a-z0-9]){0,61}$")
     minimum: int = Field(default=1, ge=1, le=100)
     container_name: str = Field(default="", max_length=63)

@@ -13,6 +13,7 @@ from typing import Any
 import yaml
 from yaml.tokens import AliasToken, AnchorToken
 from app.kubernetes_manifests import StrictSafeLoader
+from app.microservices_validation_agent import MicroservicesValidationAgent
 
 
 MAX_ARTIFACT_BYTES = 1_000_000
@@ -25,7 +26,7 @@ SUPPORTED_TOOL_CHECKS = {
     "json_valid", "json_path_equals", "yaml_valid", "yaml_path_equals",
     "ansible_playbook", "prometheus_config", "grafana_dashboard",
     "sonarqube_quality_gate", "terraform_plan_json", "cloudformation_template",
-    "dockerfile_structure", "dockerfile_non_root", "docker_compose",
+    "dockerfile_structure", "dockerfile_non_root", "docker_compose", "microservices_compose",
 }
 
 
@@ -44,7 +45,7 @@ def validate_tool_artifact(check_type: str, content: bytes, expected: str = "") 
     try:
         if check_type in {"json_valid", "json_path_equals", "grafana_dashboard", "sonarqube_quality_gate", "terraform_plan_json"}:
             value = json.loads(text, object_pairs_hook=_unique_json_object)
-        elif check_type in {"yaml_valid", "yaml_path_equals", "ansible_playbook", "prometheus_config", "cloudformation_template", "docker_compose"}:
+        elif check_type in {"yaml_valid", "yaml_path_equals", "ansible_playbook", "prometheus_config", "cloudformation_template", "docker_compose", "microservices_compose"}:
             tokens = list(yaml.scan(text, Loader=StrictSafeLoader))
             if len(tokens) > 50000 or any(isinstance(token, (AliasToken, AnchorToken)) for token in tokens):
                 return False, "YAML exceeds parser limits or uses aliases/anchors"
@@ -113,7 +114,7 @@ def validate_tool_artifact(check_type: str, content: bytes, expected: str = "") 
             for item in resources.values()
         )
         return valid, "CloudFormation template has typed resources" if valid else "Expected a Resources map with a Type for every resource"
-    if check_type == "docker_compose":
+    if check_type in {"docker_compose", "microservices_compose"}:
         services = value.get("services") if isinstance(value, dict) else None
         valid = isinstance(services, dict) and bool(services)
         if valid:
@@ -122,7 +123,11 @@ def validate_tool_artifact(check_type: str, content: bytes, expected: str = "") 
                         not (isinstance(service.get("image"), str) or isinstance(service.get("build"), (str, dict)))):
                     valid = False
                     break
-        return valid, "Compose services have image/build sources" if valid else "Expected a services map; each service needs image or build"
+        if not valid:
+            return False, "Expected a services map; each service needs image or build"
+        if check_type == "docker_compose":
+            return True, "Compose services have image/build sources"
+        return MicroservicesValidationAgent.evaluate(services, expected)
     return False, "Unsupported structured artifact check"
 
 
