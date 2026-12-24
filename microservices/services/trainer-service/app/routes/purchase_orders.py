@@ -45,7 +45,31 @@ async def internal_purchase_order_for_requirement(
     return {"purchase_order": purchase_order or {}}
 
 
-@router.get("/internal/dashboard-summary")
+@router.get("/internal/by-finance/{finance_id}")
+async def internal_purchase_order_for_finance(
+    finance_id: str,
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    _require_internal_token(x_internal_service_token)
+    purchase_order = await db["purchase_orders"].find_one(
+        {"source_finance_id": finance_id}, {"_id": 0}, sort=[("created_at", -1)],
+    )
+    return {"purchase_order": purchase_order or {}}
+
+
+@router.get("/internal/{po_id}")
+async def internal_get_purchase_order(
+    po_id: str,
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    _require_internal_token(x_internal_service_token)
+    purchase_order = await db["purchase_orders"].find_one({"po_id": po_id}, {"_id": 0})
+    return {"purchase_order": purchase_order or {}}
+
+
+@router.get("/internal/dashboard/summary")
 async def internal_purchase_order_dashboard_summary(
     start_at: datetime,
     end_at: datetime,
@@ -71,6 +95,7 @@ async def internal_update_purchase_order(
 ):
     _require_internal_token(x_internal_service_token)
     allowed = {
+        "status", "sent_to", "sent_at", "source_finance_id", "superseded_by",
         "client_name", "client_email", "client_po_number", "po_number", "client_po_date",
         "client_billing_address", "client_gstin", "client_pan", "training_domain", "training_dates",
         "duration", "mode", "day_rate", "total_amount", "gst_rate", "payment_terms", "items", "notes",
@@ -84,6 +109,34 @@ async def internal_update_purchase_order(
     result = await db["purchase_orders"].update_one({"po_id": po_id}, {"$set": updates})
     if not result.matched_count:
         raise HTTPException(404, "Purchase order not found")
+    purchase_order = await db["purchase_orders"].find_one({"po_id": po_id}, {"_id": 0})
+    return {"purchase_order": purchase_order}
+
+
+@router.put("/internal/{po_id}")
+async def internal_upsert_purchase_order(
+    po_id: str,
+    document: Dict[str, Any],
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    _require_internal_token(x_internal_service_token)
+    if document.get("po_id") != po_id or not document or len(str(document)) > 50000:
+        raise HTTPException(422, "Purchase order payload is invalid or exceeds the size limit")
+    if "_id" in document or any(str(key).startswith("$") or "." in str(key) for key in document):
+        raise HTTPException(422, "Purchase order payload contains unsupported keys")
+    now = datetime.utcnow()
+    document = dict(document)
+    for key in ("created_at", "sent_at", "reviewed_at"):
+        value = document.get(key)
+        if isinstance(value, str):
+            try:
+                document[key] = datetime.fromisoformat(value.replace("Z", "+00:00")).replace(tzinfo=None)
+            except ValueError:
+                raise HTTPException(422, f"{key} must be a valid ISO datetime")
+    document.setdefault("created_at", now)
+    document["updated_at"] = now
+    await db["purchase_orders"].update_one({"po_id": po_id}, {"$set": document}, upsert=True)
     purchase_order = await db["purchase_orders"].find_one({"po_id": po_id}, {"_id": 0})
     return {"purchase_order": purchase_order}
 

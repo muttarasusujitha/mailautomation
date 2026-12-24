@@ -7,7 +7,7 @@ from typing import Optional
 
 import httpx
 import base64
-from fastapi import APIRouter, Depends, Header, HTTPException, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from motor.motor_asyncio import AsyncIOMotorDatabase
 from pydantic import BaseModel, Field
 
@@ -37,6 +37,91 @@ async def internal_invoice_for_requirement(
         {"requirement_id": requirement_id}, {"_id": 0}, sort=[("created_at", -1)],
     )
     return {"invoice": invoice or {}}
+
+
+def _require_internal_token(token: str | None) -> None:
+    expected = settings.INTERNAL_SERVICE_TOKEN
+    if not expected or not token or not hmac.compare_digest(expected, token):
+        raise HTTPException(401, "Valid internal service token required")
+
+
+@router.get("/internal/by-finance/{finance_id}")
+async def internal_invoice_for_finance(
+    finance_id: str,
+    include_lab: bool = Query(default=False),
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    _require_internal_token(x_internal_service_token)
+    query: dict = {"source_finance_id": finance_id, "status": {"$ne": "superseded"}}
+    if not include_lab:
+        query["invoice_kind"] = {"$ne": "lab"}
+    invoice = await db["invoices"].find_one(query, {"_id": 0}, sort=[("created_at", -1)])
+    return {"invoice": invoice or {}}
+
+
+@router.get("/internal/{invoice_id}")
+async def internal_get_invoice(
+    invoice_id: str,
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    _require_internal_token(x_internal_service_token)
+    invoice = await db["invoices"].find_one({"invoice_id": invoice_id}, {"_id": 0})
+    return {"invoice": invoice or {}}
+
+
+@router.patch("/internal/{invoice_id}")
+async def internal_update_invoice(
+    invoice_id: str,
+    updates: dict,
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    _require_internal_token(x_internal_service_token)
+    allowed = {
+        "status", "sent_to", "sent_at", "send_attempted_at", "email_id", "superseded_by",
+        "client_name", "client_email", "client_billing_address", "client_address",
+        "client_po_number", "client_po_date", "client_gstin", "payment_terms",
+        "source_finance_id", "trainer_id",
+    }
+    if not updates or set(updates) - allowed or len(str(updates)) > 30000:
+        raise HTTPException(422, "Invoice update contains unsupported fields or exceeds the size limit")
+    updates = dict(updates)
+    updates["updated_at"] = datetime.utcnow()
+    result = await db["invoices"].update_one({"invoice_id": invoice_id}, {"$set": updates})
+    if not result.matched_count:
+        raise HTTPException(404, "Invoice not found")
+    invoice = await db["invoices"].find_one({"invoice_id": invoice_id}, {"_id": 0})
+    return {"invoice": invoice}
+
+
+@router.put("/internal/{invoice_id}")
+async def internal_upsert_invoice(
+    invoice_id: str,
+    document: dict,
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    _require_internal_token(x_internal_service_token)
+    if document.get("invoice_id") != invoice_id or not document or len(str(document)) > 50000:
+        raise HTTPException(422, "Invoice payload is invalid or exceeds the size limit")
+    if "_id" in document or any(str(key).startswith("$") or "." in str(key) for key in document):
+        raise HTTPException(422, "Invoice payload contains unsupported keys")
+    now = datetime.utcnow()
+    document = dict(document)
+    for key in ("created_at", "sent_at", "send_attempted_at", "reviewed_at"):
+        value = document.get(key)
+        if isinstance(value, str):
+            try:
+                document[key] = datetime.fromisoformat(value.replace("Z", "+00:00")).replace(tzinfo=None)
+            except ValueError:
+                raise HTTPException(422, f"{key} must be a valid ISO datetime")
+    document.setdefault("created_at", now)
+    document["updated_at"] = now
+    await db["invoices"].update_one({"invoice_id": invoice_id}, {"$set": document}, upsert=True)
+    invoice = await db["invoices"].find_one({"invoice_id": invoice_id}, {"_id": 0})
+    return {"invoice": invoice}
 
 
 class InvoiceSendRequest(BaseModel):

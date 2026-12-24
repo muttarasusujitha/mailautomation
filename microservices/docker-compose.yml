@@ -393,6 +393,8 @@ services:
       EMAIL_SERVICE_URL: ${EMAIL_SERVICE_URL:-http://email-service:8002}
       NOTIFICATION_SERVICE_URL: ${NOTIFICATION_SERVICE_URL:-http://notification-service:8003}
       CORE_API_URL: ${CORE_API_URL:-http://core-api:8001}
+      PURCHASE_ORDER_SERVICE_URL: http://purchase-order-service:8013
+      INVOICE_SERVICE_URL: http://invoice-service:8014
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
       AUTH_SERVICE_URL: http://auth-service:8008
       ASSESSMENT_RUNNER_URL: ${ASSESSMENT_RUNNER_URL:-}
@@ -435,6 +437,10 @@ services:
         condition: service_healthy
       ollama-model-init:
         condition: service_completed_successfully
+      purchase-order-service:
+        condition: service_healthy
+      invoice-service:
+        condition: service_healthy
     expose:
       - "8004"
     healthcheck:

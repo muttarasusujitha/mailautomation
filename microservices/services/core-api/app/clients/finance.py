@@ -62,6 +62,6 @@ async def update_purchase_order(po_id: str, updates: dict[str, Any]) -> dict:
 async def purchase_order_dashboard(start_at: datetime, end_at: datetime) -> dict:
     settings = get_settings()
     return await _request(
-        f"{settings.PURCHASE_ORDER_SERVICE_URL.rstrip('/')}/api/v1/purchase-orders/internal/dashboard-summary",
+        f"{settings.PURCHASE_ORDER_SERVICE_URL.rstrip('/')}/api/v1/purchase-orders/internal/dashboard/summary",
         params={"start_at": start_at.isoformat(), "end_at": end_at.isoformat()},
     )
