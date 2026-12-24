@@ -1,6 +1,7 @@
 """Authenticated clients for the lab-cost request lifecycle."""
 import httpx
 from fastapi import HTTPException
+from fastapi.encoders import jsonable_encoder
 
 from app.config import get_settings
 
@@ -16,7 +17,7 @@ async def _request(method: str, path: str, *, params: dict | None = None, json: 
                 method, url,
                 headers={"X-Internal-Service-Token": settings.INTERNAL_SERVICE_TOKEN},
                 params=params,
-                json=json,
+                json=jsonable_encoder(json) if json is not None else None,
             )
         response.raise_for_status()
         result = response.json()

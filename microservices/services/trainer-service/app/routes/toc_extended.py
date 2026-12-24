@@ -49,6 +49,23 @@ def _validate_internal_lab_payload(payload: Dict[str, Any]) -> None:
         raise HTTPException(422, "Lab-cost update contains unsupported fields")
 
 
+def _decode_internal_lab_dates(value: Any) -> Any:
+    if isinstance(value, dict):
+        decoded = {}
+        for key, item in value.items():
+            if key.endswith("_at") and isinstance(item, str):
+                try:
+                    decoded[key] = datetime.fromisoformat(item.replace("Z", "+00:00")).replace(tzinfo=None)
+                except ValueError:
+                    raise HTTPException(422, f"{key} must be a valid ISO datetime")
+            else:
+                decoded[key] = _decode_internal_lab_dates(item)
+        return decoded
+    if isinstance(value, list):
+        return [_decode_internal_lab_dates(item) for item in value]
+    return value
+
+
 @router.get("/lab-cost/internal/requests/by-source/{source_email_id}")
 async def internal_lab_cost_request_by_source(
     source_email_id: str,
@@ -97,7 +114,7 @@ async def internal_upsert_lab_cost_request(
     _validate_internal_lab_payload(document)
     if not source_email_id:
         raise HTTPException(422, "Source email ID is required")
-    document = dict(document)
+    document = _decode_internal_lab_dates(dict(document))
     inserted_at = document.pop("created_at", datetime.utcnow())
     document["source_email_id"] = document.get("source_email_id") or ""
     document["updated_at"] = datetime.utcnow()
@@ -125,7 +142,7 @@ async def internal_update_lab_cost_request_by_source(
         raise HTTPException(422, "At least one lab-cost update is required")
     if not isinstance(updates, dict) or not isinstance(unset, list) or any(not isinstance(key, str) for key in unset):
         raise HTTPException(422, "Lab-cost update format is invalid")
-    updates = dict(updates)
+    updates = _decode_internal_lab_dates(dict(updates))
     updates["updated_at"] = datetime.utcnow()
     operation: Dict[str, Any] = {"$set": updates}
     if unset:
@@ -155,7 +172,7 @@ async def internal_update_lab_cost_request_by_requirement(
         query["pending_attachments"] = payload["expected_pending_attachments"]
     if not isinstance(updates, dict) or not isinstance(unset, list) or any(not isinstance(key, str) for key in unset):
         raise HTTPException(422, "Lab-cost update format is invalid")
-    updates = dict(updates)
+    updates = _decode_internal_lab_dates(dict(updates))
     updates["updated_at"] = datetime.utcnow()
     operation: Dict[str, Any] = {"$set": updates}
     if unset:
