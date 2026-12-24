@@ -1,8 +1,8 @@
 import { Link, useNavigate } from 'react-router-dom'
 import {
   ArrowRight, BookOpenCheck, BriefcaseBusiness, CalendarCheck2, CheckCircle2,
-  ClipboardList, FileCheck2, Mail, Plane, Search, Send, Sparkles,
-  UsersRound, Workflow,
+  ClipboardList, FileCheck2, IndianRupee, Linkedin, Mail, MessageCircle,
+  Plane, Search, Send, Sparkles, UsersRound, Video, Workflow,
 } from 'lucide-react'
 import BrandMark from '../components/BrandMark'
 
@@ -32,14 +32,15 @@ const capabilities = [
 ]
 
 const networkNodes = [
-  { key: 'request', x: 13, y: 18, icon: Mail, title: 'Client request', detail: 'Email intake', tone: 'amber' },
-  { key: 'resume', x: 42, y: 11, icon: FileCheck2, title: 'Resume evidence', detail: 'Profile parsing', tone: 'blue' },
-  { key: 'linkedin', x: 84, y: 19, icon: Search, title: 'LinkedIn search', detail: 'Trainer discovery', tone: 'violet' },
-  { key: 'matching', x: 86, y: 51, icon: UsersRound, title: 'Match & shortlist', detail: 'Human review', tone: 'sky' },
-  { key: 'outreach', x: 77, y: 81, icon: Send, title: 'Outreach', detail: 'Ollama drafts', tone: 'violet' },
-  { key: 'interview', x: 48, y: 91, icon: CalendarCheck2, title: 'Interview', detail: 'Meet & reminders', tone: 'blue' },
-  { key: 'learning', x: 17, y: 79, icon: BookOpenCheck, title: 'LMS & assessment', detail: 'Materials · grading', tone: 'lime' },
-  { key: 'finance', x: 13, y: 49, icon: ClipboardList, title: 'PO & invoice', detail: 'Finance tracking', tone: 'amber' },
+  { key: 'request', x: 12, y: 18, icon: Mail, title: 'Client request', detail: 'Email intake', tone: 'amber' },
+  { key: 'resume', x: 40, y: 10, icon: FileCheck2, title: 'Resume parsing', detail: 'Profile evidence', tone: 'blue' },
+  { key: 'linkedin', x: 82, y: 18, icon: Linkedin, title: 'LinkedIn search', detail: 'Trainer discovery', tone: 'violet' },
+  { key: 'matching', x: 88, y: 48, icon: UsersRound, title: 'Match & shortlist', detail: 'Staff review', tone: 'sky' },
+  { key: 'outreach', x: 80, y: 78, icon: MessageCircle, title: 'WhatsApp & email', detail: 'Outreach tracking', tone: 'violet' },
+  { key: 'interview', x: 54, y: 91, icon: Video, title: 'Meet + calendar', detail: 'Invites & reminders', tone: 'blue' },
+  { key: 'travel', x: 24, y: 86, icon: Plane, title: 'Travel logistics', detail: 'Ticket itinerary', tone: 'pink' },
+  { key: 'learning', x: 12, y: 62, icon: BookOpenCheck, title: 'LMS assessment', detail: 'Materials · grading', tone: 'lime' },
+  { key: 'finance', x: 12, y: 38, icon: IndianRupee, title: 'PO & invoice', detail: 'Finance tracking', tone: 'amber' },
 ]
 
 const networkTone = {
@@ -48,6 +49,7 @@ const networkTone = {
   violet: { edge: '#9333EA', tile: 'border-fuchsia-500 text-fuchsia-700' },
   amber: { edge: '#EAB308', tile: 'border-yellow-500 text-yellow-700' },
   lime: { edge: '#65A30D', tile: 'border-lime-600 text-lime-700' },
+  pink: { edge: '#DB2777', tile: 'border-pink-500 text-pink-700' },
 }
 
 const teamTone = ['#2563EB', '#06B6D4', '#9333EA', '#0284C7']
@@ -79,29 +81,25 @@ function TeamNetwork() {
 
 function AgentNetwork() {
   return <div className="relative mx-auto w-full max-w-xl" aria-label="Animated TrainerSync workflow graph">
-    <style>{`.solutions-network-grid{background:transparent}.solutions-flow{stroke-dasharray:8 8;animation:solutionsFlow 2.8s linear infinite}.solutions-node{animation:solutionsNodeGlow 4s ease-in-out infinite}.solutions-node:nth-of-type(2n){animation-delay:1s}@keyframes solutionsFlow{to{stroke-dashoffset:-64}}@keyframes solutionsNodeGlow{0%,100%{filter:drop-shadow(0 0 0 rgba(56,189,248,0))}50%{filter:drop-shadow(0 0 10px rgba(56,189,248,.38))}}@media(prefers-reduced-motion:reduce){.solutions-flow,.solutions-node{animation:none!important}.solutions-motion{display:none}}`}</style>
-    <div className="solutions-network-grid relative aspect-[1.17/1] min-h-[390px] overflow-hidden sm:min-h-[430px]">
+    <style>{`.solutions-network-grid{background-image:linear-gradient(rgba(37,99,235,.045) 1px,transparent 1px),linear-gradient(90deg,rgba(37,99,235,.045) 1px,transparent 1px);background-size:36px 36px}.solutions-node{animation:solutionsNodeGlow 4s ease-in-out infinite}@keyframes solutionsNodeGlow{0%,100%{filter:drop-shadow(0 0 0 rgba(56,189,248,0))}50%{filter:drop-shadow(0 0 9px rgba(56,189,248,.32))}}@media(prefers-reduced-motion:reduce){.solutions-node{animation:none!important}.solutions-motion{display:none}}`}</style>
+    <div className="solutions-network-grid relative aspect-[1.17/1] min-h-[390px] overflow-hidden sm:min-h-[470px]">
       <svg className="absolute inset-0 h-full w-full" viewBox="0 0 800 680" preserveAspectRatio="none" aria-hidden="true">
-        <defs><linearGradient id="solutionsLine" x1="0" y1="0" x2="1" y2="1"><stop stopColor="#EAB308" /><stop offset=".28" stopColor="#2563EB" /><stop offset=".58" stopColor="#9333EA" /><stop offset=".82" stopColor="#65A30D" /><stop offset="1" stopColor="#EAB308" /></linearGradient><filter id="solutionsGlow"><feGaussianBlur stdDeviation="3" result="blur" /><feMerge><feMergeNode in="blur" /><feMergeNode in="SourceGraphic" /></feMerge></filter></defs>
-        <g fill="none" strokeWidth="3.5" strokeLinecap="round">
-          <path d="M400 340 C300 280 210 190 104 122" stroke="#EAB308" strokeOpacity=".96" /><path d="M400 340 C400 245 350 160 336 75" stroke="#2563EB" strokeOpacity=".96" />
-          <path d="M400 340 C500 255 590 175 672 129" stroke="#9333EA" strokeOpacity=".96" /><path d="M400 340 C520 335 605 340 688 347" stroke="#0284C7" strokeOpacity=".96" />
-          <path d="M400 340 C515 430 585 505 616 551" stroke="#9333EA" strokeOpacity=".96" /><path d="M400 340 C405 440 390 535 384 619" stroke="#2563EB" strokeOpacity=".96" />
-          <path d="M400 340 C285 425 205 510 136 537" stroke="#65A30D" strokeOpacity=".96" /><path d="M400 340 C285 340 195 338 104 333" stroke="#EAB308" strokeOpacity=".96" />
-          <path d="M104 122 C175 100 245 83 336 75 C475 63 600 92 672 129 C746 168 750 270 688 347 C670 444 655 516 616 551 C551 617 473 632 384 619 C283 605 193 568 136 537 C75 500 62 402 104 333 C135 250 135 180 104 122" stroke="url(#solutionsLine)" strokeOpacity=".34" strokeWidth="2.5" />
+        <g fill="none" strokeWidth="6" strokeLinecap="round" strokeLinejoin="round" opacity=".9">
+          {networkNodes.map(node => {
+            const x = node.x * 8, y = node.y * 6.8
+            const path = `M400 340 C${400 + (x - 400) * .34} ${340 + (y - 340) * .18} ${400 + (x - 400) * .76} ${340 + (y - 340) * .82} ${x} ${y}`
+            return <g key={`edge-${node.key}`}><path d={path} stroke={networkTone[node.tone].edge} /><circle className="solutions-motion" r="5.5" fill={networkTone[node.tone].edge}><animateMotion path={path} dur={`${5 + (node.x % 3)}s`} repeatCount="indefinite" /></circle></g>
+          })}
         </g>
-        <path id="solutions-agent-route" className="solutions-flow" d="M104 122 C175 100 245 83 336 75 C475 63 600 92 672 129 C746 168 750 270 688 347 C670 444 655 516 616 551 C551 617 473 632 384 619 C283 605 193 568 136 537 C75 500 62 402 104 333 C135 250 135 180 104 122" fill="none" stroke="#2563EB" strokeWidth="4.5" filter="url(#solutionsGlow)" />
-        <g className="solutions-motion" filter="url(#solutionsGlow)"><circle r="5" fill="#E0F2FE"><animateMotion dur="13s" repeatCount="indefinite"><mpath href="#solutions-agent-route" /></animateMotion></circle><circle r="3" fill="#C084FC"><animateMotion dur="13s" begin="-6.5s" repeatCount="indefinite"><mpath href="#solutions-agent-route" /></animateMotion></circle></g>
-        {networkNodes.map(node => <circle key={`dot-${node.key}`} cx={`${node.x * 8}`} cy={`${node.y * 6.8}`} r="4" fill={networkTone[node.tone].edge} />)}
-        <circle cx="400" cy="340" r="9" fill="#BAE6FD" filter="url(#solutionsGlow)" />
+        <circle cx="400" cy="340" r="32" fill="#DBEAFE" opacity=".75" /><circle cx="400" cy="340" r="13" fill="#2563EB" />
       </svg>
       {networkNodes.map(({ key, x, y, icon: Icon, title, detail, tone }, index) => <div key={key} className="solutions-node absolute -translate-x-1/2 -translate-y-1/2" style={{ left: `${x}%`, top: `${y}%`, animationDelay: `${index * 260}ms` }}>
-        <div className={`flex min-h-9 w-[118px] items-center gap-1.5 rounded-md border-2 bg-white px-2 py-1 sm:min-h-10 sm:w-[148px] sm:gap-2 sm:px-2.5 ${networkTone[tone].tile}`}><Icon size={15} className="shrink-0 sm:hidden" /><Icon size={17} className="hidden shrink-0 sm:block" /><span className="text-[9px] font-bold leading-3 sm:text-[11px] sm:leading-4">{title}</span></div>
-        <div className="mt-1 w-[118px] text-center sm:w-[148px]"><p className="text-[8px] leading-3 text-slate-600 sm:text-[9px]">{detail}</p></div>
+        <span className={`mx-auto flex h-10 w-10 items-center justify-center rounded-xl border-2 bg-white shadow-[0_8px_22px_rgba(15,23,42,.08)] sm:h-12 sm:w-12 ${networkTone[tone].tile}`}><Icon size={20} className="sm:hidden" /><Icon size={23} className="hidden sm:block" /></span>
+        <div className="mt-1 w-[92px] text-center sm:w-[126px]"><p className="text-[9px] font-extrabold leading-3 text-slate-900 sm:text-[11px] sm:leading-4">{title}</p><p className="mt-0.5 text-[8px] leading-3 text-slate-500 sm:text-[9px]">{detail}</p></div>
       </div>)}
       <div className="absolute left-1/2 top-1/2 z-10 flex -translate-x-1/2 -translate-y-1/2 flex-col items-center">
-        <span className="flex h-12 w-12 items-center justify-center rounded-2xl border border-blue-200/70 bg-blue-600 text-white shadow-[0_0_34px_rgba(59,130,246,.55)] sm:h-14 sm:w-14"><Workflow size={23} /></span>
-        <span className="mt-1.5 rounded-full border border-blue-200 bg-white/95 px-2.5 py-1 text-[8px] font-extrabold tracking-wide text-blue-800 shadow-sm sm:text-[9px]">WORKFLOW ORCHESTRATOR</span>
+        <span className="flex h-12 w-12 items-center justify-center rounded-2xl border-2 border-blue-600 bg-white text-blue-700 shadow-[0_10px_30px_rgba(37,99,235,.2)] sm:h-14 sm:w-14"><Workflow size={24} /></span>
+        <span className="mt-1.5 whitespace-nowrap text-[8px] font-extrabold tracking-wide text-blue-800 sm:text-[9px]">WORKFLOW ORCHESTRATOR</span>
       </div>
     </div>
   </div>
