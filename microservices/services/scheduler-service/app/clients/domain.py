@@ -145,6 +145,61 @@ async def complete_meet_start_notice(*, email_id: str, claim_id: str, now, succe
     return bool(result.get("updated"))
 
 
+async def due_no_show_notices(*, now, due_before, oldest_after, limit: int = 100) -> list[dict]:
+    settings = get_settings()
+    result = await _request(
+        "GET", f"{settings.EMAIL_SERVICE_URL.rstrip('/')}/api/v1/internal/scheduler/no-show-notices/due",
+        params={
+            "now": now.isoformat(),
+            "due_before": due_before.isoformat(),
+            "oldest_after": oldest_after.isoformat(),
+            "limit": limit,
+        },
+    )
+    return result.get("items") or []
+
+
+async def claim_no_show_notice(*, email_id: str, claim_id: str, now, due_before, oldest_after, stale_before) -> dict:
+    settings = get_settings()
+    result = await _request(
+        "POST", f"{settings.EMAIL_SERVICE_URL.rstrip('/')}/api/v1/internal/scheduler/no-show-notices/claim",
+        json={
+            "email_id": email_id,
+            "claim_id": claim_id,
+            "now": now.isoformat(),
+            "due_before": due_before.isoformat(),
+            "oldest_after": oldest_after.isoformat(),
+            "stale_before": stale_before.isoformat(),
+        },
+    )
+    return result if result.get("claimed") else {}
+
+
+async def complete_no_show_notice(*, email_id: str, claim_id: str = "", now, updates: dict) -> bool:
+    settings = get_settings()
+    result = await _request(
+        "POST", f"{settings.EMAIL_SERVICE_URL.rstrip('/')}/api/v1/internal/scheduler/no-show-notices/complete",
+        json={
+            "email_id": email_id,
+            "claim_id": claim_id,
+            "now": now.isoformat(),
+            "updates": {
+                key: value.isoformat() if hasattr(value, "isoformat") else value
+                for key, value in updates.items()
+            },
+        },
+    )
+    return bool(result.get("updated"))
+
+
+async def suppress_no_show_followups(*, requirement_id: str, trainer_id: str, now) -> None:
+    settings = get_settings()
+    await _request(
+        "POST", f"{settings.EMAIL_SERVICE_URL.rstrip('/')}/api/v1/internal/scheduler/no-show-notices/suppress-followups",
+        json={"requirement_id": requirement_id, "trainer_id": trainer_id, "now": now.isoformat()},
+    )
+
+
 async def mark_interview_no_show(requirement_id: str, trainer_id: str) -> None:
     settings = get_settings()
     await _request(

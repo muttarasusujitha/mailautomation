@@ -77,6 +77,22 @@ def _due_meet_start_notice_query(now: datetime, max_retries: int) -> Dict[str, A
     }
 
 
+def _due_no_show_notice_query(now: datetime, due_before: datetime, oldest_after: datetime) -> Dict[str, Any]:
+    return {
+        "direction": "outbound",
+        "mail_type": "mail4",
+        "status": "sent",
+        "interview_scheduled": True,
+        "reschedule_requested": {"$ne": True},
+        "no_show_check_completed": {"$ne": True},
+        "interview_at": {"$lte": due_before, "$gte": oldest_after},
+        "meet_bot_status": {"$in": ["joined", "completed"]},
+        "meet_attendance_source": "meet_bot_visible_participants",
+        "meet_participant_view_available": True,
+        "meet_attendance_observed_at": {"$exists": True},
+    }
+
+
 @router.get("/whatsapp-interview-reminders/due")
 async def due_whatsapp_interview_reminders(
     now: str,
@@ -235,3 +251,131 @@ async def complete_meet_start_notice(
         }},
     )
     return {"updated": bool(result.matched_count)}
+
+
+@router.get("/no-show-notices/due")
+async def due_no_show_notices(
+    now: str,
+    due_before: str,
+    oldest_after: str,
+    limit: int = Query(default=100, ge=1, le=500),
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    if not _internal_authorized(x_internal_service_token):
+        raise HTTPException(401, "Valid internal service token required")
+    query = _due_no_show_notice_query(
+        _parse_datetime(now, "now"),
+        _parse_datetime(due_before, "due_before"),
+        _parse_datetime(oldest_after, "oldest_after"),
+    )
+    items = await db["email_logs"].find(query, {"_id": 0}).limit(limit).to_list(length=limit)
+    return {"items": items}
+
+
+@router.post("/no-show-notices/claim")
+async def claim_no_show_notice(
+    payload: Dict[str, Any],
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    if not _internal_authorized(x_internal_service_token):
+        raise HTTPException(401, "Valid internal service token required")
+    email_id = str(payload.get("email_id") or "").strip()
+    claim_id = str(payload.get("claim_id") or "").strip()
+    if not email_id or not claim_id:
+        raise HTTPException(422, "email_id and claim_id are required")
+    now = _parse_datetime(payload.get("now"), "now")
+    due_before = _parse_datetime(payload.get("due_before"), "due_before")
+    oldest_after = _parse_datetime(payload.get("oldest_after"), "oldest_after")
+    stale_before = _parse_datetime(payload.get("stale_before"), "stale_before")
+    query = _due_no_show_notice_query(now, due_before, oldest_after)
+    claimed = await db["email_logs"].find_one_and_update(
+        {**query, "email_id": email_id, "$or": [
+            {"no_show_check_claimed": {"$ne": True}},
+            {"no_show_check_claimed_at": {"$lte": stale_before}},
+            {"no_show_check_claimed_at": {"$exists": False}},
+        ]},
+        {"$set": {
+            "no_show_check_claimed": True,
+            "no_show_check_claimed_at": now,
+            "no_show_check_claim_id": claim_id,
+        }},
+        projection={"_id": 0, "no_show_notice_attempts": 1},
+    )
+    return {"claimed": bool(claimed), "no_show_notice_attempts": int((claimed or {}).get("no_show_notice_attempts") or 0)}
+
+
+@router.post("/no-show-notices/complete")
+async def complete_no_show_notice(
+    payload: Dict[str, Any],
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    if not _internal_authorized(x_internal_service_token):
+        raise HTTPException(401, "Valid internal service token required")
+    email_id = str(payload.get("email_id") or "").strip()
+    claim_id = str(payload.get("claim_id") or "").strip()
+    if not email_id:
+        raise HTTPException(422, "email_id is required")
+    updates = payload.get("updates")
+    if not isinstance(updates, dict) or not updates:
+        raise HTTPException(422, "No-show outcome updates are required")
+    allowed = {
+        "no_show_check_completed", "no_show_check_completed_at", "no_show_check_result",
+        "no_show_unverifiable_roles", "no_show_notice_attempts", "no_show_notice_roles",
+        "followup_suppressed", "followup_suppressed_at", "updated_at",
+    }
+    if set(updates) - allowed:
+        raise HTTPException(422, "No-show outcome contains unsupported fields")
+    result_key = updates.get("no_show_check_result")
+    if result_key and result_key not in {
+        "interview_completed", "attendance_unverifiable", "both_joined",
+        "client_missing_trainer_joined", "trainer_no_show_notice_sent",
+        "notice_send_failed", "notice_send_failed_max_attempts",
+    }:
+        raise HTTPException(422, "No-show result is invalid")
+    now = _parse_datetime(payload.get("now"), "now")
+    updates = dict(updates)
+    for key in ("no_show_check_completed_at", "followup_suppressed_at"):
+        if key in updates and updates[key] is not None:
+            updates[key] = _parse_datetime(updates[key], key)
+    if "no_show_notice_attempts" in updates and not isinstance(updates["no_show_notice_attempts"], int):
+        raise HTTPException(422, "No-show attempt count must be an integer")
+    for key in ("no_show_unverifiable_roles", "no_show_notice_roles"):
+        if key in updates and (not isinstance(updates[key], list) or any(not isinstance(role, str) for role in updates[key])):
+            raise HTTPException(422, f"{key} must be a list of role names")
+    updates["updated_at"] = now
+    selector = {"email_id": email_id}
+    if claim_id:
+        selector["no_show_check_claim_id"] = claim_id
+    result = await db["email_logs"].update_one(
+        selector,
+        {"$set": updates, "$unset": {
+            "no_show_check_claimed": "",
+            "no_show_check_claimed_at": "",
+            "no_show_check_claim_id": "",
+        }} if claim_id else {"$set": updates},
+    )
+    return {"updated": bool(result.matched_count)}
+
+
+@router.post("/no-show-notices/suppress-followups")
+async def suppress_no_show_followups(
+    payload: Dict[str, Any],
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    if not _internal_authorized(x_internal_service_token):
+        raise HTTPException(401, "Valid internal service token required")
+    requirement_id = str(payload.get("requirement_id") or "").strip()
+    trainer_id = str(payload.get("trainer_id") or "").strip()
+    if not requirement_id or not trainer_id:
+        raise HTTPException(422, "Requirement and trainer IDs are required")
+    now = _parse_datetime(payload.get("now"), "now")
+    result = await db["email_logs"].update_many(
+        {"requirement_id": requirement_id, "trainer_id": trainer_id,
+         "mail_type": {"$in": ["mail1", "mail1_reminder", "mail2_reminder"]}},
+        {"$set": {"followup_suppressed": True, "followup_suppressed_at": now}},
+    )
+    return {"updated_count": int(result.modified_count)}
