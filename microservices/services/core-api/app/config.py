@@ -27,6 +27,7 @@ class Settings(BaseSettings):
     SCHEDULER_SERVICE_URL: str = "http://scheduler-service:8007"
     PURCHASE_ORDER_SERVICE_URL: str = "http://purchase-order-service:8013"
     INVOICE_SERVICE_URL: str = "http://invoice-service:8014"
+    LEARNING_SERVICE_URL: str = "http://learning-service:8015"
     EMAIL_SERVICE_URL: str = "http://email-service:8002"
     NOTIFICATION_SERVICE_URL: str = "http://notification-service:8003"
     INTELLIGENCE_SERVICE_URL: str = "http://intelligence-service:8005"

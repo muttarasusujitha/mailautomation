@@ -181,6 +181,7 @@ services:
       MONGODB_DB_NAME: ${CORE_API_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
       AUTH_SERVICE_URL: http://auth-service:8008
+      LEARNING_SERVICE_URL: http://learning-service:8015
       SECRET_KEY: ${SECRET_KEY:-}
       SCHEDULER_SERVICE_URL: ${SCHEDULER_SERVICE_URL:-http://scheduler-service:8007}
       PURCHASE_ORDER_SERVICE_URL: http://purchase-order-service:8013
@@ -188,6 +189,9 @@ services:
       RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:-}
       RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-}
       RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET:-}
+    depends_on:
+      learning-service:
+        condition: service_healthy
     expose:
       - "8001"
     healthcheck:
@@ -598,7 +602,9 @@ services:
       SERVICE_NAME: learning-service
       DOMAIN_SERVICE_KIND: learning
       PORT: "8015"
-      MONGODB_DB_NAME: ${TRAINER_SERVICE_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}
+      MONGODB_DB_NAME: ${LEARNING_SERVICE_MONGODB_DB_NAME:-${TRAINER_SERVICE_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}}
+      LEARNING_SERVICE_MONGODB_DB_NAME: ${LEARNING_SERVICE_MONGODB_DB_NAME:-${TRAINER_SERVICE_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}}
+      LEARNING_SOURCE_DB: ${LEARNING_SOURCE_DB:-${TRAINER_SERVICE_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}}
       AUTH_SERVICE_URL: http://auth-service:8008
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
       ASSESSMENT_RUNNER_URL: ${ASSESSMENT_RUNNER_URL:-}
