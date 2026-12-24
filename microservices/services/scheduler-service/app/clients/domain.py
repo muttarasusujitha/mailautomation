@@ -58,6 +58,49 @@ async def get_interview_trainer_phone(*, reminder_id: str = "", email_id: str = 
     return str(result.get("trainer_phone") or "").strip()
 
 
+async def due_whatsapp_interview_reminders(*, now, window_end, stale_before, limit: int = 100) -> list[dict]:
+    settings = get_settings()
+    result = await _request(
+        "GET", f"{settings.EMAIL_SERVICE_URL.rstrip('/')}/api/v1/internal/scheduler/whatsapp-interview-reminders/due",
+        params={
+            "now": now.isoformat(),
+            "window_end": window_end.isoformat(),
+            "stale_before": stale_before.isoformat(),
+            "limit": limit,
+        },
+    )
+    return result.get("items") or []
+
+
+async def claim_whatsapp_interview_reminder(*, email_id: str, interview_at, now, window_end, stale_before) -> bool:
+    settings = get_settings()
+    result = await _request(
+        "POST", f"{settings.EMAIL_SERVICE_URL.rstrip('/')}/api/v1/internal/scheduler/whatsapp-interview-reminders/claim",
+        json={
+            "email_id": email_id,
+            "interview_at": interview_at.isoformat() if hasattr(interview_at, "isoformat") else str(interview_at),
+            "now": now.isoformat(),
+            "window_end": window_end.isoformat(),
+            "stale_before": stale_before.isoformat(),
+        },
+    )
+    return bool(result.get("claimed"))
+
+
+async def complete_whatsapp_interview_reminder(*, email_id: str, interview_at, now, status: str) -> bool:
+    settings = get_settings()
+    result = await _request(
+        "POST", f"{settings.EMAIL_SERVICE_URL.rstrip('/')}/api/v1/internal/scheduler/whatsapp-interview-reminders/complete",
+        json={
+            "email_id": email_id,
+            "interview_at": interview_at.isoformat() if hasattr(interview_at, "isoformat") else str(interview_at),
+            "now": now.isoformat(),
+            "status": status,
+        },
+    )
+    return bool(result.get("updated"))
+
+
 async def mark_interview_no_show(requirement_id: str, trainer_id: str) -> None:
     settings = get_settings()
     await _request(

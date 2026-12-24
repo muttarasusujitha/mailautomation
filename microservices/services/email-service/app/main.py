@@ -18,6 +18,7 @@ from app.routes import (
     scheduler_config,
     business_excel,
     client_updates,
+    internal_scheduler,
 )
 
 settings = get_settings()
@@ -112,6 +113,7 @@ app.include_router(business_excel.router,       prefix="/api/v1/business-excel",
 
 # Client updates
 app.include_router(client_updates.router,       prefix="/api/v1/client-updates",    tags=["client-updates"])
+app.include_router(internal_scheduler.router,   prefix="/api/v1/internal/scheduler", tags=["internal-scheduler"])
 
 
 @app.get("/health")
