@@ -50,8 +50,8 @@ Restarting the service or rewriting the same rejected snapshot does not clear it
 
 ## Docker deployment
 
-LinkedIn runs inside `ts-intelligence-service`; it is not a separate container.
-Stage 3 builds its regular Dockerfile, including Playwright and Chromium. Stage 4
+LinkedIn runs in the separate `ts-linkedin-service` runtime, using the shared
+intelligence-service image. Stage 3 builds its regular Dockerfile, including Playwright and Chromium. Stage 4
 pulls and starts that image and runs **Verify LinkedIn Bot Deployment**. This checks
 the API, enabled flag, writable profile, Chromium launch, stored session, and both
 automatic-collection settings. Missing, expired, corrupt, or blocked sessions fail
@@ -59,7 +59,7 @@ that step with an account-reconnection error. A rate-limited session emits a war
 and keeps its cooldown. A saved cookie is reported as `saved_unverified`, not proof
 of live LinkedIn search access. The check does not run searches or change settings.
 Run it manually with:
-`docker exec ts-intelligence-service python -m app.linkedin_deployment`.
+`docker exec ts-linkedin-service python -m app.linkedin_deployment`.
 
 During a stored account cooldown, both enabled collectors report `paused` and
 schedule their next attempt after the cooldown. They do not run a scheduled scan
@@ -73,7 +73,7 @@ the snapshot into the existing container volume, then performs one actual applic
 search and saves its leads. It never sends outreach. Only APPLICATION_SEARCH_READY
 means the deployed search completed; a local SESSION_READY alone is insufficient.
 
-Rebuild the intelligence-service image using its Dockerfile; it installs
+Rebuild the shared intelligence-service image using its Dockerfile; it installs
 Playwright Chromium and the session helper. Compose mounts `linkedin_bot_profile` at
 `/data/linkedin-bot-profile`. Set `LINKEDIN_BOT_ENABLED=true` in `.env` only after
 sign-in. Authentication must run with that same volume on a host with a trusted
@@ -82,7 +82,7 @@ screen. Do not copy a Windows Chromium profile into the Linux container. The
 dedicated helper's `linkedin-session.json` contains portable LinkedIn cookies
 and may be provisioned privately into that volume; never put it in an image.
 After privately provisioning the cookies, verify search in the deployment itself:
-`docker exec ts-intelligence-service python -m app.linkedin_authenticate --verify-only --domain "SAP"`.
+`docker exec ts-linkedin-service python -m app.linkedin_authenticate --verify-only --domain "SAP"`.
 Windows verification does not prove that the Linux fetcher is authenticated.
 If deployment verification fails, stop and complete LinkedIn's required manual
 verification; do not repeatedly retry fetches or report the session as ready.
@@ -205,7 +205,7 @@ to intelligence-service):
 Print it on the server and give it to the PC script:
 
 ```
-docker exec ts-intelligence-service python -m app.lead_agent_token
+docker exec ts-linkedin-service python -m app.lead_agent_token
 ```
 
 The agent sends it in the `X-Lead-Agent-Token` header. A missing or wrong token gets

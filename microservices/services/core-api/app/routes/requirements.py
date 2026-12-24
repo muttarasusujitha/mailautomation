@@ -1899,6 +1899,7 @@ async def generate_invoice_from_requirement_po(
     doc = await db.requirements.find_one({"requirement_id": req_id}, {"_id": 0})
     if not doc:
         raise HTTPException(404, "Requirement not found")
+    settings = get_settings()
 
     # Find linked PO
     po = await db["purchase_orders"].find_one({"requirement_id": req_id, "po_id": {"$not": {"$regex": "^TPO-"}}}, {"_id": 0})
@@ -1961,11 +1962,11 @@ async def generate_invoice_from_requirement_po(
         try:
             async with _httpx.AsyncClient(timeout=30) as client:
                 po_resp = await client.post(
-                    "http://trainer-service:8004/api/v1/purchase-orders/generate",
+                    f"{settings.PURCHASE_ORDER_SERVICE_URL.rstrip('/')}/api/v1/purchase-orders/generate",
                     json=po_payload,
                 )
             if po_resp.status_code >= 400:
-                raise HTTPException(502, f"Trainer service PO creation error: {po_resp.text[:200]}")
+                raise HTTPException(502, f"Purchase order service error: {po_resp.text[:200]}")
             po = po_resp.json().get("purchase_order") or {}
         except HTTPException:
             raise
@@ -2010,7 +2011,7 @@ async def generate_invoice_from_requirement_po(
     try:
         async with _httpx.AsyncClient(timeout=30) as client:
             r = await client.post(
-                f"http://trainer-service:8004/api/v1/purchase-orders/{po_id}/generate-invoice",
+                f"{settings.INVOICE_SERVICE_URL.rstrip('/')}/api/v1/purchase-orders/{po_id}/generate-invoice",
                 json={
                     "invoice_number": payload.invoice_number,
                     "gst_number": payload.gst_number,

@@ -438,7 +438,7 @@ class LeadAgent:
                 return await self._run(client, store, state)
         except AuthError:
             self.say('The server rejected the agent token (HTTP 401). Get a new token on EC2 with '
-                     '"docker exec ts-intelligence-service python -m app.lead_agent_token" and save it to the token file.')
+                     '"docker exec ts-linkedin-service python -m app.lead_agent_token" and save it to the token file.')
             return EXIT_AUTH
         except ServerDisabled:
             self.say('The PC lead agent is switched off on the server (HTTP 503). Nothing more was sent.')

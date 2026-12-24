@@ -25,6 +25,8 @@ class Settings(BaseSettings):
     MONGODB_DB_NAME: str = "trainersync"
     REDIS_URL: str = "redis://127.0.0.1:6379"
     SCHEDULER_SERVICE_URL: str = "http://scheduler-service:8007"
+    PURCHASE_ORDER_SERVICE_URL: str = "http://purchase-order-service:8013"
+    INVOICE_SERVICE_URL: str = "http://invoice-service:8014"
     EMAIL_SERVICE_URL: str = "http://email-service:8002"
     NOTIFICATION_SERVICE_URL: str = "http://notification-service:8003"
     INTELLIGENCE_SERVICE_URL: str = "http://intelligence-service:8005"
