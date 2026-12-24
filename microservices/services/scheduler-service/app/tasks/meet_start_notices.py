@@ -9,6 +9,7 @@ import httpx
 from app.celery_app import celery_app
 from app.config import get_settings
 from app.database import get_db, run_async
+from app.clients.domain import get_shortlist
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -156,10 +157,7 @@ async def _reschedule_in_progress(db, log: dict) -> bool:
     trainer_id = _clean(log.get("trainer_id"))
     if not requirement_id or not trainer_id:
         return False
-    shortlist = await db["shortlists"].find_one(
-        {"requirement_id": requirement_id, "top_trainers.trainer_id": trainer_id},
-        {"_id": 0, "top_trainers.$": 1},
-    ) or {}
+    shortlist = await get_shortlist(requirement_id)
     trainer = next(
         (item for item in shortlist.get("top_trainers") or [] if _clean(item.get("trainer_id")) == trainer_id),
         {},

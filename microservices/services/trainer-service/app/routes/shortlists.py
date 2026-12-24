@@ -50,6 +50,132 @@ async def internal_shortlist_by_requirement(
     return {"shortlist": document or {}}
 
 
+def _mail1_retry_eligibility(retry_before: datetime, stale_claim_before: datetime) -> Dict[str, Any]:
+    return {"$and": [
+        {"$or": [
+            {"last_mail_error": {"$exists": True, "$nin": [None, ""]},
+             "last_mail_type_attempted": {"$in": ["mail1", "first"]},
+             "last_mail_attempted_at": {"$lte": retry_before}},
+            {"pipeline_status": {"$in": ["shortlisted", "pending"]},
+             "last_mail_attempted_at": {"$exists": False},
+             "last_mail_type_attempted": {"$exists": False}},
+        ]},
+        {"$or": [
+            {"mail1_retry_claimed_at": {"$exists": False}},
+            {"mail1_retry_claimed_at": None},
+            {"mail1_retry_claimed_at": {"$lte": stale_claim_before}},
+        ]},
+    ]}
+
+
+@router.get("/internal/mail1-retry-candidates")
+async def internal_mail1_retry_candidates(
+    retry_before: datetime,
+    stale_claim_before: datetime,
+    limit: int = Query(default=100, ge=1, le=500),
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    if not settings.INTERNAL_SERVICE_TOKEN or not x_internal_service_token or not hmac.compare_digest(
+        settings.INTERNAL_SERVICE_TOKEN, x_internal_service_token
+    ):
+        raise HTTPException(401, "Valid internal service token required")
+    eligible = _mail1_retry_eligibility(retry_before, stale_claim_before)
+    cursor = db["shortlists"].find(
+        {"top_trainers": {"$elemMatch": eligible}},
+        {"_id": 0, "requirement_id": 1, "client_email": 1, "client_contact_email": 1, "top_trainers": 1},
+    ).limit(limit)
+    return {"items": [document async for document in cursor]}
+
+
+@router.post("/internal/mail1-retry/claim")
+async def internal_claim_mail1_retry(
+    payload: Dict[str, Any],
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    if not settings.INTERNAL_SERVICE_TOKEN or not x_internal_service_token or not hmac.compare_digest(
+        settings.INTERNAL_SERVICE_TOKEN, x_internal_service_token
+    ):
+        raise HTTPException(401, "Valid internal service token required")
+    try:
+        requirement_id = str(payload["requirement_id"])
+        trainer_id = str(payload["trainer_id"])
+        claim_id = str(payload["claim_id"]).strip()
+        now = datetime.fromisoformat(str(payload["now"]).replace("Z", "+00:00")).replace(tzinfo=None)
+        retry_before = datetime.fromisoformat(str(payload["retry_before"]).replace("Z", "+00:00")).replace(tzinfo=None)
+        stale_claim_before = datetime.fromisoformat(str(payload["stale_claim_before"]).replace("Z", "+00:00")).replace(tzinfo=None)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise HTTPException(422, "Mail 1 retry claim is invalid") from exc
+    if not requirement_id.strip() or not trainer_id.strip() or not claim_id:
+        raise HTTPException(422, "Mail 1 retry claim is invalid")
+    eligible = _mail1_retry_eligibility(retry_before, stale_claim_before)
+    claim = await db["shortlists"].find_one_and_update(
+        {"requirement_id": requirement_id, "top_trainers": {"$elemMatch": {"trainer_id": trainer_id, **eligible}}},
+        {"$set": {
+            "top_trainers.$.mail1_retry_claimed_at": now,
+            "top_trainers.$.mail1_retry_claim_id": claim_id,
+        }},
+        projection={"_id": 0, "requirement_id": 1},
+    )
+    return {"claimed": bool(claim)}
+
+
+@router.post("/internal/mail1-retry/release")
+async def internal_release_mail1_retry(
+    payload: Dict[str, str],
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    if not settings.INTERNAL_SERVICE_TOKEN or not x_internal_service_token or not hmac.compare_digest(
+        settings.INTERNAL_SERVICE_TOKEN, x_internal_service_token
+    ):
+        raise HTTPException(401, "Valid internal service token required")
+    requirement_id = str(payload.get("requirement_id") or "").strip()
+    trainer_id = str(payload.get("trainer_id") or "").strip()
+    claim_id = str(payload.get("claim_id") or "").strip()
+    if not requirement_id or not trainer_id or not claim_id:
+        raise HTTPException(422, "Requirement and trainer IDs are required")
+    await db["shortlists"].update_one(
+        {
+            "requirement_id": requirement_id,
+            "top_trainers": {"$elemMatch": {"trainer_id": trainer_id, "mail1_retry_claim_id": claim_id}},
+        },
+        {"$unset": {
+            "top_trainers.$.mail1_retry_claimed_at": "",
+            "top_trainers.$.mail1_retry_claim_id": "",
+        }},
+    )
+    return {"released": True}
+
+
+@router.post("/internal/interview-no-show")
+async def internal_mark_interview_no_show(
+    payload: Dict[str, str],
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    if not settings.INTERNAL_SERVICE_TOKEN or not x_internal_service_token or not hmac.compare_digest(
+        settings.INTERNAL_SERVICE_TOKEN, x_internal_service_token
+    ):
+        raise HTTPException(401, "Valid internal service token required")
+    requirement_id = str(payload.get("requirement_id") or "").strip()
+    trainer_id = str(payload.get("trainer_id") or "").strip()
+    if not requirement_id or not trainer_id:
+        raise HTTPException(422, "Requirement and trainer IDs are required")
+    now = datetime.utcnow()
+    result = await db["shortlists"].update_one(
+        {"requirement_id": requirement_id, "top_trainers.trainer_id": trainer_id},
+        {"$set": {
+            "top_trainers.$.slot_status": "interview_no_show_awaiting_reply",
+            "top_trainers.$.no_show_notice_sent_at": now,
+            "top_trainers.$.updated_at": now,
+            "updated_at": now,
+        }},
+    )
+    return {"updated": bool(result.modified_count), "matched": bool(result.matched_count)}
+
+
 def _sample_availability_slots() -> str:
     """Return three fresh weekday examples, clearly marked as format only."""
     times = ("10:00 AM to 11:00 AM IST", "2:00 PM to 3:00 PM IST", "11:00 AM to 12:00 PM IST")

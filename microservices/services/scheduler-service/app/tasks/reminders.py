@@ -7,6 +7,7 @@ import httpx
 from app.celery_app import celery_app
 from app.config import get_settings
 from app.database import get_db, run_async
+from app.clients.domain import get_requirement, mail1_retry_candidates, claim_mail1_retry, release_mail1_retry
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -105,42 +106,16 @@ async def _do_retry_failed_mail1():
     now = datetime.utcnow()
     retry_before = now - timedelta(minutes=MAIL1_RETRY_INTERVAL_MINUTES)
     stale_claim_before = now - timedelta(minutes=MAIL1_RETRY_STALE_CLAIM_MINUTES)
-    retry_failure = {
-        "last_mail_error": {"$exists": True, "$nin": [None, ""]},
-        "last_mail_type_attempted": {"$in": ["mail1", "first"]},
-        "last_mail_attempted_at": {"$lte": retry_before},
-    }
-    first_attempt = {
-        "pipeline_status": {"$in": ["shortlisted", "pending"]},
-        "last_mail_attempted_at": {"$exists": False},
-        "last_mail_type_attempted": {"$exists": False},
-    }
-    eligible = {
-        "$and": [
-            {"$or": [retry_failure, first_attempt]},
-            {"$or": [
-                {"mail1_retry_claimed_at": {"$exists": False}},
-                {"mail1_retry_claimed_at": None},
-                {"mail1_retry_claimed_at": {"$lte": stale_claim_before}},
-            ]},
-        ],
-    }
     sent = failed = attempted = 0
-    cursor = db["shortlists"].find(
-        {"top_trainers": {"$elemMatch": eligible}},
-        {"_id": 0, "requirement_id": 1, "top_trainers": 1},
-    ).limit(100)
+    candidates = await mail1_retry_candidates(retry_before, stale_claim_before, limit=100)
 
     async with httpx.AsyncClient(timeout=120) as client:
-        async for shortlist in cursor:
+        for shortlist in candidates:
             requirement_id = str(shortlist.get("requirement_id") or "").strip()
             if not requirement_id:
                 continue
 
-            requirement = await db["requirements"].find_one(
-                {"requirement_id": requirement_id},
-                {"_id": 0, "client_email": 1, "client_contact_email": 1, "client_details.email": 1},
-            ) or {}
+            requirement = await get_requirement(requirement_id)
             client_email = (
                 requirement.get("client_email")
                 or requirement.get("client_contact_email")
@@ -155,16 +130,11 @@ async def _do_retry_failed_mail1():
                 trainer_id = str(trainer.get("trainer_id") or "").strip()
                 if not trainer_id:
                     continue
-                candidate_filter = {
-                    "requirement_id": requirement_id,
-                    "top_trainers": {"$elemMatch": {"trainer_id": trainer_id, **eligible}},
-                }
-                claim = await db["shortlists"].find_one_and_update(
-                    candidate_filter,
-                    {"$set": {"top_trainers.$.mail1_retry_claimed_at": now}},
-                    projection={"_id": 0, "requirement_id": 1},
+                claim_id = await claim_mail1_retry(
+                    requirement_id, trainer_id, now=now, retry_before=retry_before,
+                    stale_claim_before=stale_claim_before,
                 )
-                if not claim:
+                if not claim_id:
                     continue
 
                 attempted += 1
@@ -209,13 +179,7 @@ async def _do_retry_failed_mail1():
                         exc,
                     )
                 finally:
-                    await db["shortlists"].update_one(
-                        {
-                            "requirement_id": requirement_id,
-                            "top_trainers.trainer_id": trainer_id,
-                        },
-                        {"$unset": {"top_trainers.$.mail1_retry_claimed_at": ""}},
-                    )
+                    await release_mail1_retry(requirement_id, trainer_id, claim_id)
 
     return {"attempted": attempted, "sent": sent, "failed": failed}
 

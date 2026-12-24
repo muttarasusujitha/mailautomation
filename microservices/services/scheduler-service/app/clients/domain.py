@@ -1,0 +1,95 @@
+"""Authenticated scheduler reads and claims against domain owners."""
+from uuid import uuid4
+
+import httpx
+from fastapi import HTTPException
+
+from app.config import get_settings
+
+
+async def _request(method: str, url: str, *, params: dict | None = None, json: dict | None = None) -> dict:
+    settings = get_settings()
+    if not settings.INTERNAL_SERVICE_TOKEN:
+        raise HTTPException(503, "Scheduler domain access is not configured")
+    try:
+        async with httpx.AsyncClient(timeout=30) as client:
+            response = await client.request(
+                method, url,
+                headers={"X-Internal-Service-Token": settings.INTERNAL_SERVICE_TOKEN},
+                params=params, json=json,
+            )
+        response.raise_for_status()
+        result = response.json()
+        if not isinstance(result, dict):
+            raise HTTPException(502, "Domain service returned an invalid response")
+        return result
+    except HTTPException:
+        raise
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code == 404:
+            return {}
+        raise HTTPException(503, "Domain service rejected the request") from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(503, "Domain service is unavailable") from exc
+
+
+async def get_requirement(requirement_id: str) -> dict:
+    settings = get_settings()
+    result = await _request(
+        "GET", f"{settings.CORE_API_URL.rstrip('/')}/api/v1/requirements/internal/by-id/{requirement_id}"
+    )
+    return result.get("requirement") or {}
+
+
+async def get_shortlist(requirement_id: str) -> dict:
+    settings = get_settings()
+    result = await _request(
+        "GET", f"{settings.TRAINER_SERVICE_URL.rstrip('/')}/api/v1/shortlists/internal/by-requirement/{requirement_id}"
+    )
+    return result.get("shortlist") or {}
+
+
+async def mark_interview_no_show(requirement_id: str, trainer_id: str) -> None:
+    settings = get_settings()
+    await _request(
+        "POST", f"{settings.TRAINER_SERVICE_URL.rstrip('/')}/api/v1/shortlists/internal/interview-no-show",
+        json={"requirement_id": requirement_id, "trainer_id": trainer_id},
+    )
+
+
+async def mail1_retry_candidates(retry_before, stale_claim_before, limit: int = 100) -> list[dict]:
+    settings = get_settings()
+    result = await _request(
+        "GET", f"{settings.TRAINER_SERVICE_URL.rstrip('/')}/api/v1/shortlists/internal/mail1-retry-candidates",
+        params={
+            "retry_before": retry_before.isoformat(),
+            "stale_claim_before": stale_claim_before.isoformat(),
+            "limit": limit,
+        },
+    )
+    return result.get("items") or []
+
+
+async def claim_mail1_retry(requirement_id: str, trainer_id: str, *, now, retry_before, stale_claim_before) -> str | None:
+    settings = get_settings()
+    claim_id = str(uuid4())
+    result = await _request(
+        "POST", f"{settings.TRAINER_SERVICE_URL.rstrip('/')}/api/v1/shortlists/internal/mail1-retry/claim",
+        json={
+            "requirement_id": requirement_id,
+            "trainer_id": trainer_id,
+            "claim_id": claim_id,
+            "now": now.isoformat(),
+            "retry_before": retry_before.isoformat(),
+            "stale_claim_before": stale_claim_before.isoformat(),
+        },
+    )
+    return claim_id if result.get("claimed") else None
+
+
+async def release_mail1_retry(requirement_id: str, trainer_id: str, claim_id: str) -> None:
+    settings = get_settings()
+    await _request(
+        "POST", f"{settings.TRAINER_SERVICE_URL.rstrip('/')}/api/v1/shortlists/internal/mail1-retry/release",
+        json={"requirement_id": requirement_id, "trainer_id": trainer_id, "claim_id": claim_id},
+    )

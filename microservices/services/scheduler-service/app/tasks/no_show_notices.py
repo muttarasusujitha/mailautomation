@@ -13,6 +13,7 @@ import httpx
 from app.celery_app import celery_app
 from app.config import get_settings
 from app.database import get_db, run_async
+from app.clients.domain import get_requirement, mark_interview_no_show
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -74,14 +75,7 @@ async def _send_due_no_show_notices():
         # Meet attendance information was incomplete or delayed.
         requirement_id = _clean(log.get("requirement_id"))
         if requirement_id:
-            try:
-                requirement = await db["requirements"].find_one(
-                    {"requirement_id": requirement_id},
-                    {"_id": 0, "interview_status": 1},
-                ) or {}
-            except (KeyError, TypeError):
-                # Supports the lightweight database doubles used in tests.
-                requirement = {}
+            requirement = await get_requirement(requirement_id)
             if _clean(requirement.get("interview_status")).lower() == "completed":
                 await db["email_logs"].update_one(
                     {"email_id": email_id},
@@ -250,15 +244,7 @@ async def _send_due_no_show_notices():
                 {"$set": {"followup_suppressed": True, "followup_suppressed_at": now}},
             )
         if complete and _clean(log.get("requirement_id")) and _clean(log.get("trainer_id")):
-            await db["shortlists"].update_one(
-                {"requirement_id": log["requirement_id"], "top_trainers.trainer_id": log["trainer_id"]},
-                {"$set": {
-                    "top_trainers.$.slot_status": "interview_no_show_awaiting_reply",
-                    "top_trainers.$.no_show_notice_sent_at": now,
-                    "top_trainers.$.updated_at": now,
-                    "updated_at": now,
-                }},
-            )
+            await mark_interview_no_show(_clean(log["requirement_id"]), _clean(log["trainer_id"]))
         sent += log_sent
         failed += log_failed
 
