@@ -13,6 +13,8 @@ from motor.motor_asyncio import AsyncIOMotorDatabase
 from pydantic import BaseModel
 
 from app.config import get_settings
+from app.clients.email import get_trainer_email_logs_by_id
+from app.clients.workflow_context import get_requirement
 from shared.database.service import get_db
 
 router = APIRouter()
@@ -410,12 +412,7 @@ class ResumeRequest(BaseModel):
 @router.get("/{trainer_id}/automation-status")
 async def get_automation_status(trainer_id: str, db: AsyncIOMotorDatabase = Depends(get_db)):
     """Return the current pipeline stage for a trainer across all requirements."""
-    logs = await (
-        db["email_logs"]
-        .find({"trainer_id": trainer_id}, {"_id": 0, "mail_type": 1, "requirement_id": 1, "status": 1, "sent_at": 1})
-        .sort("created_at", -1)
-        .to_list(50)
-    )
+    logs = await get_trainer_email_logs_by_id(trainer_id, limit=50)
     by_req: Dict[str, Any] = {}
     for log in logs:
         req_id = log.get("requirement_id", "general")
@@ -429,13 +426,7 @@ async def get_automation_status(trainer_id: str, db: AsyncIOMotorDatabase = Depe
 @router.get("/{trainer_id}/conversation-thread")
 async def get_conversation_thread(trainer_id: str, db: AsyncIOMotorDatabase = Depends(get_db)):
     """Return full email thread for a trainer."""
-    cursor = (
-        db["email_logs"]
-        .find({"trainer_id": trainer_id}, {"_id": 0})
-        .sort("created_at", 1)
-        .limit(200)
-    )
-    items = [d async for d in cursor]
+    items = list(reversed(await get_trainer_email_logs_by_id(trainer_id, limit=200)))
     return {"success": True, "trainer_id": trainer_id, "thread": items, "count": len(items)}
 
 
@@ -460,7 +451,7 @@ async def send_automation_mail(
 
     requirement: Dict[str, Any] = {}
     if payload.requirement_id:
-        requirement = await db["requirements"].find_one({"requirement_id": payload.requirement_id}, {"_id": 0}) or {}
+        requirement = await get_requirement(payload.requirement_id)
 
     # This legacy Trainer page must never fetch email-service/template.py.
     # The live automatic workflow belongs to Shortlist / Shortlist1, where
@@ -555,16 +546,13 @@ async def automation_pipeline_tick(
 
     # Only delivered pipeline mails count. Other mail types (resume requests,
     # client replies) and failed sends must not move or reset the pipeline.
-    latest_log = await db["email_logs"].find_one(
-        {
-            "trainer_id": public_trainer_id,
-            "requirement_id": payload.requirement_id or {"$exists": True},
-            "mail_type": {"$in": sorted(SENDABLE_MAIL_TYPES)},
-            "status": {"$ne": "failed"},
-        },
-        {"_id": 0, "mail_type": 1},
-        sort=[("created_at", -1)],
-    )
+    email_logs = await get_trainer_email_logs_by_id(public_trainer_id, limit=300)
+    latest_log = next((
+        log for log in email_logs
+        if ((log.get("requirement_id") == payload.requirement_id) if payload.requirement_id else bool(log.get("requirement_id")))
+        and log.get("mail_type") in SENDABLE_MAIL_TYPES
+        and log.get("status") != "failed"
+    ), None)
     current_stage = _canonical_mail_type((latest_log or {}).get("mail_type")) or "none"
     if current_stage not in NEXT_STAGES:
         raise HTTPException(409, f"Unknown pipeline stage '{current_stage}' in the email log; not advancing")

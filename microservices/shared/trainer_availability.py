@@ -66,7 +66,14 @@ def training_date_keys(requirement: dict) -> list[str]:
     return sorted(item.isoformat() for item in values)
 
 
-async def trainer_has_date_conflict(db, trainer_id: str, requirement: dict) -> bool:
+async def trainer_has_date_conflict(
+    db,
+    trainer_id: str,
+    requirement: dict,
+    *,
+    linked_requirements: dict[str, dict] | None = None,
+    selected_requirements: list[dict] | None = None,
+) -> bool:
     """Check active reservations and legacy selected pipelines for day overlap."""
     dates = set(training_date_keys(requirement))
     requirement_id = str(requirement.get("requirement_id") or "")
@@ -88,9 +95,13 @@ async def trainer_has_date_conflict(db, trainer_id: str, requirement: dict) -> b
         {"_id": 0, "requirement_id": 1, "training_dates": 1, "timeline_start": 1, "timeline_end": 1, "top_trainers": 1},
     )
     async for shortlist in cursor:
-        linked = await db["requirements"].find_one(
-            {"requirement_id": shortlist.get("requirement_id")}, {"_id": 0},
-        ) or {}
+        linked_id = str(shortlist.get("requirement_id") or "")
+        if linked_requirements is None:
+            linked = await db["requirements"].find_one(
+                {"requirement_id": linked_id}, {"_id": 0},
+            ) or {}
+        else:
+            linked = linked_requirements.get(linked_id) or {}
         if str(linked.get("status") or "").strip().lower() in TERMINAL_REQUIREMENT_STATES:
             continue
         linked_selection = linked.get("selected_trainer_id")
@@ -110,14 +121,22 @@ async def trainer_has_date_conflict(db, trainer_id: str, requirement: dict) -> b
             if not dates or not occupied or dates & occupied:
                 return True
 
-    selected_cursor = db["requirements"].find(
-        {
-            "requirement_id": {"$ne": requirement_id},
-            "selected_trainer_id": trainer_id,
-        },
-        {"_id": 0, "requirement_id": 1, "status": 1, "training_dates": 1, "timeline_start": 1, "timeline_end": 1},
-    )
-    async for selected_requirement in selected_cursor:
+    if selected_requirements is None:
+        selected_cursor = db["requirements"].find(
+            {
+                "requirement_id": {"$ne": requirement_id},
+                "selected_trainer_id": trainer_id,
+            },
+            {"_id": 0, "requirement_id": 1, "selected_trainer_id": 1, "status": 1, "training_dates": 1, "preferred_dates": 1, "dates": 1, "timeline_start": 1, "timeline_end": 1},
+        )
+        selected_rows = [row async for row in selected_cursor]
+    else:
+        selected_rows = selected_requirements
+    for selected_requirement in selected_rows:
+        if str(selected_requirement.get("requirement_id") or "") == requirement_id:
+            continue
+        if str(selected_requirement.get("selected_trainer_id") or "") != str(trainer_id):
+            continue
         if str(selected_requirement.get("status") or "").strip().lower() in TERMINAL_REQUIREMENT_STATES:
             continue
         occupied = set(training_date_keys(selected_requirement))
@@ -152,6 +171,9 @@ async def sync_trainer_date_reservations(
     requirement_id: str,
     trainer_id: str,
     requirement: dict,
+    *,
+    linked_requirements: dict[str, dict] | None = None,
+    selected_requirements: list[dict] | None = None,
 ) -> tuple[bool, str, list[str]]:
     """Atomically reserve every known training day, or leave no partial hold."""
     dates = training_date_keys(requirement)
@@ -164,7 +186,13 @@ async def sync_trainer_date_reservations(
         return False, "Trainer availability is being updated; retry this selection", []
     try:
         schedule_requirement = {**requirement, "requirement_id": requirement_id}
-        if await trainer_has_date_conflict(db, trainer_id, schedule_requirement):
+        if await trainer_has_date_conflict(
+            db,
+            trainer_id,
+            schedule_requirement,
+            linked_requirements=linked_requirements,
+            selected_requirements=selected_requirements,
+        ):
             return False, "Trainer already has an active requirement on overlapping or unconfirmed dates", []
 
         reservation_ids = [f"{trainer_id}:{day}" for day in dates]

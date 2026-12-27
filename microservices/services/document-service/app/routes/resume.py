@@ -8,10 +8,9 @@ import uuid
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
-from motor.motor_asyncio import AsyncIOMotorDatabase
+import httpx
+from fastapi import APIRouter, File, HTTPException, Query, UploadFile
 
-from shared.database.service import get_db
 from shared.object_storage import delete_object, upload_bytes
 from shared.trainer_experience import extract_domain_experience, extract_experience_years
 from app.config import get_settings
@@ -515,8 +514,9 @@ async def _gemini_profile(text: str) -> Dict[str, Any]:
 @router.post("/upload")
 async def upload_resume(
     file: UploadFile = File(...),
-    db: AsyncIOMotorDatabase = Depends(get_db),
 ):
+    if not settings.INTERNAL_SERVICE_TOKEN:
+        raise HTTPException(503, "Resume evidence service access is not configured")
     if file.size and file.size > settings.MAX_UPLOAD_BYTES:
         raise HTTPException(413, "File too large (max 10 MB)")
 
@@ -549,9 +549,7 @@ async def upload_resume(
         profile["needs_review"] = True
     profile = _normalise_profile(profile, raw_text)
 
-    trainer_id = f"TR-{uuid.uuid4().hex[:8].upper()}"
     upload_id = f"RES-{uuid.uuid4().hex[:12].upper()}"
-    now = datetime.utcnow()
     safe_filename = re.sub(r"[^A-Za-z0-9._-]+", "_", (file.filename or "resume"))[:180]
     object_key = f"{settings.RESUME_S3_PREFIX.strip('/')}/{upload_id}/{safe_filename}"
     try:
@@ -567,76 +565,75 @@ async def upload_resume(
         logger.exception("Could not store resume upload %s in S3", upload_id)
         raise HTTPException(503, "Resume storage is unavailable. Please retry the upload.") from exc
 
-    # Check duplicate by email
-    existing = None
-    if profile.get("email"):
-        existing = await db.trainers.find_one(
-            {"email": {"$regex": f"^{re.escape(profile['email'])}$", "$options": "i"}},
-            {"_id": 0, "trainer_id": 1},
-        )
-
-    if existing:
-        trainer_id = existing["trainer_id"]
-        action = "updated"
-    else:
-        action = "inserted"
-
-    upload_record = {
-        "upload_id": upload_id,
-        "trainer_id": trainer_id,
-        "filename": file.filename,
-        "content_type": file.content_type or "application/octet-stream",
-        "original_file_s3_bucket": settings.RESUME_S3_BUCKET,
-        "original_file_s3_key": object_key,
-        "original_file_size": len(file_bytes),
-        "original_file_preserved": True,
-        "processing_status": "extracted",
-        "needs_review": True,
-        "matched_existing_trainer": existing is not None,
-        "extracted_data": profile,
-        "extracted_text": raw_text[:50000],
-        "created_at": now,
-    }
     try:
-        await db.resume_uploads.insert_one(upload_record)
+        async with httpx.AsyncClient(timeout=25) as client:
+            response = await client.post(
+                f"{settings.RESUME_EVIDENCE_SERVICE_URL.rstrip('/')}/api/v1/resume-uploads/internal/uploads",
+                headers={"X-Internal-Service-Token": settings.INTERNAL_SERVICE_TOKEN},
+                json={
+                    "upload_id": upload_id,
+                    "filename": file.filename or "resume",
+                    "content_type": file.content_type or "application/octet-stream",
+                    "s3_bucket": settings.RESUME_S3_BUCKET,
+                    "s3_key": object_key,
+                    "file_size": len(file_bytes),
+                    "profile": profile,
+                    "extracted_text": raw_text[:50000],
+                },
+            )
+            response.raise_for_status()
+            registered = response.json()
     except Exception as exc:
         logger.exception("Could not persist metadata for resume upload %s", upload_id)
         try:
             await asyncio.to_thread(delete_object, settings.RESUME_S3_BUCKET, object_key, settings.S3_REGION)
         except Exception:
             logger.exception("Could not remove orphaned resume object %s", object_key)
-        raise HTTPException(503, "Resume upload could not be saved. Please retry.") from exc
+        raise HTTPException(503, "Resume evidence service could not save the upload. Please retry.") from exc
 
     return {
-        "success": True,
-        "action": action,
-        "trainer_id": trainer_id,
+        **registered,
         "upload_id": upload_id,
-        "duplicate": existing is not None,
-        "processing_status": "extracted",
-        "profile": {k: v for k, v in profile.items() if k not in {"resume", "combined_text"}},
     }
 
 
 @router.get("/uploads")
 async def list_uploads(
-    limit: int = 50,
-    db: AsyncIOMotorDatabase = Depends(get_db),
+    limit: int = Query(50, ge=1, le=100),
 ):
-    cursor = db.resume_uploads.find(
-        {}, {"_id": 0, "extracted_text": 0, "original_file": 0,
-             "original_file_s3_bucket": 0, "original_file_s3_key": 0},
-    ).limit(limit).sort("created_at", -1)
-    items = [d async for d in cursor]
+    settings = get_settings()
+    if not settings.INTERNAL_SERVICE_TOKEN:
+        raise HTTPException(503, "Resume evidence service access is not configured")
+    try:
+        async with httpx.AsyncClient(timeout=20) as client:
+            response = await client.get(
+                f"{settings.RESUME_EVIDENCE_SERVICE_URL.rstrip('/')}/api/v1/resume-uploads/internal/uploads",
+                headers={"X-Internal-Service-Token": settings.INTERNAL_SERVICE_TOKEN},
+                params={"page": 1, "page_size": limit, "exclude_trainer_registration": False},
+            )
+        response.raise_for_status()
+        items = response.json().get("uploads") or []
+    except httpx.HTTPError as exc:
+        raise HTTPException(503, "Resume evidence service is unavailable") from exc
     return {"items": items, "count": len(items)}
 
 
 @router.get("/uploads/{upload_id}")
-async def get_upload(upload_id: str, db: AsyncIOMotorDatabase = Depends(get_db)):
-    doc = await db.resume_uploads.find_one(
-        {"upload_id": upload_id}, {"_id": 0, "extracted_text": 0, "original_file": 0,
-                                   "original_file_s3_bucket": 0, "original_file_s3_key": 0},
-    )
-    if not doc:
-        raise HTTPException(404, "Upload not found")
-    return doc
+async def get_upload(upload_id: str):
+    settings = get_settings()
+    if not settings.INTERNAL_SERVICE_TOKEN:
+        raise HTTPException(503, "Resume evidence service access is not configured")
+    try:
+        async with httpx.AsyncClient(timeout=15) as client:
+            response = await client.get(
+                f"{settings.RESUME_EVIDENCE_SERVICE_URL.rstrip('/')}/api/v1/resume-uploads/internal/uploads/{upload_id}",
+                headers={"X-Internal-Service-Token": settings.INTERNAL_SERVICE_TOKEN},
+            )
+        if response.status_code == 404:
+            raise HTTPException(404, "Upload not found")
+        response.raise_for_status()
+        return response.json().get("upload") or {}
+    except HTTPException:
+        raise
+    except httpx.HTTPError as exc:
+        raise HTTPException(503, "Resume evidence service is unavailable") from exc

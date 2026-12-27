@@ -1,6 +1,5 @@
 """Self-service trainer registration profiles and the staff-facing directory."""
 import json
-import asyncio
 import re
 import secrets
 import logging
@@ -11,8 +10,8 @@ import httpx
 from fastapi import APIRouter, Body, Depends, File, Form, Header, HTTPException, Query, UploadFile
 from fastapi.responses import Response
 from shared.database.service import get_db
-from shared.object_storage import download_bytes
 from app.clients.auth import get_user as get_auth_user
+from app.clients.resume_evidence import download_resume_file, request_resume_evidence
 from app.routes.trainers import _UploadPart, _post_to_document_service
 from app.config import get_settings
 
@@ -145,10 +144,13 @@ async def save_my_profile(
             raise HTTPException(502, 'Resume could not be processed. Please try again.')
         upload_id = uploaded['upload_id']
         resume_filename = file.filename[:240]
-        await db['resume_uploads'].update_one({'upload_id': upload_id}, {'$set': {
-            'source_category': 'trainer_registration', 'owner_user_id': user['user_id'],
-            'trainer_account_email': user['email'], 'trainer_profile_name': profile_name,
-        }})
+        await request_resume_evidence(
+            "PATCH", f"/api/v1/resume-uploads/internal/uploads/{upload_id}",
+            json={
+                "source_category": "trainer_registration", "owner_user_id": user["user_id"],
+                "trainer_account_email": user["email"], "trainer_profile_name": profile_name,
+            },
+        )
     if not upload_id:
         raise HTTPException(400, 'Upload a resume to complete your trainer profile')
 
@@ -198,8 +200,9 @@ async def save_my_profile(
         )
         doc.update({'trainer_id': trainer_id, 'auto_activated_at': now,
                     'activation_source': 'validated_trainer_portal_submission'})
-        await db['resume_uploads'].update_one(
-            {'upload_id': upload_id}, {'$set': {'trainer_id': trainer_id}},
+        await request_resume_evidence(
+            "PATCH", f"/api/v1/resume-uploads/internal/uploads/{upload_id}",
+            json={"trainer_id": trainer_id},
         )
     else:
         # Preserve an existing explicit rejection rather than silently restoring it.
@@ -240,28 +243,24 @@ async def get_trainer_resume(profile_id: str, x_authenticated_user_id: str = Hea
     profile = await db['trainer_profiles'].find_one({'owner_user_id': profile_id}, {'resume_upload_id': 1})
     if not profile or not profile.get('resume_upload_id'):
         raise HTTPException(404, 'Resume not found')
-    resume = await db['resume_uploads'].find_one({'upload_id': profile['resume_upload_id'],
-                                                   'source_category': 'trainer_registration'})
+    result = await request_resume_evidence(
+        "GET", f"/api/v1/resume-uploads/internal/uploads/{profile['resume_upload_id']}"
+    )
+    resume = result.get("upload") or {}
+    if resume.get("source_category") != "trainer_registration":
+        raise HTTPException(404, 'Resume file not found')
     if not resume or not (resume.get('original_file_s3_key') or resume.get('original_file')):
         raise HTTPException(404, 'Resume file not found')
-    filename = re.sub(r'[^A-Za-z0-9._ -]', '_', resume.get('filename') or 'trainer-resume')
     try:
-        content = (
-            await asyncio.to_thread(
-                download_bytes,
-                resume.get('original_file_s3_bucket') or get_settings().RESUME_S3_BUCKET,
-                resume['original_file_s3_key'],
-                get_settings().S3_REGION,
-            )
-            if resume.get('original_file_s3_key')
-            else bytes(resume['original_file'])
-        )
+        content, media_type, disposition = await download_resume_file(profile['resume_upload_id'])
+    except HTTPException:
+        raise
     except Exception as exc:
         logger.exception('Could not retrieve trainer resume %s from S3', profile_id)
         raise HTTPException(503, 'Resume storage is unavailable') from exc
     return Response(content=content,
-                    media_type=resume.get('content_type') or 'application/octet-stream',
-                    headers={'Content-Disposition': f'attachment; filename="{filename}"'})
+                    media_type=media_type,
+                    headers={'Content-Disposition': disposition})
 
 
 @router.post('/portal/applications/{profile_id}/approve')
@@ -272,9 +271,12 @@ async def approve_trainer_application(profile_id: str, x_authenticated_user_id: 
     profile = await db['trainer_profiles'].find_one({'owner_user_id': profile_id})
     if not profile:
         raise HTTPException(404, 'Trainer application not found')
-    upload = await db['resume_uploads'].find_one({
-        'upload_id': profile.get('resume_upload_id'), 'source_category': 'trainer_registration',
-    })
+    result = await request_resume_evidence(
+        "GET", f"/api/v1/resume-uploads/internal/uploads/{profile.get('resume_upload_id')}"
+    )
+    upload = result.get("upload") or {}
+    if upload.get("source_category") != "trainer_registration":
+        upload = None
     if not upload:
         raise HTTPException(404, 'Trainer resume not found')
     extracted = upload.get('extracted_data') or {}
@@ -310,7 +312,10 @@ async def approve_trainer_application(profile_id: str, x_authenticated_user_id: 
     if not existing:
         trainer_doc['created_at'] = datetime.utcnow()
     await db['trainers'].update_one({'trainer_id': trainer_id}, {'$set': trainer_doc}, upsert=True)
-    await db['resume_uploads'].update_one({'upload_id': profile['resume_upload_id']}, {'$set': {'trainer_id': trainer_id}})
+    await request_resume_evidence(
+        "PATCH", f"/api/v1/resume-uploads/internal/uploads/{profile['resume_upload_id']}",
+        json={"trainer_id": trainer_id},
+    )
     await db['trainer_profiles'].update_one({'owner_user_id': profile_id}, {'$set': {
         'status': 'approved', 'trainer_id': trainer_id, 'reviewed_by': reviewer.get('user_id'),
         'reviewed_at': datetime.utcnow(), 'updated_at': datetime.utcnow(),

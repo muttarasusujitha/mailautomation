@@ -11,6 +11,7 @@ from pydantic import BaseModel
 
 from shared.database.service import get_db
 from app.config import get_settings
+from app.clients.admin_settings import get_admin_settings_section, update_teams_tokens
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -23,8 +24,8 @@ SCOPES = "https://graph.microsoft.com/Chat.Create https://graph.microsoft.com/Ch
 
 
 async def _get_teams_cfg(db) -> Dict[str, Any]:
-    doc = await db["admin_settings"].find_one({"settings_id": "default"}, {"_id": 0, "teamsDirectCfg": 1}) or {}
-    cfg = doc.get("teamsDirectCfg") or {}
+    del db
+    cfg = await get_admin_settings_section("teamsDirectCfg")
     return {
         "client_id": cfg.get("clientId") or "",
         "client_secret": cfg.get("clientSecret") or "",
@@ -98,17 +99,11 @@ async def teams_direct_oauth_callback(request: Request, db: AsyncIOMotorDatabase
         raise HTTPException(502, f"Token exchange failed: {resp.text[:300]}")
 
     tokens = resp.json()
-    now = datetime.utcnow()
-    await db["admin_settings"].update_one(
-        {"settings_id": "default"},
-        {"$set": {
-            "teamsDirectCfg.accessToken": tokens.get("access_token", ""),
-            "teamsDirectCfg.refreshToken": tokens.get("refresh_token", ""),
-            "teamsDirectCfg.tokenUpdatedAt": now,
-            "updated_at": now,
-        }},
-        upsert=True,
-    )
+    await update_teams_tokens({
+        "accessToken": tokens.get("access_token", ""),
+        "refreshToken": tokens.get("refresh_token", ""),
+        "tokenUpdatedAt": datetime.utcnow(),
+    })
     return {"success": True, "message": "Teams Direct connected successfully."}
 
 

@@ -11,6 +11,7 @@ from app.routes import (
     free_search,
     ai,
     assistant,
+    internal,
 )
 
 settings = get_settings()
@@ -46,6 +47,7 @@ app.include_router(contact_finder.router,       prefix="/api/v1/contact-finder",
 app.include_router(free_search.router,          prefix="/api/v1/intelligence/trainers",     tags=["free-search"])
 app.include_router(ai.router,                   prefix="/api/v1/ai",                        tags=["ai"])
 app.include_router(assistant.router,            prefix="/api/v1/assistant",                 tags=["assistant"])
+app.include_router(internal.router,             prefix="/api/v1/internal",                  tags=["internal"])
 
 
 @app.get("/health")

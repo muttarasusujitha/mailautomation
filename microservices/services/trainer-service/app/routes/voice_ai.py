@@ -314,14 +314,14 @@ async def execute_voice_action(payload: VoiceExecuteRequest, db: AsyncIOMotorDat
         raise HTTPException(400, "Only trainer shortlist voice commands can be executed right now")
 
     requirement_payload = _requirement_payload(payload, analysis)
-    core_url = settings.CORE_API_URL.rstrip("/")
+    requirements_url = settings.CLIENT_REQUIREMENTS_SERVICE_URL.rstrip("/")
     try:
         async with httpx.AsyncClient(timeout=120) as client:
-            response = await client.post(f"{core_url}/api/v1/requirements", json=requirement_payload)
-            if response.status_code >= 400 and core_url != "http://127.0.0.1:8001":
-                response = await client.post("http://127.0.0.1:8001/api/v1/requirements", json=requirement_payload)
+            response = await client.post(
+                f"{requirements_url}/api/v1/requirements", json=requirement_payload,
+            )
     except httpx.RequestError as exc:
-        raise HTTPException(502, f"Could not reach requirement service: {exc}") from exc
+        raise HTTPException(502, "Could not reach client-requirements service") from exc
 
     if response.status_code >= 400:
         raise HTTPException(response.status_code, response.text[:500])

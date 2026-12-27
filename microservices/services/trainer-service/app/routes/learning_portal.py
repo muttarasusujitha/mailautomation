@@ -26,6 +26,7 @@ from motor.motor_asyncio import AsyncIOMotorGridFSBucket
 from pymongo import ReturnDocument
 
 from app.clients.auth import get_user as get_auth_user
+from app.clients.workflow_context import get_learning_requirement_option, get_learning_requirement_options
 from app.config import get_settings
 from shared.database.service import get_db
 from app.project_capstone_profile import PROFILE_ID as PROJECT_CAPSTONE_PROFILE_ID, REQUIRED_GATES, RUBRIC_CATEGORIES, build_validation_report, namespace_for
@@ -2211,21 +2212,14 @@ async def list_courses(x_authenticated_user_id: str = Header(default=''), db=Dep
 @router.get('/learning-portal/requirements')
 async def list_course_requirements(x_authenticated_user_id: str = Header(default=''), db=Depends(get_db)):
     user = await _trainer(x_authenticated_user_id)
-    cursor = db['requirements'].find({'client_portal_user_id': {'$exists': True, '$ne': ''}}, {
-        '_id': 0, 'requirement_id': 1, 'title': 1, 'domain': 1, 'client_company': 1,
-        'client_name': 1, 'client_email': 1, 'timeline_start': 1, 'created_at': 1,
-    }).sort('created_at', -1).limit(500)
-    return {'items': [item async for item in cursor], 'trainer_user_id': user['user_id']}
+    return {'items': await get_learning_requirement_options(), 'trainer_user_id': user['user_id']}
 
 
 @router.post('/learning-portal/courses')
 async def create_course(payload: dict = Body(...), x_authenticated_user_id: str = Header(default=''), db=Depends(get_db)):
     user = await _trainer(x_authenticated_user_id)
     requirement_id = _text(payload.get('requirement_id'), 'Client requirement', 80, True)
-    requirement = await db['requirements'].find_one({'requirement_id': requirement_id}, {
-        '_id': 0, 'requirement_id': 1, 'client_portal_user_id': 1, 'client_company': 1,
-        'client_name': 1, 'client_email': 1, 'title': 1,
-    }) if requirement_id else None
+    requirement = await get_learning_requirement_option(requirement_id) if requirement_id else None
     if requirement_id and (not requirement or not requirement.get('client_portal_user_id')):
         raise HTTPException(400, 'Choose a valid client portal requirement to connect this course to the client gradebook')
     now = datetime.utcnow()

@@ -6,6 +6,7 @@ Money and lab defaults that belong to the other side, or only to the lab
 workbook, are left out of both replies.
 """
 
+import asyncio
 import re
 from email.utils import parseaddr
 from typing import Any, Dict, List, Optional
@@ -644,27 +645,21 @@ def prepare_trainer_reply(
     return reply
 
 
-async def _optional_find(db: Any, collection: str, query: Dict[str, Any]) -> Dict[str, Any]:
-    try:
-        store = db[collection]
-    except (KeyError, TypeError):
-        return {}
-    if store is None:
-        return {}
-    found = await store.find_one(query, {"_id": 0})
-    return found or {}
-
-
 async def trainer_reply_for_email(db: Any, email_doc: Dict[str, Any], question: str) -> Dict[str, Any]:
     from app.routes.inbox import _find_shortlist_trainer
+    from app.clients.workflow_context import get_requirement, get_shortlist, get_trainer
 
     requirement_id = _text(email_doc.get("requirement_id"))
     trainer_id = _text(email_doc.get("trainer_id"))
-    requirement = await _optional_find(db, "requirements", {"requirement_id": requirement_id}) if requirement_id else {}
-    shortlist = await _optional_find(db, "shortlists", {"requirement_id": requirement_id}) if requirement_id else {}
+    if requirement_id:
+        requirement, shortlist = await asyncio.gather(
+            get_requirement(requirement_id), get_shortlist(requirement_id),
+        )
+    else:
+        requirement, shortlist = {}, {}
     trainer = _find_shortlist_trainer(shortlist, trainer_id) if trainer_id else {}
     if not trainer and trainer_id:
-        trainer = await _optional_find(db, "trainers", {"trainer_id": trainer_id})
+        trainer = await get_trainer(trainer_id)
     if not trainer:
         trainer = {
             "trainer_id": trainer_id,
@@ -740,12 +735,14 @@ async def reply_for_stored_message(db: Any, email_doc: Dict[str, Any]) -> Dict[s
     if person == "trainer" or email_doc.get("trainer_id"):
         return await trainer_reply_for_email(db, email_doc, message)
 
+    from app.clients.workflow_context import get_requirement, get_requirement_by_client_email
+
     requirement: Dict[str, Any] = {}
     requirement_id = _text(email_doc.get("requirement_id"))
     if requirement_id:
-        requirement = await _optional_find(db, "requirements", {"requirement_id": requirement_id})
+        requirement = await get_requirement(requirement_id)
     elif extracted.get("client_email"):
-        requirement = await _optional_find(db, "requirements", {"client_email": extracted.get("client_email")})
+        requirement = await get_requirement_by_client_email(str(extracted["client_email"]))
     engine_reply = _first_requirement_engine_reply(email_doc, subject, message, current_extracted, requirement)
     if engine_reply:
         return engine_reply

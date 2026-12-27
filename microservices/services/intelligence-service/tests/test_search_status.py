@@ -124,9 +124,11 @@ def response(status, payload=None, url='http://test'):
 
 def free_search(settings, **patches):
     from app.routes import free_search as module
+    if not hasattr(settings, 'LINKEDIN_SERVICE_URL'):
+        settings.LINKEDIN_SERVICE_URL = 'http://linkedin-service:8016'
     payload = module.FreeSearchRequest(domain='Python', query='Python', max_results=20, include_domains=['linkedin.com'])
     with patch.object(module, 'get_settings', return_value=settings):
-        return asyncio.run(module.free_search_trainers(payload, None))
+        return asyncio.run(module.free_search_trainers(payload))
 
 
 def test_free_search_without_a_key_reports_tavily_and_the_engines():

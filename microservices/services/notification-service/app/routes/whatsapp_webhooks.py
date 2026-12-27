@@ -10,6 +10,7 @@ from motor.motor_asyncio import AsyncIOMotorDatabase
 
 from shared.database.service import get_db
 from app.config import get_settings
+from app.clients.admin_settings import get_admin_settings_section
 from app.clients.requirements import update_whatsapp_group
 
 router = APIRouter()
@@ -20,8 +21,8 @@ settings = get_settings()
 # ── helpers ───────────────────────────────────────────────────────────────────
 
 async def _get_cfg(db) -> Dict[str, Any]:
-    doc = await db["admin_settings"].find_one({"settings_id": "default"}, {"_id": 0, "twilioCfg": 1}) or {}
-    return doc.get("twilioCfg") or {}
+    del db
+    return await get_admin_settings_section("twilioCfg")
 
 
 async def _log_inbound(db, payload: Dict[str, Any]) -> None:
@@ -35,8 +36,7 @@ async def _send_trainer_selection_group_invites(db, task: Dict[str, Any], group_
     import httpx
     from app.whatsapp import META_GRAPH_API_BASE, _plain_phone
 
-    admin = await db["admin_settings"].find_one({"settings_id": "default"}, {"_id": 0, "twilioCfg": 1}) or {}
-    cfg = admin.get("twilioCfg") or {}
+    cfg = await get_admin_settings_section("twilioCfg")
     template = cfg.get("metaGroupInviteTemplateName") or settings.META_WHATSAPP_GROUP_INVITE_TEMPLATE_NAME
     token = cfg.get("metaAccessToken") or settings.META_WHATSAPP_ACCESS_TOKEN
     phone_id = cfg.get("metaPhoneNumberId") or settings.META_WHATSAPP_PHONE_NUMBER_ID

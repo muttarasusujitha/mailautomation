@@ -1,7 +1,9 @@
 """CRUD endpoints for trainers."""
 import io
 import hmac
+import math
 import re
+import uuid
 import zipfile
 from datetime import datetime
 from typing import Any, Dict, List, Optional
@@ -12,10 +14,64 @@ from motor.motor_asyncio import AsyncIOMotorDatabase
 from pydantic import BaseModel
 
 from app.config import get_settings
+from app.clients.resume_evidence import request_resume_evidence
+from app.clients.workflow_context import get_curriculum_domain_terms
 from shared.database.service import get_db
-from shared.trainer_identity import trainer_identity_key_expression
+from shared.trainer_identity import count_unique_trainers, trainer_identity_key_expression
 
 router = APIRouter()
+
+
+@router.get("/internal/dashboard-summary")
+async def internal_dashboard_summary(
+    since: datetime,
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    settings = get_settings()
+    if not settings.INTERNAL_SERVICE_TOKEN or not x_internal_service_token or not hmac.compare_digest(
+        settings.INTERNAL_SERVICE_TOKEN, x_internal_service_token
+    ):
+        raise HTTPException(401, "Valid internal service token required")
+    trainers = db["trainers"]
+    return {
+        "total": await count_unique_trainers(trainers),
+        "confirmed": await count_unique_trainers(trainers, {"status": "confirmed"}),
+        "confirmed_since": await count_unique_trainers(
+            trainers, {"status": "confirmed", "created_at": {"$gte": since}},
+        ),
+        "shortlists_total": await db["shortlists"].count_documents({}),
+    }
+
+
+@router.get("/internal/dashboard-analytics")
+async def internal_dashboard_analytics(
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    settings = get_settings()
+    if not settings.INTERNAL_SERVICE_TOKEN or not x_internal_service_token or not hmac.compare_digest(
+        settings.INTERNAL_SERVICE_TOKEN, x_internal_service_token
+    ):
+        raise HTTPException(401, "Valid internal service token required")
+    pipeline = [
+        {"$unwind": "$top_trainers"},
+        {"$group": {"_id": "$top_trainers.pipeline_status", "count": {"$sum": 1}}},
+        {"$sort": {"count": -1}},
+    ]
+    stages = {
+        str(row["_id"]): int(row.get("count") or 0)
+        async for row in db["shortlists"].aggregate(pipeline)
+        if row.get("_id")
+    }
+    total_in_pipeline = await db["shortlists"].count_documents({
+        "top_trainers.pipeline_status": {"$in": [
+            "shortlisted", "mail1_sent", "waiting_reply1", "waiting_reply2", "interested",
+            "selected", "toc_requested", "training_confirmed", "po_requested", "client_po_received",
+            "invoice_generated", "invoice_sent",
+        ]}
+    })
+    return {"stages": stages, "total_in_pipeline": total_in_pipeline}
 
 
 @router.get("/internal/by-id/{trainer_id}")
@@ -31,6 +87,470 @@ async def internal_trainer_by_id(
         raise HTTPException(401, "Valid internal service token required")
     trainer = await db["trainers"].find_one({"trainer_id": trainer_id}, {"_id": 0})
     return {"trainer": trainer or {}}
+
+
+@router.get("/internal/by-id/{trainer_id}/travel-profile")
+async def internal_trainer_travel_profile(
+    trainer_id: str,
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    """Return only traveler details needed for an approved booking workflow."""
+    settings = get_settings()
+    if not settings.INTERNAL_SERVICE_TOKEN or not x_internal_service_token or not hmac.compare_digest(
+        settings.INTERNAL_SERVICE_TOKEN, x_internal_service_token
+    ):
+        raise HTTPException(401, "Valid internal service token required")
+    trainer = await db["trainers"].find_one(
+        {"trainer_id": trainer_id}, {"_id": 0, "name": 1, "email": 1, "phone": 1},
+    )
+    return {"trainer": trainer or {}}
+
+
+@router.get("/internal/categorisation-candidates")
+async def internal_trainer_categorisation_candidates(
+    limit: int = Query(default=20, ge=1, le=100),
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    """Return bounded trainer-owned profiles needing AI categorisation."""
+    settings = get_settings()
+    if not settings.INTERNAL_SERVICE_TOKEN or not x_internal_service_token or not hmac.compare_digest(
+        settings.INTERNAL_SERVICE_TOKEN, x_internal_service_token
+    ):
+        raise HTTPException(401, "Valid internal service token required")
+    projection = {
+        "_id": 0, "trainer_id": 1, "name": 1, "technologies": 1, "skills": 1,
+        "certifications": 1, "experience_years": 1, "summary": 1, "past_clients": 1,
+        "training_count": 1, "location": 1, "category": 1, "secondary_categories": 1,
+        "specialty_tags": 1, "primary_category": 1,
+    }
+    query = {"$or": [
+        {"primary_category": {"$exists": False}},
+        {"primary_category": None},
+        {"primary_category": ""},
+    ]}
+    trainers = await db["trainers"].find(query, projection).limit(limit).to_list(length=limit)
+    return {"trainers": trainers}
+
+
+@router.patch("/internal/by-id/{trainer_id}/categorisation")
+async def internal_apply_trainer_categorisation(
+    trainer_id: str,
+    payload: Dict[str, Any],
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    """Apply an allowlisted categorisation result to its trainer-owned profile."""
+    settings = get_settings()
+    if not settings.INTERNAL_SERVICE_TOKEN or not x_internal_service_token or not hmac.compare_digest(
+        settings.INTERNAL_SERVICE_TOKEN, x_internal_service_token
+    ):
+        raise HTTPException(401, "Valid internal service token required")
+    allowed = {
+        "primary_category", "secondary_categories", "domain", "specialisation_tags",
+        "industry_focus", "skill_level_map", "language_of_delivery", "confidence",
+        "needs_review", "reasoning", "categorisation_model",
+    }
+    if not payload or set(payload) - allowed:
+        raise HTTPException(422, "Categorisation result contains unsupported fields")
+    updates = dict(payload)
+    if "primary_category" in updates:
+        updates["technology_category"] = updates["primary_category"]
+    updates["updated_at"] = datetime.utcnow()
+    result = await db["trainers"].update_one({"trainer_id": trainer_id}, {"$set": updates})
+    if not result.matched_count:
+        raise HTTPException(404, "Trainer not found")
+    return {"updated": True, "trainer_id": trainer_id}
+
+
+@router.patch("/internal/by-id/{trainer_id}/approve-profile")
+async def internal_approve_trainer_profile(
+    trainer_id: str,
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    settings = get_settings()
+    if not settings.INTERNAL_SERVICE_TOKEN or not x_internal_service_token or not hmac.compare_digest(
+        settings.INTERNAL_SERVICE_TOKEN, x_internal_service_token
+    ):
+        raise HTTPException(401, "Valid internal service token required")
+    result = await db["trainers"].update_one(
+        {"trainer_id": trainer_id},
+        {"$set": {"needs_review": False, "profile_reviewed_at": datetime.utcnow(), "updated_at": datetime.utcnow()}},
+    )
+    if not result.matched_count:
+        raise HTTPException(404, "Trainer not found")
+    return {"success": True, "trainer_id": trainer_id}
+
+
+@router.get("/internal/by-email")
+async def internal_trainer_by_email(
+    email: str = Query(..., min_length=3, max_length=320),
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    """Resolve resume duplicate identity without exposing trainer storage."""
+    settings = get_settings()
+    if not settings.INTERNAL_SERVICE_TOKEN or not x_internal_service_token or not hmac.compare_digest(
+        settings.INTERNAL_SERVICE_TOKEN, x_internal_service_token
+    ):
+        raise HTTPException(401, "Valid internal service token required")
+    normalized_email = str(email or "").strip().lower()
+    if not normalized_email or "@" not in normalized_email:
+        raise HTTPException(422, "A valid email is required")
+    trainer = await db["trainers"].find_one(
+        {"email": {"$regex": "^" + re.escape(normalized_email) + "$", "$options": "i"}},
+        {"_id": 0, "trainer_id": 1},
+    )
+    return {"trainer_id": str((trainer or {}).get("trainer_id") or "")}
+
+
+@router.post("/internal/by-ids")
+async def internal_trainers_by_ids(
+    payload: Dict[str, Any],
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    settings = get_settings()
+    if not settings.INTERNAL_SERVICE_TOKEN or not x_internal_service_token or not hmac.compare_digest(
+        settings.INTERNAL_SERVICE_TOKEN, x_internal_service_token
+    ):
+        raise HTTPException(401, "Valid internal service token required")
+    raw_ids = payload.get("trainer_ids")
+    if not isinstance(raw_ids, list) or len(raw_ids) > 200:
+        raise HTTPException(422, "trainer_ids must be a list of at most 200 IDs")
+    trainer_ids = list(dict.fromkeys(
+        str(value).strip() for value in raw_ids if value is not None and str(value).strip()
+    ))
+    if not trainer_ids:
+        return {"trainers": {}}
+    documents = await db["trainers"].find(
+        {"trainer_id": {"$in": trainer_ids}}, {"_id": 0},
+    ).limit(200).to_list(length=200)
+    return {"trainers": {str(document.get("trainer_id")): document for document in documents}}
+
+
+@router.post("/internal/profiles/by-owner-ids")
+async def internal_profiles_by_owner_ids(
+    payload: Dict[str, Any],
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    """Return the minimal trainer profile fields needed by the LMS team view."""
+    settings = get_settings()
+    if not settings.INTERNAL_SERVICE_TOKEN or not x_internal_service_token or not hmac.compare_digest(
+        settings.INTERNAL_SERVICE_TOKEN, x_internal_service_token
+    ):
+        raise HTTPException(401, "Valid internal service token required")
+    raw_ids = payload.get("owner_user_ids")
+    if not isinstance(raw_ids, list) or len(raw_ids) > 500:
+        raise HTTPException(422, "owner_user_ids must be a list of at most 500 IDs")
+    owner_ids = list(dict.fromkeys(
+        str(value).strip() for value in raw_ids if value is not None and str(value).strip()
+    ))
+    if not owner_ids:
+        return {"profiles": {}}
+    documents = await db["trainer_profiles"].find(
+        {"owner_user_id": {"$in": owner_ids}},
+        {"_id": 0, "owner_user_id": 1, "profile_name": 1, "email": 1},
+    ).limit(500).to_list(length=500)
+    return {"profiles": {str(document.get("owner_user_id")): document for document in documents}}
+
+
+@router.get("/internal/matching-candidates")
+async def internal_matching_candidates(
+    limit: int = Query(default=5000, ge=1, le=10000),
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    """Provide non-sensitive trainer evidence to the matching bounded context."""
+    settings = get_settings()
+    if not settings.INTERNAL_SERVICE_TOKEN or not x_internal_service_token or not hmac.compare_digest(
+        settings.INTERNAL_SERVICE_TOKEN, x_internal_service_token
+    ):
+        raise HTTPException(401, "Valid internal service token required")
+    projection = {"_id": 0, "resume": 0, "combined_text": 0}
+    documents = await db["trainers"].find(
+        {"status": {"$nin": ["rejected", "declined", "interested", "confirmed"]}}, projection
+    ).limit(limit).to_list(length=limit)
+    for document in documents:
+        document["_id"] = str(document.get("_id", ""))
+    return {"trainers": documents, "count": len(documents)}
+
+
+@router.get("/internal/outreach-evidence")
+async def internal_outreach_evidence(
+    email: str = Query(default="", max_length=320),
+    trainer_ids: List[str] = Query(default=[]),
+    topics: List[str] = Query(default=[]),
+    limit: int = Query(default=5, ge=1, le=10),
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    """Give LinkedIn outreach a small, allowlisted trainer evidence view."""
+    settings = get_settings()
+    if not settings.INTERNAL_SERVICE_TOKEN or not x_internal_service_token or not hmac.compare_digest(
+        settings.INTERNAL_SERVICE_TOKEN, x_internal_service_token
+    ):
+        raise HTTPException(401, "Valid internal service token required")
+    normalized_ids = list(dict.fromkeys(value.strip() for value in trainer_ids if value.strip()))[:10]
+    normalized_topics = list(dict.fromkeys(value.strip() for value in topics if value.strip()))[:8]
+    normalized_email = email.strip().lower()
+    if normalized_email:
+        query: Dict[str, Any] = {
+            "email": {"$regex": "^" + re.escape(normalized_email) + "$", "$options": "i"},
+            "status": {"$nin": ["rejected", "declined"]},
+        }
+        projection = {"_id": 0, "trainer_id": 1}
+        limit = 1
+    elif normalized_ids:
+        query = {
+            "trainer_id": {"$in": normalized_ids},
+            "status": {"$nin": ["rejected", "declined"]},
+        }
+        projection = {"_id": 0, "trainer_id": 1, "name": 1, "skills": 1,
+                      "technologies": 1, "experience_years": 1, "certifications": 1}
+    elif normalized_topics:
+        pattern = "|".join(re.escape(value) for value in normalized_topics)
+        query = {
+            "$or": [
+                {field: {"$regex": pattern, "$options": "i"}}
+                for field in ("skills", "technologies")
+            ],
+            "status": {"$nin": ["rejected", "declined"]},
+        }
+        projection = {"_id": 0, "trainer_id": 1, "name": 1, "skills": 1,
+                      "technologies": 1, "experience_years": 1, "certifications": 1}
+    else:
+        return {"trainers": []}
+    rows = await db["trainers"].find(query, projection).limit(limit).to_list(length=limit)
+    return {"trainers": [row for row in rows if row.get("trainer_id")]}
+
+
+@router.get("/internal/export")
+async def internal_export_trainers(
+    limit: int = Query(default=500, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0),
+    category: str = Query(default="", max_length=120),
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    """Provide bounded trainer records for document-service exports."""
+    settings = get_settings()
+    if not settings.INTERNAL_SERVICE_TOKEN or not x_internal_service_token or not hmac.compare_digest(
+        settings.INTERNAL_SERVICE_TOKEN, x_internal_service_token
+    ):
+        raise HTTPException(401, "Valid internal service token required")
+    query: Dict[str, Any] = {}
+    if category.strip():
+        query["technology_category"] = {"$regex": re.escape(category.strip()), "$options": "i"}
+    documents = await db["trainers"].find(
+        query, {"_id": 0, "resume": 0, "combined_text": 0},
+    ).sort("_id", 1).skip(offset).limit(limit).to_list(length=limit)
+    return {"items": documents, "next_offset": offset + len(documents) if len(documents) == limit else None}
+
+
+@router.get("/internal/count")
+async def internal_trainer_count(
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    settings = get_settings()
+    if not settings.INTERNAL_SERVICE_TOKEN or not x_internal_service_token or not hmac.compare_digest(
+        settings.INTERNAL_SERVICE_TOKEN, x_internal_service_token
+    ):
+        raise HTTPException(401, "Valid internal service token required")
+    return {"count": await db["trainers"].count_documents({})}
+
+
+@router.post("/internal/resume-profile/confirm")
+async def internal_confirm_resume_profile(
+    payload: Dict[str, Any],
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    """Apply reviewed resume evidence to trainer records owned by this service."""
+    settings = get_settings()
+    if not settings.INTERNAL_SERVICE_TOKEN or not x_internal_service_token or not hmac.compare_digest(
+        settings.INTERNAL_SERVICE_TOKEN, x_internal_service_token
+    ):
+        raise HTTPException(401, "Valid internal service token required")
+
+    trainer_id = str(payload.get("trainer_id") or "").strip()
+    profile = payload.get("profile") if isinstance(payload.get("profile"), dict) else {}
+    corrections = payload.get("corrections") if isinstance(payload.get("corrections"), dict) else {}
+    profile = {**profile, **corrections}
+    allowed = {
+        "name", "email", "phone", "location", "linkedin", "role_designation",
+        "experience_years", "experience_raw", "skills", "technologies",
+        "technology_category", "primary_category", "secondary_categories", "category", "domain", "summary",
+        "education", "domain_experience", "experience_by_domain", "certifications",
+        "training_count", "past_clients", "day_rate", "hourly_rate", "profile_score",
+        "resume_rank_score", "trainer_rating", "score_breakdown",
+    }
+    fields = {key: value for key, value in profile.items()
+              if key in allowed and value not in (None, "", [])}
+    if not fields.get("name") and not fields.get("email"):
+        raise HTTPException(422, "Add a trainer name or email before confirming this resume")
+
+    existing = await db["trainers"].find_one(
+        {"trainer_id": trainer_id}, {"_id": 0, "trainer_id": 1, "created_at": 1, "status": 1}
+    ) if trainer_id else None
+    if not existing and fields.get("email"):
+        existing = await db["trainers"].find_one(
+            {"email": {"$regex": f"^{re.escape(str(fields['email']))}$", "$options": "i"}},
+            {"_id": 0, "trainer_id": 1, "created_at": 1, "status": 1},
+        )
+    if str((existing or {}).get("status") or "").strip().lower() in {"rejected", "declined"}:
+        return {"trainer_id": str(existing.get("trainer_id") or trainer_id), "action": "existing_exclusion_preserved"}
+    if existing:
+        trainer_id = str(existing.get("trainer_id") or trainer_id)
+
+    now = datetime.utcnow()
+    updates = {**fields, "needs_review": False, "updated_at": now}
+    if payload.get("extracted_text"):
+        updates["resume"] = str(payload["extracted_text"])[:50000]
+    if not existing:
+        updates.update({"trainer_id": trainer_id, "source": "resume_upload", "status": "new", "created_at": now})
+    await db["trainers"].update_one(
+        {"trainer_id": trainer_id}, {"$set": updates}, upsert=not bool(existing)
+    )
+    return {"trainer_id": trainer_id, "action": "updated" if existing else "inserted"}
+
+
+@router.get("/internal/agent-candidates")
+async def internal_agent_application_candidates(
+    limit: int = Query(default=25, ge=1, le=100),
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    settings = get_settings()
+    if not settings.INTERNAL_SERVICE_TOKEN or not x_internal_service_token or not hmac.compare_digest(
+        settings.INTERNAL_SERVICE_TOKEN, x_internal_service_token
+    ):
+        raise HTTPException(401, "Valid internal service token required")
+    rows = await db["trainer_profiles"].find(
+        {"status": "pending_review", "source_category": "trainer_registration"},
+        {"_id": 0, "owner_user_id": 1, "profile_name": 1, "email": 1,
+         "experience_years": 1, "linkedin_url": 1, "domains": 1, "skills": 1,
+         "certifications": 1, "summary": 1, "resume_upload_id": 1,
+         "availability": 1, "timezone": 1, "preferred_delivery_modes": 1,
+         "expected_day_rate": 1, "source_category": 1, "status": 1},
+    ).sort("updated_at", -1).limit(limit).to_list(length=limit)
+    return {"applications": rows}
+
+
+@router.get("/internal/agent-trainer-state")
+async def internal_agent_trainer_state(
+    trainer_id: str = "",
+    email: str = "",
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    settings = get_settings()
+    if not settings.INTERNAL_SERVICE_TOKEN or not x_internal_service_token or not hmac.compare_digest(
+        settings.INTERNAL_SERVICE_TOKEN, x_internal_service_token
+    ):
+        raise HTTPException(401, "Valid internal service token required")
+    trainer_id = trainer_id.strip()
+    email = email.strip()
+    if not trainer_id and not email:
+        raise HTTPException(422, "trainer_id or email is required")
+    query = {"trainer_id": trainer_id} if trainer_id else {
+        "email": {"$regex": f"^{re.escape(email)}$", "$options": "i"}
+    }
+    trainer = await db["trainers"].find_one(query, {"_id": 0, "trainer_id": 1, "status": 1})
+    return {"trainer": trainer or {}}
+
+
+@router.post("/internal/agent-applications/{owner_user_id}/activate")
+async def internal_activate_agent_application(
+    owner_user_id: str,
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    settings = get_settings()
+    if not settings.INTERNAL_SERVICE_TOKEN or not x_internal_service_token or not hmac.compare_digest(
+        settings.INTERNAL_SERVICE_TOKEN, x_internal_service_token
+    ):
+        raise HTTPException(401, "Valid internal service token required")
+    profile = await db["trainer_profiles"].find_one(
+        {"owner_user_id": owner_user_id, "source_category": "trainer_registration"}, {"_id": 0},
+    )
+    if not profile:
+        raise HTTPException(404, "Pending trainer application not found")
+    current_status = str(profile.get("status") or "").lower()
+    if current_status == "active" and profile.get("trainer_id"):
+        return {"activated": True, "status": "profile_activated", "trainer_id": profile["trainer_id"]}
+    if current_status != "pending_review":
+        raise HTTPException(404, "Pending trainer application not found")
+    upload_id = str(profile.get("resume_upload_id") or "").strip()
+    if not upload_id:
+        raise HTTPException(422, "Trainer application has no resume upload")
+    upload_result = await request_resume_evidence(
+        "GET", f"/api/v1/resume-uploads/internal/uploads/{upload_id}/agent-record",
+    )
+    upload = upload_result.get("upload") or {}
+    if upload.get("source_category") != "trainer_registration":
+        raise HTTPException(422, "Resume evidence does not belong to a trainer registration")
+    email = str(profile.get("email") or "").strip().lower()
+    domains = profile.get("domains") or []
+    if not (email and str(profile.get("profile_name") or "").strip() and domains and profile.get("skills")):
+        raise HTTPException(422, "Trainer application is missing required profile evidence")
+    existing = await db["trainers"].find_one(
+        {"email": {"$regex": f"^{re.escape(email)}$", "$options": "i"}},
+        {"_id": 0, "trainer_id": 1, "status": 1, "created_at": 1},
+    )
+    if str((existing or {}).get("status") or "").lower() in {"rejected", "declined"}:
+        return {"activated": False, "status": "existing_exclusion_preserved", "trainer_id": existing.get("trainer_id", "")}
+    trainer_id = str((existing or {}).get("trainer_id") or upload.get("trainer_id") or f"TR-{uuid.uuid4().hex[:8].upper()}")
+    skills = []
+    for item in profile.get("skills") or []:
+        if isinstance(item, dict):
+            skills.extend([str(item.get("name") or "").strip(), *[str(value).strip() for value in item.get("subskills") or []]])
+        elif item:
+            skills.append(str(item).strip())
+    skills = list(dict.fromkeys(item for item in skills if item))
+    try:
+        experience = float(profile.get("experience_years") or 0)
+    except (TypeError, ValueError):
+        experience = 0.0
+    if not math.isfinite(experience) or not 0 <= experience <= 70:
+        experience = 0.0
+    now = datetime.utcnow()
+    trainer = {
+        "trainer_id": trainer_id, "name": str(profile.get("profile_name") or "").strip(), "email": email,
+        "experience_years": experience, "linkedin": str(profile.get("linkedin_url") or "").strip(),
+        "skills": skills, "technology_category": domains[0], "secondary_categories": domains[1:],
+        "certifications": profile.get("certifications") or [], "availability": str(profile.get("availability") or "").strip(),
+        "timezone": str(profile.get("timezone") or "").strip(),
+        "preferred_delivery_modes": profile.get("preferred_delivery_modes") or [],
+        "day_rate": profile.get("expected_day_rate"), "bio": str(profile.get("summary") or "")[:2000],
+        "upload_id": upload_id, "resume_upload_id": upload_id, "source_sheet": "trainer_registration",
+        "source": "trainer_registration", "category": "trainer_registration", "needs_review": False,
+        "resume_evidence_status": "trainer_submitted", "status": str((existing or {}).get("status") or "new"),
+        "updated_at": now,
+    }
+    if not existing:
+        trainer["created_at"] = now
+    await db["trainers"].update_one({"trainer_id": trainer_id}, {"$set": trainer}, upsert=True)
+    await request_resume_evidence(
+        "PATCH", f"/api/v1/resume-uploads/internal/uploads/{upload_id}/agent-state",
+        json={"set": {"trainer_id": trainer_id}},
+    )
+    activation = await db["trainer_profiles"].update_one(
+        {"owner_user_id": owner_user_id, "status": "pending_review"},
+        {"$set": {"status": "active", "trainer_id": trainer_id,
+                  "activation_source": "scheduled_automation", "auto_activated_at": now, "updated_at": now}},
+    )
+    if not activation.matched_count:
+        refreshed = await db["trainer_profiles"].find_one(
+            {"owner_user_id": owner_user_id, "status": "active", "trainer_id": trainer_id}, {"_id": 1},
+        )
+        if not refreshed:
+            raise HTTPException(409, "Trainer application changed while it was being activated")
+    return {"activated": True, "status": "profile_activated", "trainer_id": trainer_id}
 
 CATEGORY_RULES = [
     ("DevOps", ["devops", "docker", "kubernetes", "jenkins", "terraform", "ansible", "ci/cd", "prometheus", "grafana", "helm"]),
@@ -189,7 +709,7 @@ def _compact_key(value: Any) -> str:
     return re.sub(r"[^a-z0-9]+", "", str(value or "").lower())
 
 
-async def _domain_terms(db: AsyncIOMotorDatabase, value: str) -> List[str]:
+async def _domain_terms(value: str) -> List[str]:
     text = value.strip()
     compact = _compact_key(text)
     aliases = {
@@ -201,8 +721,7 @@ async def _domain_terms(db: AsyncIOMotorDatabase, value: str) -> List[str]:
         "devops": ["DevOps", "Docker", "Kubernetes", "Jenkins", "Terraform"],
     }
     terms = aliases.get(compact, [text])
-    cursor = db["toc_knowledge"].find({}, {"_id": 0, "domain": 1, "key": 1, "name": 1, "aliases": 1, "toc": 1})
-    async for doc in cursor:
+    for doc in await get_curriculum_domain_terms():
         toc = doc.get("toc") if isinstance(doc.get("toc"), dict) else {}
         doc_terms = [
             doc.get("domain"),
@@ -220,14 +739,14 @@ async def _domain_terms(db: AsyncIOMotorDatabase, value: str) -> List[str]:
     return _unique_list(terms)
 
 
-async def _domain_search_clauses(db: AsyncIOMotorDatabase, value: str) -> List[Dict[str, Any]]:
+async def _domain_search_clauses(value: str) -> List[Dict[str, Any]]:
     fields = [
         "technology_category", "primary_category", "category", "domain",
         "secondary_categories", "skills", "technologies",
         "resume", "combined_text", "extracted_text", "summary", "bio",
         "role_designation",
     ]
-    terms = await _domain_terms(db, value)
+    terms = await _domain_terms(value)
     return [
         _regex_clause(field, term)
         for term in terms
@@ -695,7 +1214,7 @@ async def list_trainers(
             _regex_clause("category", category),
         ])
     if domain:
-        _append_or(query, await _domain_search_clauses(db, domain))
+        _append_or(query, await _domain_search_clauses(domain))
     if industry:
         _append_or(query, [
             _regex_clause("industry_focus", industry),
@@ -837,7 +1356,7 @@ async def semantic_trainer_search(
             if term
         ]
     if domain:
-        _append_or(candidate_query, await _domain_search_clauses(db, domain))
+        _append_or(candidate_query, await _domain_search_clauses(domain))
     if category:
         _append_or(candidate_query, [
             _regex_clause(field, category)
@@ -1044,7 +1563,6 @@ async def categorise_single_trainer(trainer_id: str, db: AsyncIOMotorDatabase = 
 async def upload_resume_alias(
     request: Request,
     confirm: bool = Query(False),
-    db: AsyncIOMotorDatabase = Depends(get_db),
 ):
     """Frontend-compatible alias: accepts file/files fields and optional ZIPs."""
     form = await request.form()
@@ -1074,12 +1592,12 @@ async def upload_resume_alias(
             response_data = await _post_to_document_service(part)
             result = _upload_result(part.filename, response_data)
             if confirm and result.get("upload_id"):
-                from app.routes.resume_uploads import ConfirmResumeRequest, confirm_resume
-                result.update(await confirm_resume(
-                    result["upload_id"],
-                    ConfirmResumeRequest(upload_id=result["upload_id"]),
-                    db,
-                ))
+                confirmed = await request_resume_evidence(
+                    "POST",
+                    f"/api/v1/resume-uploads/confirm-resume/{result['upload_id']}",
+                    json={"upload_id": result["upload_id"]},
+                )
+                result.update(confirmed)
             results.append(result)
         except Exception as exc:
             results.append({
@@ -1109,44 +1627,34 @@ async def upload_resume_alias(
 
 
 @router.get("/resume-status/{upload_id}")
-async def trainer_resume_status_alias(upload_id: str, db: AsyncIOMotorDatabase = Depends(get_db)):
+async def trainer_resume_status_alias(upload_id: str):
     """Alias: GET /resume-uploads/resume-status/{upload_id}."""
-    doc = await db["resume_uploads"].find_one(
-        {"upload_id": upload_id},
-        {"_id": 0, "upload_id": 1, "processing_status": 1, "trainer_id": 1, "filename": 1, "created_at": 1},
+    return await request_resume_evidence(
+        "GET", f"/api/v1/resume-uploads/resume-status/{upload_id}"
     )
-    if not doc:
-        raise HTTPException(404, "Upload not found")
-    return {"success": True, **doc}
 
 
 @router.get("/by-upload/{upload_id}")
-async def trainer_by_upload_alias(upload_id: str, db: AsyncIOMotorDatabase = Depends(get_db)):
+async def trainer_by_upload_alias(upload_id: str):
     """Alias: GET /resume-uploads/by-upload/{upload_id}."""
-    upload = await db["resume_uploads"].find_one({"upload_id": upload_id}, {"_id": 0, "extracted_text": 0})
-    if not upload:
-        raise HTTPException(404, "Upload not found")
-    trainer_id = upload.get("trainer_id")
-    trainer = {}
-    if trainer_id:
-        trainer = await db["trainers"].find_one({"trainer_id": trainer_id}, {"_id": 0, "resume": 0}) or {}
-    return {"success": True, "upload": upload, "trainer": trainer}
+    return await request_resume_evidence(
+        "GET", f"/api/v1/resume-uploads/by-upload/{upload_id}"
+    )
 
 
 @router.post("/confirm-resume/{upload_id}")
-async def confirm_resume_alias(
-    upload_id: str,
-    db: AsyncIOMotorDatabase = Depends(get_db),
-):
+async def confirm_resume_alias(upload_id: str):
     """Apply the extracted preview and confirm it in one operation."""
-    from app.routes.resume_uploads import ConfirmResumeRequest, confirm_resume
-    return await confirm_resume(upload_id, ConfirmResumeRequest(upload_id=upload_id), db)
+    return await request_resume_evidence(
+        "POST",
+        f"/api/v1/resume-uploads/confirm-resume/{upload_id}",
+        json={"upload_id": upload_id},
+    )
 
 
 @router.post("/confirm-resumes")
 async def confirm_resumes_alias(
     payload: BulkConfirmAliasRequest,
-    db: AsyncIOMotorDatabase = Depends(get_db),
 ):
     """Alias: POST /resume-uploads/confirm-resumes."""
     confirmed = 0
@@ -1154,12 +1662,11 @@ async def confirm_resumes_alias(
     inserted = updated = 0
     corrections = payload.corrections or {}
     for uid in payload.upload_ids:
-        from app.routes.resume_uploads import ConfirmResumeRequest, confirm_resume
         try:
-            result = await confirm_resume(
-                uid,
-                ConfirmResumeRequest(upload_id=uid, corrections=corrections.get(uid) or None),
-                db,
+            result = await request_resume_evidence(
+                "POST",
+                f"/api/v1/resume-uploads/confirm-resume/{uid}",
+                json={"upload_id": uid, "corrections": corrections.get(uid) or None},
             )
             confirmed += 1
             inserted += result.get("action") == "inserted"

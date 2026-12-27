@@ -15,7 +15,7 @@ from app.routes import accounts
 def isolated_settings(monkeypatch):
     settings = SimpleNamespace(allowed_origins_list=[], FRONTEND_URL='http://localhost',
                                MONGODB_URL='mongodb+srv://test-user:test-password@unit-test.mongodb.net/test', MONGODB_DB_NAME='test',
-                               AUTH_MONGODB_URL='', AUTH_MONGODB_DB_NAME='test_auth',
+                               AUTH_MONGODB_URL='mongodb+srv://test-user:test-password@unit-test.mongodb.net/test-auth', AUTH_MONGODB_DB_NAME='test_auth',
                                AUTH_SESSION_HOURS=12, AUTH_COOKIE_SECURE=False)
     monkeypatch.setattr(security, 'get_settings', lambda: settings)
     monkeypatch.setattr(manage_users, 'get_settings', lambda: settings)

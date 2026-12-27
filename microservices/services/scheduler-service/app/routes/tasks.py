@@ -95,32 +95,16 @@ class TestLogRequest(BaseModel):
 
 
 @router.post("/create-test-log")
-async def create_test_log(payload: TestLogRequest):
-    from datetime import datetime, timedelta
-    from app.database import get_db
-    import uuid
-
-    db = get_db()
-    now = datetime.utcnow()
-    sent_at = now - timedelta(hours=payload.hours_ago)
-    log = {
-        "email_id": f"EMT-{uuid.uuid4().hex[:10].upper()}",
-        "direction": "outbound",
-        "recipient": payload.to,
-        "subject": "Test followup",
-        "body_snippet": "Test body",
-        "status": "sent",
-        "customer_id": None,
-        "requirement_id": payload.requirement_id,
-        "mail_type": payload.mail_type,
-        "trainer_name": payload.trainer_name,
-        "sent_at": sent_at,
-        "created_at": now,
-        "updated_at": now,
-        "reminder_sent": True,
-    }
-    await db.email_logs.insert_one(log)
-    return {"success": True, "email_id": log["email_id"], "sent_at": sent_at}
+async def create_test_log(payload: TestLogRequest, request: Request):
+    from app.config import get_settings
+    token = get_settings().INTERNAL_SERVICE_TOKEN
+    supplied = request.headers.get("X-Internal-Service-Token", "")
+    if not token:
+        raise HTTPException(503, "Internal service authentication is not configured")
+    if not hmac.compare_digest(supplied, token):
+        raise HTTPException(403, "Invalid internal service token")
+    from app.clients.domain import create_email_test_log
+    return await create_email_test_log(payload.model_dump())
 
 
 @router.post("/cleanup-logs", response_model=TriggerResponse)

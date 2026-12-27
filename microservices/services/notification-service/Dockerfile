@@ -5,6 +5,7 @@ COPY microservices/shared /app/shared
 COPY microservices/services/notification-service/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY microservices/services/notification-service/app ./app
+COPY microservices/scripts/migrate_domain_database.py /app/migrate_domain_database.py
 ENV PYTHONPATH=/app
 ENV PYTHONUNBUFFERED=1
 EXPOSE 8003

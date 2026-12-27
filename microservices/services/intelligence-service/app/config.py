@@ -24,6 +24,10 @@ class Settings(BaseSettings):
 
     MONGODB_URL: str = ""
     MONGODB_DB_NAME: str = "trainersync"
+    TRAINER_SERVICE_URL: str = "http://trainer-service:8004"
+    LINKEDIN_SERVICE_URL: str = "http://linkedin-service:8005"
+    EMAIL_SERVICE_URL: str = "http://email-service:8002"
+    INTERNAL_SERVICE_TOKEN: str = ""
     REDIS_URL: str = "redis://127.0.0.1:6379"
     CURRICULUM_S3_BUCKET: str = "trainersync-prod-storage-356794254063-ap-southeast-2-an"
     CURRICULUM_S3_KEY: str = "toc-datasets/current.zip"

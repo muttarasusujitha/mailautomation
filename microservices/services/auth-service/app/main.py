@@ -3,7 +3,7 @@ from fastapi import FastAPI, Depends
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import get_settings
-from shared.database.service import init_db as connect_service_db, shutdown_db
+from shared.database.service import shutdown_db
 from app.database import get_auth_db, init_auth_db
 from app.routes import accounts, admin, internal
 from app.security import ensure_indexes, require_admin
@@ -13,7 +13,6 @@ settings = get_settings()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    await connect_service_db(settings)
     await init_auth_db()
     await ensure_indexes(await get_auth_db())
     yield

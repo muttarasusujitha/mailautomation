@@ -1,26 +1,16 @@
-from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import get_settings
-from shared.database.service import init_db as connect_service_db, shutdown_db
 from app.routes import resume, pdf, excel
 
 settings = get_settings()
-
-
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    await connect_service_db(settings)
-    yield
-    await shutdown_db()
 
 
 app = FastAPI(
     title="Document Service",
     description="Resume upload & parsing, PDF generation, Excel export/import",
     version="1.0.0",
-    lifespan=lifespan,
 )
 
 app.add_middleware(

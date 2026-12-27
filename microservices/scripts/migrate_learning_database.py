@@ -8,6 +8,7 @@ import os
 import sys
 
 from pymongo import MongoClient, ReplaceOne
+from migrate_domain_database import id_fingerprint
 
 
 COLLECTIONS = (
@@ -29,6 +30,11 @@ COLLECTIONS = (
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apply", action="store_true", help="copy data; default only reports source and target counts")
+    parser.add_argument(
+        "--source-write-paused",
+        action="store_true",
+        help="confirm LMS writes are paused for a consistent copy",
+    )
     args = parser.parse_args()
 
     mongo_url = os.getenv("MONGODB_ATLAS_URL") or os.getenv("MONGODB_URL")
@@ -39,6 +45,9 @@ def main() -> int:
         return 2
     if source_name == target_name:
         print("Source and target database names must differ.", file=sys.stderr)
+        return 2
+    if args.apply and not args.source_write_paused:
+        print("Refusing an online copy; rerun with --source-write-paused after pausing LMS writes.", file=sys.stderr)
         return 2
 
     client = MongoClient(mongo_url, serverSelectionTimeoutMS=15000)
@@ -63,17 +72,29 @@ def main() -> int:
             if operations:
                 target[name].bulk_write(operations, ordered=False)
                 totals["copied"] += len(operations)
+            for index in source[name].list_indexes():
+                if index.get("name") == "_id_":
+                    continue
+                options = {
+                    key: value
+                    for key, value in index.items()
+                    if key not in {"key", "name", "ns", "v"}
+                }
+                target[name].create_index(index["key"], name=index["name"], **options)
 
         if args.apply:
             mismatches = []
             for name in COLLECTIONS:
                 source_count = source[name].count_documents({})
                 target_count = target[name].count_documents({})
-                print(f"{name}: source_after={source_count}, target_after={target_count}")
-                if source_count != target_count:
+                ids_match = id_fingerprint(source[name]) == id_fingerprint(target[name])
+                print(
+                    f"{name}: source_after={source_count}, target_after={target_count}, ids_match={ids_match}"
+                )
+                if not ids_match:
                     mismatches.append(name)
             if mismatches:
-                print("Count verification failed for: " + ", ".join(mismatches), file=sys.stderr)
+                print("ID verification failed for: " + ", ".join(mismatches), file=sys.stderr)
                 return 1
             print(f"Copied/upserted {totals['copied']} documents. Source data was retained.")
         else:

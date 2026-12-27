@@ -6,10 +6,12 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+import httpx
 from fastapi import APIRouter, Body, Depends, HTTPException, Response
 from motor.motor_asyncio import AsyncIOMotorDatabase
 from pydantic import BaseModel
 
+from app.config import get_settings
 from shared.database.service import get_db
 
 router = APIRouter()
@@ -2736,17 +2738,41 @@ def _shortlist_rows(shortlists: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return rows
 
 
+async def _internal_export_items(base_url: str, path: str, *, limit: int, params: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
+    settings = get_settings()
+    if not settings.INTERNAL_SERVICE_TOKEN:
+        raise HTTPException(503, "Owner service access is not configured")
+    try:
+        async with httpx.AsyncClient(timeout=30) as client:
+            response = await client.get(
+                f"{base_url.rstrip('/')}{path}",
+                headers={"X-Internal-Service-Token": settings.INTERNAL_SERVICE_TOKEN},
+                params={"limit": limit, **(params or {})},
+            )
+        response.raise_for_status()
+        items = response.json().get("items")
+        if not isinstance(items, list) or any(not isinstance(item, dict) for item in items):
+            raise HTTPException(502, "Owner service returned invalid export rows")
+        return items
+    except HTTPException:
+        raise
+    except httpx.HTTPError as exc:
+        raise HTTPException(503, "Owner service is unavailable for export") from exc
+
+
 @router.get("/trainers")
 async def export_trainers(
     limit: int = 500,
     category: Optional[str] = None,
-    db: AsyncIOMotorDatabase = Depends(get_db),
 ):
-    query: Dict[str, Any] = {}
-    if category:
-        query["technology_category"] = {"$regex": category, "$options": "i"}
-    cursor = db.trainers.find(query, {"_id": 0, "resume": 0, "combined_text": 0}).limit(limit)
-    rows = [_clean(d) async for d in cursor]
+    limit = max(1, min(int(limit), 1000))
+    settings = get_settings()
+    rows = [_clean(item) for item in await _internal_export_items(
+        settings.TRAINER_SERVICE_URL,
+        "/api/v1/trainers/internal/export",
+        limit=limit,
+        params={"category": category or ""},
+    )]
     try:
         xlsx = _to_excel(rows, "Trainers")
         return Response(
@@ -2762,13 +2788,22 @@ async def export_trainers(
 async def export_requirements(
     limit: int = 500,
     status: Optional[str] = None,
-    db: AsyncIOMotorDatabase = Depends(get_db),
 ):
-    query: Dict[str, Any] = {}
-    if status:
-        query["status"] = status
-    cursor = db.requirements.find(query, {"_id": 0}).limit(limit)
-    rows = [_clean(d) async for d in cursor]
+    limit = max(1, min(int(limit), 1000))
+    settings = get_settings()
+    if not settings.INTERNAL_SERVICE_TOKEN:
+        raise HTTPException(503, "Client requirements service access is not configured")
+    try:
+        async with httpx.AsyncClient(timeout=30) as client:
+            response = await client.get(
+                f"{settings.CLIENT_REQUIREMENTS_SERVICE_URL.rstrip('/')}/api/v1/requirements/internal/export",
+                headers={"X-Internal-Service-Token": settings.INTERNAL_SERVICE_TOKEN},
+                params={"limit": limit, "status": status},
+            )
+        response.raise_for_status()
+        rows = [_clean(item) for item in (response.json().get("items") or [])]
+    except httpx.HTTPError as exc:
+        raise HTTPException(503, "Client requirements service is unavailable") from exc
     try:
         xlsx = _to_excel(rows, "Requirements")
         return Response(
@@ -2784,13 +2819,16 @@ async def export_requirements(
 async def export_shortlists(
     limit: int = 500,
     requirement_id: Optional[str] = None,
-    db: AsyncIOMotorDatabase = Depends(get_db),
 ):
-    query: Dict[str, Any] = {}
-    if requirement_id:
-        query["requirement_id"] = requirement_id
-    cursor = db.shortlists.find(query, {"_id": 0}).limit(limit).sort("updated_at", -1)
-    rows = _shortlist_rows([d async for d in cursor])
+    limit = max(1, min(int(limit), 1000))
+    settings = get_settings()
+    items = await _internal_export_items(
+        settings.TRAINER_SERVICE_URL,
+        "/api/v1/shortlists/internal/export",
+        limit=limit,
+        params={"requirement_id": requirement_id or ""},
+    )
+    rows = _shortlist_rows(items)
     try:
         xlsx = _to_excel(rows, "Shortlists")
         filename = f"shortlist_{requirement_id}.xlsx" if requirement_id else "shortlists.xlsx"
@@ -2806,10 +2844,14 @@ async def export_shortlists(
 @router.get("/email-logs")
 async def export_email_logs(
     limit: int = 500,
-    db: AsyncIOMotorDatabase = Depends(get_db),
 ):
-    cursor = db.email_logs.find({}, {"_id": 0}).limit(limit).sort("created_at", -1)
-    rows = [_clean(d) async for d in cursor]
+    limit = max(1, min(int(limit), 1000))
+    settings = get_settings()
+    rows = [_clean(item) for item in await _internal_export_items(
+        settings.EMAIL_SERVICE_URL,
+        "/api/v1/emails/internal/export",
+        limit=limit,
+    )]
     try:
         xlsx = _to_excel(rows, "EmailLogs")
         return Response(

@@ -12,10 +12,9 @@ from motor.motor_asyncio import AsyncIOMotorDatabase
 from pydantic import BaseModel, Field
 
 from app.config import get_settings
-from app.clients.workflow_context import get_requirement, update_requirement_finance_status
+from app.clients.workflow_context import get_generation_mode, get_requirement, update_requirement_finance_status
 from app.clients.lab_cost import get_lab_cost_request
 from shared.database.service import get_db
-from shared.generation_mode import application_ai_enabled
 from shared.document_amounts import calculate_document
 
 router = APIRouter()
@@ -39,6 +38,40 @@ async def internal_invoice_for_requirement(
         {"requirement_id": requirement_id}, {"_id": 0}, sort=[("created_at", -1)],
     )
     return {"invoice": invoice or {}}
+
+
+@router.post("/internal/by-requirements")
+async def internal_invoices_for_requirements(
+    payload: dict,
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    """Return the latest active invoice for a bounded page of requirements."""
+    _require_internal_token(x_internal_service_token)
+    raw_ids = payload.get("requirement_ids") if isinstance(payload, dict) else None
+    if not isinstance(raw_ids, list) or len(raw_ids) > 200:
+        raise HTTPException(422, "Provide at most 200 requirement IDs")
+    requirement_ids = list(dict.fromkeys(
+        value.strip() for value in raw_ids if isinstance(value, str) and value.strip()
+    ))
+    if len(requirement_ids) != len(raw_ids):
+        raise HTTPException(422, "Every requirement ID must be a non-empty string")
+    if not requirement_ids:
+        return {"invoices": {}}
+    cursor = db["invoices"].aggregate([
+        {"$match": {
+            "requirement_id": {"$in": requirement_ids},
+            "status": {"$ne": "superseded"},
+        }},
+        {"$sort": {"created_at": -1}},
+        {"$group": {"_id": "$requirement_id", "document": {"$first": "$$ROOT"}}},
+    ])
+    invoices: dict[str, dict] = {}
+    async for row in cursor:
+        item = row.get("document") or {}
+        item.pop("_id", None)
+        invoices[str(row.get("_id") or "")] = item
+    return {"invoices": invoices}
 
 
 def _require_internal_token(token: str | None) -> None:
@@ -376,7 +409,7 @@ async def send_invoice(
                 # email-service stores this key uniquely, protecting the
                 # invoice against concurrent send requests as well.
                 "idempotency_key": f"invoice:{invoice_id}:{to_email.strip().lower()}",
-                "ai_generate": await application_ai_enabled(db),
+                "ai_generate": await get_generation_mode() == "ai",
                 "ai_context": {
                     "workflow": "invoice",
                     "requirement_id": doc.get("requirement_id") or "",

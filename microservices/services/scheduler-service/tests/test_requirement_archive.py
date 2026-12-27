@@ -4,6 +4,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from app.celery_app import celery_app
+from app.tasks import requirement_archive
 from app.tasks.requirement_archive import archive_batch, archive_requirement
 from app.tasks.requirement_archive import archive_email_markdown
 from shared.markdown_archive import markdown_revision
@@ -71,10 +72,13 @@ def test_archive_is_repeatable_and_revision_specific():
     assert db.requirement_archives.update_one.call_args.args[0]["key"] == pointer["key"]
 
 
-def test_failed_upload_leaves_index_untouched_and_sweep_progresses():
+def test_failed_upload_leaves_index_untouched_and_sweep_progresses(monkeypatch):
     db, s3 = MagicMock(), MagicMock()
-    db.requirements.find.return_value.sort.return_value.limit.return_value = [{"_id": 1}, {"_id": 2}]
-    db.requirements.find_one.side_effect = [{"_id": 1}, {"_id": 2}]
+    candidates = [
+        {"record_id": "1", "document": {"_id": 1}},
+        {"record_id": "2", "document": {"_id": 2}},
+    ]
+    monkeypatch.setattr(requirement_archive, "_requirement_archive_batch", lambda after, limit: candidates if not after else [])
     db.scheduler_state.find_one.return_value = {"after": 0}
     db.requirement_archives.find_one.return_value = None
     s3.put_object.side_effect = [OSError("unavailable"), {}]
@@ -82,7 +86,7 @@ def test_failed_upload_leaves_index_untouched_and_sweep_progresses():
         archive_batch(db, s3, "bucket", "client-requirements", limit=2)
     assert db.requirement_archives.insert_one.call_count == 1
     assert db.requirement_archives.insert_one.call_args.args[0]["_id"] == 2
-    assert db.scheduler_state.update_one.call_args.args[1]["$set"]["after"] == 2
+    assert db.scheduler_state.update_one.call_args.args[1]["$set"]["after"] == "2"
     db.scheduler_state.find_one.return_value = {"after": 2}
     db.requirements.find.return_value.sort.return_value.limit.return_value = []
     assert archive_batch(db, s3, "bucket", "client-requirements", limit=2)["scanned"] == 0

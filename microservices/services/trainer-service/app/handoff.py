@@ -4,6 +4,7 @@ import logging
 from datetime import datetime, timedelta
 
 from fastapi import HTTPException
+from app.clients.workflow_context import get_requirement
 
 logger = logging.getLogger(__name__)
 
@@ -93,7 +94,7 @@ async def deliver_approved_package(db, package):
         permanent_input_error = isinstance(exc, HTTPException) and exc.status_code == 422
         if permanent_input_error:
             from shared.handoff_inputs import handoff_input_version
-            requirement = await db["requirements"].find_one({"requirement_id": package["requirement_id"]}) or {}
+            requirement = await get_requirement(str(package.get("requirement_id") or ""))
             input_version = handoff_input_version(requirement)
             await db["client_handoff_packages"].update_one(
                 {"_id": package["_id"], "package_id": package["package_id"]},
@@ -160,7 +161,7 @@ async def retry_changed_input_handoffs(db):
         "top_trainers.slot_status": "client_handoff_needs_input",
     }):
         requirement_id = shortlist.get("requirement_id")
-        requirement = await db["requirements"].find_one({"requirement_id": requirement_id}) or {}
+        requirement = await get_requirement(str(requirement_id or ""))
         version = handoff_input_version(requirement)
         for trainer in shortlist.get("top_trainers", []):
             if (trainer.get("slot_status") != "client_handoff_needs_input"

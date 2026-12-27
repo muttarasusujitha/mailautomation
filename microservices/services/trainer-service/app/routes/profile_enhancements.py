@@ -10,6 +10,7 @@ from motor.motor_asyncio import AsyncIOMotorDatabase
 from pydantic import BaseModel, Field
 
 from app.config import get_settings
+from app.clients.workflow_context import get_requirement
 from shared.database.service import get_db
 
 router = APIRouter()
@@ -199,7 +200,7 @@ async def _ai_analysis(requirement: Dict[str, Any], trainer: Dict[str, Any]) -> 
 
 
 async def _records(db: AsyncIOMotorDatabase, requirement_id: str, trainer_id: str):
-    requirement = await db["requirements"].find_one({"requirement_id": requirement_id}, {"_id": 0}) or {}
+    requirement = await get_requirement(requirement_id)
     trainer = await db["trainers"].find_one({"trainer_id": trainer_id}, {"_id": 0}) or {}
     if not requirement:
         raise HTTPException(404, "Requirement not found")

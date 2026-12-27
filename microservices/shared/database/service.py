@@ -9,7 +9,16 @@ from shared.database.connection import (
 
 
 async def init_db(settings):
-    return await connect_database(settings.MONGODB_URL, settings.MONGODB_DB_NAME)
+    database_name = str(settings.MONGODB_DB_NAME or "").strip()
+    environment = str(getattr(settings, "ENVIRONMENT", "development") or "development").strip().lower()
+    if environment == "production" and database_name.lower() == "trainersync":
+        raise RuntimeError(
+            f"{getattr(settings, 'SERVICE_NAME', 'service')} cannot connect to the legacy shared database in production; "
+            "configure its verified service-specific database name"
+        )
+    if not database_name:
+        raise RuntimeError(f"{getattr(settings, 'SERVICE_NAME', 'service')} requires MONGODB_DB_NAME")
+    return await connect_database(settings.MONGODB_URL, database_name)
 
 
 async def shutdown_db():

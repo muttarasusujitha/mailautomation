@@ -9,9 +9,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.config import get_settings
 from shared.database.service import init_db as connect_service_db, shutdown_db
 from app.routes import (
-    trainers, matching, slots,
-    resume_data, resume_uploads, shortlists,
-    finance_approvals, trainer_automation, voice_ai, profile_enhancements,
+    trainers,
+    resume_data, shortlists,
+    finance_approvals, trainer_automation, profile_enhancements, trainer_membership,
 )
 from app.routes import trainer_portal
 
@@ -36,23 +36,16 @@ async def _ensure_indexes(db) -> None:
         ("trainer_profiles", [("owner_user_id", 1)], {"unique": True}),
         ("trainer_profiles", [("domains", 1), ("status", 1)], {}),
         ("trainer_profiles", [("updated_at", -1)], {}),
+        ("trainer_memberships", [("razorpay_order_id", 1)], {"unique": True}),
+        ("trainer_memberships", [("trainer_user_id", 1), ("created_at", -1)], {}),
         ("partner_opportunities", [("opportunity_id", 1)], {"unique": True}),
         ("partner_opportunities", [("status", 1), ("created_at", -1)], {}),
         ("trainer_opportunity_interests", [("user_id", 1), ("opportunity_id", 1)], {"unique": True}),
         ("trainer_opportunity_interests", [("opportunity_id", 1), ("created_at", -1)], {}),
-        ("requirements", [("requirement_id", 1)], {}),
-        ("requirements", [("company_id", 1), ("created_at", -1)], {}),
-        ("requirements", [("technology_needed", 1), ("status", 1)], {}),
-        ("requirements", [("domain", 1), ("status", 1)], {}),
         ("shortlists", [("requirement_id", 1)], {}),
         ("shortlists", [("top_trainers.trainer_id", 1)], {}),
         ("shortlists", [("updated_at", -1)], {}),
         ("trainer_date_reservations", [("trainer_id", 1), ("date", 1)], {}),
-        ("email_logs", [("trainer_id", 1), ("created_at", -1)], {}),
-        ("email_logs", [("requirement_id", 1), ("trainer_id", 1), ("mail_type", 1), ("created_at", -1)], {}),
-        ("email_logs", [("direction", 1), ("status", 1), ("mail_type", 1), ("created_at", -1)], {}),
-        ("trainer_slots", [("trainer_id", 1), ("created_at", -1)], {}),
-        ("resume_uploads", [("trainer_id", 1), ("created_at", -1)], {}),
         ("profile_enhancements", [("requirement_id", 1), ("trainer_id", 1)], {"unique": True}),
     ]
     for collection, keys, options in indexes:
@@ -76,7 +69,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="Trainer Service",
-    description="Trainer CRUD, pipeline, resume, shortlists, slots, and finance approvals",
+    description="Trainer profiles, resume review, shortlists, and finance approvals",
     version="1.0.0",
     lifespan=lifespan,
 )
@@ -96,25 +89,22 @@ app.add_middleware(
     ],
 )
 
-# Core trainer CRUD + matching
+# Trainer profile ownership
 app.include_router(trainers.router,           prefix="/api/v1/trainers",             tags=["trainers"])
 app.include_router(trainer_portal.router,      prefix="/api/v1/trainers",             tags=["trainer-portal"])
-app.include_router(matching.router,           prefix="/api/v1/trainers",             tags=["matching"])
 app.include_router(trainer_automation.router, prefix="/api/v1/trainers",             tags=["trainer-automation"])
+app.include_router(trainer_membership.router, prefix="/api/v1/trainer-membership", tags=["trainer-membership"])
 
 # Resume pipeline
-app.include_router(resume_uploads.router,     prefix="/api/v1/resume-uploads",       tags=["resume-uploads"])
 app.include_router(resume_data.router,        prefix="/api/v1/resume-data",          tags=["resume-data"])
 app.include_router(profile_enhancements.router, prefix="/api/v1/profile-enhancements", tags=["profile-enhancements"])
 
 # Slots + shortlists
-app.include_router(slots.router,              prefix="/api/v1/trainer-slots",        tags=["slots"])
 app.include_router(shortlists.router,         prefix="/api/v1/shortlists",           tags=["shortlists"])
 
 app.include_router(finance_approvals.router,  prefix="/api/v1/finance",              tags=["finance"])
 
 # Voice AI recruiter assistant
-app.include_router(voice_ai.router,           prefix="/api/v1/voice-ai",             tags=["voice-ai"])
 
 
 @app.get("/health")

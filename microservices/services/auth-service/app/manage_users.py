@@ -34,7 +34,9 @@ def read_password():
 async def run(args):
     email = str(TypeAdapter(EmailStr).validate_python(args.email)).lower()
     settings = get_settings()
-    mongo_url = settings.AUTH_MONGODB_URL or settings.MONGODB_URL
+    mongo_url = settings.AUTH_MONGODB_URL
+    if not mongo_url:
+        raise RuntimeError("AUTH_MONGODB_URL is required")
     _require_atlas_uri(mongo_url)
     mongo = AsyncIOMotorClient(mongo_url, serverSelectionTimeoutMS=10000)
     try:

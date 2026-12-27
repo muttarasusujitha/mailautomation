@@ -49,6 +49,23 @@ async def invoice_for_requirement(requirement_id: str) -> dict:
     return result.get("invoice") or {}
 
 
+async def finance_documents_for_requirements(requirement_ids: list[str]) -> tuple[dict[str, dict], dict[str, dict]]:
+    """Batch owner-service reads for one bounded client-pipeline page."""
+    if not requirement_ids:
+        return {}, {}
+    settings = get_settings()
+    payload = {"requirement_ids": requirement_ids}
+    purchase_orders = await _request(
+        f"{settings.PURCHASE_ORDER_SERVICE_URL.rstrip('/')}/api/v1/purchase-orders/internal/by-requirements",
+        "POST", json=payload,
+    )
+    invoices = await _request(
+        f"{settings.INVOICE_SERVICE_URL.rstrip('/')}/api/v1/invoices/internal/by-requirements",
+        "POST", json=payload,
+    )
+    return purchase_orders.get("purchase_orders") or {}, invoices.get("invoices") or {}
+
+
 async def update_purchase_order(po_id: str, updates: dict[str, Any]) -> dict:
     settings = get_settings()
     result = await _request(

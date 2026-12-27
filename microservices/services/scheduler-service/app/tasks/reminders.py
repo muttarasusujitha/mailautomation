@@ -7,13 +7,15 @@ import httpx
 
 from app.celery_app import celery_app
 from app.config import get_settings
-from app.database import get_db, run_async
+from app.database import run_async
 from app.clients.domain import (
     claim_mail1_retry,
     claim_toc_correction,
     complete_toc_correction,
     due_toc_corrections,
     get_requirement,
+    get_gmail_cooldown,
+    record_gmail_cooldown,
     mail1_retry_candidates,
     original_followup_reply_exists,
     original_followup_trainer,
@@ -21,6 +23,8 @@ from app.clients.domain import (
     due_trainer_followups,
     claim_trainer_followup,
     complete_trainer_followup,
+    cleanup_processed_email_logs,
+    get_scheduler_settings,
 )
 
 logger = logging.getLogger(__name__)
@@ -52,68 +56,25 @@ def _claim_available(flag: str, claimed_at: str, stale_before: datetime) -> list
     ]
 
 
-def _coerce_bool(value, default=True):
-    if value is None:
-        return default
-    if isinstance(value, bool):
-        return value
-    return str(value).strip().lower() not in {"0", "false", "no", "off", "disabled"}
+async def _followup_automation_enabled() -> bool:
+    return bool((await get_scheduler_settings()).get("followups_enabled"))
 
 
-async def _followup_automation_enabled(db) -> bool:
-    doc = await db["admin_settings"].find_one(
-        {"settings_id": "default"},
-        {"_id": 0, "pipeline": 1, "schedulerCfg": 1},
-    ) or {}
-    pipeline = doc.get("pipeline") or {}
-    scheduler_cfg = doc.get("schedulerCfg") or {}
-    switches = (
-        pipeline.get("autoRetry"),
-        scheduler_cfg.get("auto_retry_enabled"),
-        scheduler_cfg.get("autoRetryEnabled"),
-        scheduler_cfg.get("followupEnabled"),
-    )
-    return all(_coerce_bool(value, True) for value in switches)
-
-
-async def _gmail_quota_cooldown_active(db) -> dict:
+async def _gmail_quota_cooldown_active() -> dict:
     now = datetime.utcnow()
-    cooldown = await db["mail_send_cooldowns"].find_one(
-        {"_id": "gmail_send_quota", "retry_after": {"$gt": now}},
-        {"_id": 0, "retry_after": 1, "error_message": 1},
-    )
-    if cooldown:
-        return {"active": True, "retry_after": cooldown.get("retry_after"), "source": "mail_send_cooldowns"}
-    recent_quota = await db["email_logs"].find_one(
-        {
-            "status": "failed",
-            "error_message": {"$regex": "Gmail sending quota exceeded|Daily user sending limit exceeded|User-rate limit exceeded", "$options": "i"},
-            "created_at": {"$gte": now - timedelta(hours=GMAIL_QUOTA_COOLDOWN_HOURS)},
-        },
-        {"_id": 0, "created_at": 1, "error_message": 1},
-        sort=[("created_at", -1)],
-    )
-    if recent_quota:
-        retry_after = recent_quota.get("created_at") + timedelta(hours=GMAIL_QUOTA_COOLDOWN_HOURS)
-        return {"active": True, "retry_after": retry_after, "source": "recent_quota_failure"}
-    return {"active": False}
+    return await get_gmail_cooldown(now=now, cooldown_hours=GMAIL_QUOTA_COOLDOWN_HOURS)
 
 
-async def _mail1_automation_enabled(db) -> bool:
-    doc = await db["admin_settings"].find_one(
-        {"settings_id": "default"}, {"_id": 0, "pipeline": 1}
-    ) or {}
-    pipeline = doc.get("pipeline") or {}
-    return _coerce_bool(pipeline.get("autoSend"), False)
+async def _mail1_automation_enabled() -> bool:
+    return bool((await get_scheduler_settings()).get("mail1_auto_send_enabled"))
 
 
 async def _do_retry_failed_mail1():
     """Send eligible first outreach and retry failures without requiring the UI."""
-    db = get_db()
-    if not await _mail1_automation_enabled(db):
+    if not await _mail1_automation_enabled():
         return {"sent": 0, "failed": 0, "skipped": True, "reason": "auto_send_disabled"}
 
-    cooldown = await _gmail_quota_cooldown_active(db)
+    cooldown = await _gmail_quota_cooldown_active()
     if cooldown.get("active"):
         return {"sent": 0, "failed": 0, "skipped": True, "reason": "gmail_quota_cooldown", **cooldown}
 
@@ -200,8 +161,7 @@ async def _do_retry_failed_mail1():
 
 async def _do_send_missing_toc_followups():
     """Attach a corrected, quality-approved ToC to previously sent Mail 1s."""
-    db = get_db()
-    if not await _mail1_automation_enabled(db):
+    if not await _mail1_automation_enabled():
         return {"sent": 0, "pending_review": 0, "skipped": True, "reason": "auto_send_disabled"}
 
     now = datetime.utcnow()
@@ -269,10 +229,9 @@ async def _do_followup_reminders():
     """
     First trainer follow-up only: send once when Mail 1 is unanswered for 6 hours.
     """
-    db = get_db()
-    if not await _followup_automation_enabled(db):
+    if not await _followup_automation_enabled():
         return {"sent": 0, "failed": 0, "skipped": True, "reason": "followup_automation_disabled"}
-    cooldown = await _gmail_quota_cooldown_active(db)
+    cooldown = await _gmail_quota_cooldown_active()
     if cooldown.get("active"):
         return {"sent": 0, "failed": 0, "skipped": True, "reason": "gmail_quota_cooldown", **cooldown}
 
@@ -334,17 +293,10 @@ async def _do_followup_reminders():
             )
             success = send_resp.status_code < 400 and send_resp.json().get("success") is True
             if send_resp.status_code == 429 or "quota" in send_resp.text.lower():
-                await db["mail_send_cooldowns"].update_one(
-                    {"_id": "gmail_send_quota"},
-                    {
-                        "$set": {
-                            "retry_after": datetime.utcnow() + timedelta(hours=GMAIL_QUOTA_COOLDOWN_HOURS),
-                            "error_message": send_resp.text[:1000],
-                            "updated_at": datetime.utcnow(),
-                        },
-                        "$setOnInsert": {"created_at": datetime.utcnow()},
-                    },
-                    upsert=True,
+                now = datetime.utcnow()
+                await record_gmail_cooldown(
+                    retry_after=now + timedelta(hours=GMAIL_QUOTA_COOLDOWN_HOURS),
+                    error_message=send_resp.text[:1000], now=now,
                 )
         except Exception as exc:
             logger.error("Follow-up send failed for %s: %s", recipient, exc)
@@ -370,10 +322,9 @@ async def _do_followup2_reminders():
     It is based on the first follow-up timestamp. The second follow-up waits a
     full 24 hours after the first follow-up, then the chain stops.
     """
-    db = get_db()
-    if not await _followup_automation_enabled(db):
+    if not await _followup_automation_enabled():
         return {"sent": 0, "failed": 0, "skipped": True, "reason": "followup_automation_disabled"}
-    cooldown = await _gmail_quota_cooldown_active(db)
+    cooldown = await _gmail_quota_cooldown_active()
     if cooldown.get("active"):
         return {"sent": 0, "failed": 0, "skipped": True, "reason": "gmail_quota_cooldown", **cooldown}
 
@@ -447,17 +398,10 @@ async def _do_followup2_reminders():
             )
             success = send_resp.status_code < 400 and send_resp.json().get("success") is True
             if send_resp.status_code == 429 or "quota" in send_resp.text.lower():
-                await db["mail_send_cooldowns"].update_one(
-                    {"_id": "gmail_send_quota"},
-                    {
-                        "$set": {
-                            "retry_after": datetime.utcnow() + timedelta(hours=GMAIL_QUOTA_COOLDOWN_HOURS),
-                            "error_message": send_resp.text[:1000],
-                            "updated_at": datetime.utcnow(),
-                        },
-                        "$setOnInsert": {"created_at": datetime.utcnow()},
-                    },
-                    upsert=True,
+                now = datetime.utcnow()
+                await record_gmail_cooldown(
+                    retry_after=now + timedelta(hours=GMAIL_QUOTA_COOLDOWN_HOURS),
+                    error_message=send_resp.text[:1000], now=now,
                 )
         except Exception as exc:
             logger.error("Followup2 send failed for %s: %s", recipient, exc)
@@ -486,14 +430,7 @@ async def _do_followup3_reminders():
 
 
 async def _do_cleanup_old_logs(days_old: int = 90):
-    db = get_db()
-    cutoff = datetime.utcnow() - timedelta(days=days_old)
-    result = await db["email_logs"].delete_many({
-        "direction": "inbound",
-        "processed": True,
-        "created_at": {"$lte": cutoff},
-    })
-    return {"deleted": result.deleted_count}
+    return await cleanup_processed_email_logs(days_old=days_old)
 
 
 @celery_app.task(name="app.tasks.reminders.send_followup_reminders", bind=True, max_retries=2)

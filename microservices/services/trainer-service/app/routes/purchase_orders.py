@@ -12,9 +12,8 @@ from motor.motor_asyncio import AsyncIOMotorDatabase
 from pydantic import BaseModel
 
 from app.config import get_settings
-from app.clients.workflow_context import get_requirement, get_trainer, update_requirement_finance_status
+from app.clients.workflow_context import get_generation_mode, get_requirement, get_trainer, update_requirement_finance_status
 from shared.database.service import get_db
-from shared.generation_mode import application_ai_enabled
 from shared.document_amounts import calculate_document
 
 router = APIRouter()
@@ -44,6 +43,40 @@ async def internal_purchase_order_for_requirement(
         sort=[("created_at", -1)],
     )
     return {"purchase_order": purchase_order or {}}
+
+
+@router.post("/internal/by-requirements")
+async def internal_purchase_orders_for_requirements(
+    payload: Dict[str, Any],
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    """Return the latest client PO for a bounded page of requirement IDs."""
+    _require_internal_token(x_internal_service_token)
+    raw_ids = payload.get("requirement_ids") if isinstance(payload, dict) else None
+    if not isinstance(raw_ids, list) or len(raw_ids) > 200:
+        raise HTTPException(422, "Provide at most 200 requirement IDs")
+    requirement_ids = list(dict.fromkeys(
+        value.strip() for value in raw_ids if isinstance(value, str) and value.strip()
+    ))
+    if len(requirement_ids) != len(raw_ids):
+        raise HTTPException(422, "Every requirement ID must be a non-empty string")
+    if not requirement_ids:
+        return {"purchase_orders": {}}
+    cursor = db["purchase_orders"].aggregate([
+        {"$match": {
+            "requirement_id": {"$in": requirement_ids},
+            "po_id": {"$not": {"$regex": "^TPO-"}},
+        }},
+        {"$sort": {"created_at": -1}},
+        {"$group": {"_id": "$requirement_id", "document": {"$first": "$$ROOT"}}},
+    ])
+    purchase_orders: Dict[str, Dict[str, Any]] = {}
+    async for row in cursor:
+        item = row.get("document") or {}
+        item.pop("_id", None)
+        purchase_orders[str(row.get("_id") or "")] = item
+    return {"purchase_orders": purchase_orders}
 
 
 @router.get("/internal/by-finance/{finance_id}")
@@ -391,7 +424,7 @@ async def send_po(po_id: str, payload: POSendRequest, db: AsyncIOMotorDatabase =
             "mail_type": "purchase_order",
             "requirement_id": doc.get("requirement_id"),
             "idempotency_key": f"purchase-order:{po_id}",
-            "ai_generate": await application_ai_enabled(db),
+            "ai_generate": await get_generation_mode() == "ai",
             "ai_context": {
                 "workflow": "purchase_order",
                 "requirement_id": doc.get("requirement_id") or "",
@@ -429,7 +462,11 @@ async def acknowledge_po(po_id: str, payload: POAcknowledgeRequest, db: AsyncIOM
 
 @router.post("/{po_id}/generate-invoice")
 async def generate_invoice_from_po(po_id: str, payload: InvoiceGenerateRequest, db: AsyncIOMotorDatabase = Depends(get_db)):
-    po = await db["purchase_orders"].find_one({"po_id": po_id}, {"_id": 0})
+    from app.clients.finance import get_purchase_order
+
+    # Invoice runtime reads the PO through its owner API so this flow remains
+    # valid when purchase orders and invoices use separate databases.
+    po = await get_purchase_order(po_id)
     if not po:
         raise HTTPException(404, "Purchase order not found")
 

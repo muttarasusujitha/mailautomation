@@ -8,7 +8,6 @@ This module provides a production-ready email reply system that:
 """
 import logging
 from typing import Any, Dict, Optional
-from datetime import datetime
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
 logger = logging.getLogger(__name__)
@@ -232,16 +231,9 @@ Clahan Technologies"""
         Returns:
             Dict with queue result
         """
-        if not self.db:
-            logger.warning("No database configured, cannot queue for review")
-            return {"queued": False, "reason": "no_database"}
-        
         try:
-            collection = self.db.human_review_queue
-            
             # Calculate priority score (lower confidence = higher priority)
             confidence = reply_data.get("confidence", 0.0)
-            priority_score = int((1.0 - confidence) * 100)
             
             # Determine priority category
             if confidence < 0.60:
@@ -249,41 +241,40 @@ Clahan Technologies"""
             elif confidence < 0.70:
                 priority = "high"
             elif confidence < 0.80:
-                priority = "medium"
+                priority = "normal"
             else:
                 priority = "low"
-            
-            # Create review item
-            review_item = {
-                "task_type": "email_reply",
-                "task_data": {
-                    "email_content": email_content,
-                    "sender_name": sender_name,
-                    "requirement_id": requirement_id
-                },
-                "result": reply_data,
-                "priority": priority,
-                "priority_score": priority_score,
-                "status": "pending",
-                "confidence": confidence,
-                "method": reply_data.get("method", "unknown"),
-                "reasoning": reply_data.get("reasoning", ""),
-                "proposed_action": f"Send email reply to {sender_name}",
-                "created_at": datetime.utcnow(),
-                "updated_at": datetime.utcnow()
-            }
-            
-            # Insert into queue
-            result = await collection.insert_one(review_item)
+
+            from app.config import get_settings
+            import httpx
+            settings = get_settings()
+            async with httpx.AsyncClient(timeout=15) as client:
+                response = await client.post(
+                    f"{settings.REVIEW_QUEUE_SERVICE_URL.rstrip('/')}/api/v1/admin/review-queue/internal/items",
+                    headers={"X-Internal-Service-Token": settings.INTERNAL_SERVICE_TOKEN},
+                    json={
+                        "task_type": "email_reply",
+                        "task_data": {
+                            "email_content": email_content,
+                            "sender_name": sender_name,
+                            "requirement_id": requirement_id,
+                        },
+                        "result": reply_data,
+                        "priority": priority,
+                        "proposed_action": f"Send email reply to {sender_name}",
+                    },
+                )
+                response.raise_for_status()
+                queued = response.json()
             
             self.stats["queued_for_review"] += 1
             
-            logger.info(f"Queued email reply for review: {result.inserted_id} (confidence: {confidence:.2%}, priority: {priority})")
+            logger.info(f"Queued email reply for review: {queued['review_id']} (confidence: {confidence:.2%}, priority: {priority})")
             
             return {
                 "queued": True,
-                "review_id": str(result.inserted_id),
-                "priority": priority,
+                "review_id": queued["review_id"],
+                "priority": queued.get("priority", priority),
                 "confidence": confidence
             }
             

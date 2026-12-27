@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 
 from shared.database.service import get_db
 from shared.trainer_targets import TRAINER_RESULT_TARGET
+from app.clients.workflow_context import get_requirement
 
 router = APIRouter()
 
@@ -150,7 +151,7 @@ async def match_trainers(
     """Score and rank trainers against a requirement."""
     req: Dict[str, Any] = {}
     if payload.requirement_id:
-        req = await db.requirements.find_one({"requirement_id": payload.requirement_id}, {"_id": 0}) or {}
+        req = await get_requirement(payload.requirement_id)
 
     skills = payload.skills or [s for s in re.split(r"[,\s]+", str(req.get("skills") or "")) if s and s not in STOP_WORDS]
     domain = payload.domain or str(req.get("technology_needed") or req.get("domain") or "")

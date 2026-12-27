@@ -8,6 +8,7 @@ from motor.motor_asyncio import AsyncIOMotorDatabase
 from pydantic import BaseModel
 
 from app.config import get_settings
+from app.clients.admin_settings import get_admin_settings_section
 from shared.database.service import get_db
 
 router = APIRouter()
@@ -29,6 +30,15 @@ class WhatsAppMetrics(BaseModel):
     failed: int
     skipped: int
     replies: int
+
+
+class OfflineCoordinationPatch(BaseModel):
+    fields: Dict[str, Any] = {}
+    booking_requested_item: Optional[str] = None
+
+
+class OfflineCoordinationUpsert(BaseModel):
+    fields: Dict[str, Any]
 
 
 def require_internal_token(x_internal_service_token: Optional[str] = Header(None)) -> None:
@@ -62,7 +72,11 @@ async def whatsapp_metrics(
 ):
     date_filter = {}
     if start_at is not None and end_at is not None:
-        date_filter = {"sent_at": {"$gte": start_at, "$lte": end_at}}
+        date_filter = {"$or": [
+            {"sent_at": {"$gte": start_at, "$lte": end_at}},
+            {"sent_at": {"$exists": False}, "created_at": {"$gte": start_at, "$lte": end_at}},
+            {"sent_at": None, "created_at": {"$gte": start_at, "$lte": end_at}},
+        ]}
     collection = db["whatsapp_logs"]
 
     async def count(query: dict) -> int:
@@ -88,6 +102,90 @@ async def clear_delivery_logs(
     return {"deleted_count": result.deleted_count}
 
 
+@router.get("/offline-coordination/tasks")
+async def get_offline_coordination_task(
+    requirement_id: str,
+    trainer_id: str,
+    _: None = Depends(require_internal_token),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    task = await db["offline_coordination_tasks"].find_one(
+        {"requirement_id": requirement_id, "trainer_id": trainer_id}, {"_id": 0},
+    )
+    return {"task": task or {}}
+
+
+@router.post("/offline-coordination/tasks")
+async def upsert_offline_coordination_task(
+    payload: OfflineCoordinationUpsert,
+    _: None = Depends(require_internal_token),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    fields = payload.fields
+    requirement_id = str(fields.get("requirement_id") or "").strip()
+    trainer_id = str(fields.get("trainer_id") or "").strip()
+    task_id = str(fields.get("task_id") or "").strip()
+    allowed_fields = {
+        "task_id", "requirement_id", "trainer_id", "trainer_name", "trainer_email", "client_email",
+        "logistics_owners", "whatsapp_group_requested", "status", "whatsapp_group_status",
+        "booking_requests", "created_at", "updated_at",
+    }
+    if not requirement_id or not trainer_id or not task_id or set(fields) - allowed_fields:
+        raise HTTPException(status_code=422, detail="Invalid offline coordination task fields")
+    set_fields = {key: value for key, value in fields.items() if key != "created_at"}
+    await db["offline_coordination_tasks"].update_one(
+        {"_id": task_id},
+        {"$set": set_fields, "$setOnInsert": {
+            "task_id": task_id,
+            "status": "pending_trainer_po_approval",
+            "whatsapp_group_status": "staff_action_required",
+            "booking_requests": [],
+            "created_at": fields.get("created_at") or datetime.utcnow(),
+        }},
+        upsert=True,
+    )
+    task = await db["offline_coordination_tasks"].find_one({"_id": task_id}, {"_id": 0}) or {}
+    return {"task": task}
+
+
+@router.patch("/offline-coordination/tasks")
+async def patch_offline_coordination_task(
+    payload: OfflineCoordinationPatch,
+    requirement_id: str,
+    trainer_id: str,
+    _: None = Depends(require_internal_token),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    allowed_fields = {
+        "status", "trainer_po_id", "trainer_po_sent_at", "updated_at",
+        "whatsapp_group_creation_result", "whatsapp_group_status", "whatsapp_group_error",
+        "logistics_owners", "blocked_live_booking_categories", "booking_request_status",
+        "travel_agent_email", "booking_request_error", "booking_complete", "actual_expenses",
+        "whatsapp_group_invite_link", "completed_at",
+    }
+    fields = {key: value for key, value in payload.fields.items() if key in allowed_fields}
+    if len(fields) != len(payload.fields):
+        raise HTTPException(status_code=422, detail="Unsupported offline coordination fields")
+    if payload.booking_requested_item:
+        if payload.booking_requested_item not in {"travel", "accommodation", "food"}:
+            raise HTTPException(status_code=422, detail="Unsupported booking category")
+        fields.setdefault("updated_at", datetime.utcnow())
+        result = await db["offline_coordination_tasks"].update_one(
+            {"requirement_id": requirement_id, "trainer_id": trainer_id},
+            {"$set": fields, "$addToSet": {"booking_requested_items": payload.booking_requested_item}},
+        )
+    else:
+        result = await db["offline_coordination_tasks"].update_one(
+            {"requirement_id": requirement_id, "trainer_id": trainer_id}, {"$set": fields},
+        )
+    if not result.matched_count:
+        raise HTTPException(status_code=404, detail="Offline coordination task not found")
+    task = await db["offline_coordination_tasks"].find_one(
+        {"requirement_id": requirement_id, "trainer_id": trainer_id}, {"_id": 0},
+    )
+    return {"task": task or {}}
+
+
 @router.post("/notifications/whatsapp/groups/trainer-selection")
 async def create_trainer_selection_group(
     payload: Dict[str, Any],
@@ -109,8 +207,28 @@ async def create_trainer_selection_group(
     if task and task.get("whatsapp_group_status") not in {"pending", "staff_action_required"}:
         return task
 
-    admin = await db["admin_settings"].find_one({"settings_id": "default"}, {"_id": 0, "twilioCfg": 1}) or {}
-    cfg = admin.get("twilioCfg") or {}
+    missing = [
+        label for label, value in (
+            ("client WhatsApp number", payload.get("client_phone")),
+            ("trainer WhatsApp number", payload.get("trainer_phone")),
+        ) if not str(value or "").strip()
+    ]
+    if missing:
+        reason = f"Missing {' and '.join(missing)}"
+        await db["trainer_whatsapp_groups"].update_one(
+            {"_id": task_id},
+            {"$set": {
+                **payload,
+                "_id": task_id,
+                "whatsapp_group_status": "staff_action_required",
+                "whatsapp_group_error": reason,
+                "updated_at": datetime.utcnow(),
+            }, "$setOnInsert": {"created_at": datetime.utcnow()}},
+            upsert=True,
+        )
+        return {"success": False, "status": "staff_action_required", "reason": reason}
+
+    cfg = await get_admin_settings_section("twilioCfg")
     provider = str(cfg.get("provider") or settings.WHATSAPP_PROVIDER).lower()
     token = cfg.get("metaAccessToken") or settings.META_WHATSAPP_ACCESS_TOKEN
     phone_id = cfg.get("metaPhoneNumberId") or settings.META_WHATSAPP_PHONE_NUMBER_ID

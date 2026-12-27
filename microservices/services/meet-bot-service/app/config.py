@@ -5,8 +5,8 @@ from pydantic import Field
 
 
 class Settings(BaseSettings):
-    MONGODB_URL: str = ""
-    MONGODB_DB_NAME: str = "trainersync"
+    EMAIL_SERVICE_URL: str = "http://email-service:8002"
+    INTERNAL_SERVICE_TOKEN: str = ""
     MEET_BOT_ENABLED: bool = False
     MEET_BOT_PROFILE_PATH: str = "/data/chrome-profile"
     MEET_BOT_JOIN_MINUTES_BEFORE: int = 3

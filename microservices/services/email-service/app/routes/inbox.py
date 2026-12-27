@@ -1,4 +1,4 @@
-﻿"""Gmail inbox polling and inbound client requirement processing."""
+"""Gmail inbox polling and inbound client requirement processing."""
 import asyncio
 import base64
 import html
@@ -18,16 +18,49 @@ from typing import Annotated, Any, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
-from fastapi import APIRouter, BackgroundTasks, Depends, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from motor.motor_asyncio import AsyncIOMotorDatabase
 from pydantic import BaseModel
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
 from app.config import get_settings
+from app.clients.admin_settings import get_admin_settings
 from app.clients.finance import get_invoice_by_finance, upsert_invoice, upsert_purchase_order
+from app.clients.trainer_finance import (
+    ensure_trainer_po_approval,
+    get_finance_approval_by_source_email,
+    patch_finance_approval,
+    upsert_email_finance_approval,
+)
+from app.clients.trainer_logistics import (
+    create_logistics_query,
+    get_open_client_logistics_query,
+    patch_logistics_query,
+    patch_matching_logistics_query,
+    record_initial_logistics_query,
+)
 from app.clients.lab_cost import get_by_thread, upsert_by_source, update_by_source
-from app.clients.workflow_context import get_requirement
+from app.clients.workflow_context import (
+    find_requirement_reply_match,
+    get_generation_mode,
+    get_deleted_requirement_identity,
+    get_requirement,
+    get_requirement_by_source_email,
+    restore_deleted_source_identity,
+    get_active_slot_context_by_trainer_email,
+    get_shortlist,
+    get_trainer,
+    claim_client_schedule_delivery,
+    sync_availability_reservations,
+    update_requirement_email_workflow_state,
+    update_shortlist_trainer_state,
+)
+from app.clients.notification import (
+    get_offline_coordination_task,
+    update_offline_coordination_task,
+    upsert_offline_coordination_task,
+)
 from app.agents.email_classifier import SAFETY_SCENARIOS, classify_email
 from app.agents.po_document import extract_purchase_order_attachments
 from app.agents.natural_voice import ANNAPURNA, MURALI, apply_voice, greeting_line, signature_for
@@ -40,7 +73,6 @@ from app.calendar_client import (
 from shared.database.service import get_db
 from shared.trainer_identity import linkedin_profile_url
 from shared.trainer_certifications import extract_certification_requirements
-from shared.trainer_availability import sync_trainer_date_reservations
 from app.gmail_client import check_gmail_api_replies, check_imap_replies, generate_message_id, send_email_async
 from app.routes.templates import (
     GenericSimpleRequest,
@@ -58,7 +90,7 @@ class OfflineCoordinationCompleteRequest(BaseModel):
     actual_expenses: Dict[str, float] = {}
     whatsapp_invite_link: str = ""
 
-CORE_API_URL = settings.CORE_API_URL.rstrip("/")
+CLIENT_REQUIREMENTS_SERVICE_URL = settings.CLIENT_REQUIREMENTS_SERVICE_URL.rstrip("/")
 TRAINER_SERVICE_URL = settings.TRAINER_SERVICE_URL.rstrip("/")
 CURRICULUM_SERVICE_URL = settings.CURRICULUM_SERVICE_URL.rstrip("/")
 DOCUMENT_SERVICE_URL = "http://document-service:8006"
@@ -706,9 +738,8 @@ def _normalise_admin_settings_doc(settings_doc: Dict[str, Any]) -> Dict[str, Any
 
 
 async def _load_admin_settings(db: AsyncIOMotorDatabase) -> Dict[str, Any]:
-    legacy_doc = await db["admin_settings"].find_one({"_id": "default"}, {"_id": 0}) or {}
-    current_doc = await db["admin_settings"].find_one({"settings_id": "default"}, {"_id": 0}) or {}
-    return _normalise_admin_settings_doc(_merge_settings_doc(legacy_doc, current_doc))
+    del db
+    return _normalise_admin_settings_doc(await get_admin_settings())
 
 
 def _parse_retry_after(value: Any) -> Optional[datetime]:
@@ -2045,8 +2076,7 @@ def _is_linked_trainer_question(email_doc: Dict[str, Any], subject: str, body: s
 
 async def _global_ai_wording_enabled(db: AsyncIOMotorDatabase) -> bool:
     """The one UI switch is the only authority for AI email wording."""
-    setting = await db["automation_settings"].find_one({"key": "generation_mode"}, {"_id": 0}) or {}
-    return _clean(setting.get("value")).lower() == "ai"
+    return await get_generation_mode() == "ai"
 
 
 def _approved_question_reply(sender_name: str = "") -> Dict[str, str]:
@@ -2375,8 +2405,7 @@ async def _personalized_requirement_reply(
         }
 
     try:
-        setting = await db["automation_settings"].find_one({"key": "generation_mode"}, {"_id": 0}) or {}
-        ai_mode = _clean(setting.get("value")).lower() == "ai"
+        ai_mode = await get_generation_mode() == "ai"
     except Exception:
         ai_mode = False
     if not ai_mode:
@@ -2440,8 +2469,7 @@ async def _humanize_verified_client_reply(
             db, email_doc, classification, extracted, subject, body, verified_reply, reply_plan,
         )
     try:
-        setting = await db["automation_settings"].find_one({"key": "generation_mode"}, {"_id": 0}) or {}
-        if _clean(setting.get("value")).lower() != "ai":
+        if await get_generation_mode() != "ai":
             return {**verified_reply, "generation_source": "template"}
     except Exception:
         return {**verified_reply, "generation_source": "template"}
@@ -4700,27 +4728,28 @@ async def _mark_shortlist_pipeline_mail_sent(
         return False
 
     now = sent_at or _now()
-    result = await db["shortlists"].update_one(
-        {"requirement_id": effective_requirement_id, "top_trainers.trainer_id": trainer_id},
-        {
-            "$set": {
-                "top_trainers.$.pipeline_status": "mail2",
-                "top_trainers.$.last_mail_type": "mail2",
-                "top_trainers.$.last_mail_type_attempted": "mail2",
-                "top_trainers.$.last_mail_attempted_at": now,
-                "top_trainers.$.last_mailed_at": now,
-                "top_trainers.$.last_mail_error": "",
-                "updated_at": now,
-            }
-        },
-    )
-    if result.matched_count:
+    if isinstance(db, dict):
+        result = await db["shortlists"].update_one(
+            {"requirement_id": effective_requirement_id, "top_trainers.trainer_id": trainer_id},
+            {"$set": {
+                "top_trainers.$.pipeline_status": "mail2", "top_trainers.$.last_mail_type": "mail2",
+                "top_trainers.$.last_mail_type_attempted": "mail2", "top_trainers.$.last_mail_attempted_at": now,
+                "top_trainers.$.last_mailed_at": now, "top_trainers.$.last_mail_error": "", "updated_at": now,
+            }},
+        )
+        matched = bool(result.matched_count)
+    else:
+        matched = await update_shortlist_trainer_state(effective_requirement_id, trainer_id, {
+            "pipeline_status": "mail2", "last_mail_type": "mail2", "last_mail_type_attempted": "mail2",
+            "last_mail_attempted_at": now, "last_mailed_at": now, "last_mail_error": "",
+        })
+    if matched:
         logger.info(
             "Advanced shortlist pipeline to mail2 for requirement=%s trainer=%s",
             effective_requirement_id,
             trainer_id,
         )
-    return bool(result.matched_count)
+    return matched
 
 
 async def _mark_shortlist_trainer_reply_received(
@@ -4743,10 +4772,15 @@ async def _mark_shortlist_trainer_reply_received(
     # backwards to ``details_received``.  Inbox polling can legitimately see
     # the same trainer reply again after the client-slot mail has been sent.
     # Keep the handoff stage authoritative in that case.
-    existing = await db["shortlists"].find_one(
-        {"requirement_id": requirement_id, "top_trainers.trainer_id": trainer_id},
-        {"_id": 0, "top_trainers.$": 1},
-    ) or {}
+    if isinstance(db, dict):
+        existing = await db["shortlists"].find_one(
+            {"requirement_id": requirement_id, "top_trainers.trainer_id": trainer_id},
+            {"_id": 0, "top_trainers.$": 1},
+        ) or {}
+    else:
+        shortlist = await get_shortlist(requirement_id)
+        existing = {"top_trainers": [item for item in shortlist.get("top_trainers") or []
+                                      if str(item.get("trainer_id") or "") == str(trainer_id)][:1]}
     existing_trainer = (existing.get("top_trainers") or [{}])[0]
     delivered_handoff = bool(existing_trainer.get("client_slots_sent")) or (
         _clean(existing_trainer.get("slot_status")).lower() == "sent_to_client"
@@ -4797,11 +4831,17 @@ async def _mark_shortlist_trainer_reply_received(
     if error:
         set_fields["top_trainers.$.last_mail_error"] = error
 
-    result = await db["shortlists"].update_one(
-        {"requirement_id": requirement_id, "top_trainers.trainer_id": trainer_id},
-        {"$set": set_fields},
-    )
-    return bool(result.matched_count)
+    if isinstance(db, dict):
+        result = await db["shortlists"].update_one(
+            {"requirement_id": requirement_id, "top_trainers.trainer_id": trainer_id},
+            {"$set": set_fields},
+        )
+        return bool(result.matched_count)
+    updates = {
+        key.removeprefix("top_trainers.$."): value
+        for key, value in set_fields.items() if key.startswith("top_trainers.$.")
+    }
+    return await update_shortlist_trainer_state(requirement_id, trainer_id, updates)
 
 
 async def _send_missing_trainer_details_followup(
@@ -4887,9 +4927,7 @@ async def _send_missing_trainer_details_followup(
     # Persist exactly what was missing before the email is sent. This makes the
     # message auditable and ensures any later reply is evaluated against the
     # same one-time request.
-    await db["shortlists"].update_one(
-        {"requirement_id": requirement_id, "top_trainers.trainer_id": trainer_id},
-        {"$set": {
+    shortlist_update = {
             "top_trainers.$.missing_requested_details": clean_missing,
             "top_trainers.$.pipeline_status": "mail1_replied",
             "top_trainers.$.last_reply_at": now,
@@ -4897,8 +4935,17 @@ async def _send_missing_trainer_details_followup(
             "top_trainers.$.last_reply_snippet": _clean(email_doc.get("classification_body") or email_doc.get("body"))[:500],
             "top_trainers.$.updated_at": now,
             "updated_at": now,
-        }},
-    )
+    }
+    if isinstance(db, dict):
+        await db["shortlists"].update_one(
+            {"requirement_id": requirement_id, "top_trainers.trainer_id": trainer_id},
+            {"$set": shortlist_update},
+        )
+    else:
+        await update_shortlist_trainer_state(requirement_id, trainer_id, {
+            key.removeprefix("top_trainers.$."): value
+            for key, value in shortlist_update.items() if key.startswith("top_trainers.$.")
+        })
 
     followup_doc = {
         **email_doc,
@@ -4935,19 +4982,15 @@ async def _send_missing_trainer_details_followup(
         mail_type_override="mail2_followup",
     )
     success = bool(send_result.get("success"))
-    await db["shortlists"].update_one(
-        {"requirement_id": requirement_id, "top_trainers.trainer_id": trainer_id},
-        {"$set": {
-            "top_trainers.$.pipeline_status": "waiting_reply2" if success else "mail1_replied",
-            "top_trainers.$.last_mail_type": "mail2_followup" if success else trainer_state.get("last_mail_type"),
-            "top_trainers.$.last_mail_type_attempted": "mail2_followup",
-            "top_trainers.$.last_mail_attempted_at": now,
-            "top_trainers.$.last_mailed_at": now if success else trainer_state.get("last_mailed_at"),
-            "top_trainers.$.last_mail_error": "" if success else _clean(send_result.get("error") or send_result.get("reason")),
-            "top_trainers.$.updated_at": now,
-            "updated_at": now,
-        }},
-    )
+    await update_shortlist_trainer_state(requirement_id, trainer_id, {
+        "pipeline_status": "waiting_reply2" if success else "mail1_replied",
+        "last_mail_type": "mail2_followup" if success else trainer_state.get("last_mail_type"),
+        "last_mail_type_attempted": "mail2_followup",
+        "last_mail_attempted_at": now,
+        "last_mailed_at": now if success else trainer_state.get("last_mailed_at"),
+        "last_mail_error": "" if success else _clean(send_result.get("error") or send_result.get("reason")),
+        "updated_at": now,
+    })
     return {**send_result, "missing_requested_details": clean_missing, "subject": message["subject"]}
 
 
@@ -5278,30 +5321,11 @@ async def _find_active_slot_context_by_trainer_email(
     email = _email_address(trainer_email)
     if not email:
         return "", "", {}, {}
-    shortlist = await db["shortlists"].find_one(
-        {
-            "top_trainers": {
-                "$elemMatch": {
-                    "$or": [
-                        {"email": {"$regex": f"^{re.escape(email)}$", "$options": "i"}},
-                        {"trainer_email": {"$regex": f"^{re.escape(email)}$", "$options": "i"}},
-                    ],
-                    "pipeline_status": {"$in": ["slot_booked", "details_received", "waiting_reply3"]},
-                }
-            }
-        },
-        {"_id": 0},
-        sort=[("updated_at", -1), ("created_at", -1)],
+    result = await get_active_slot_context_by_trainer_email(email)
+    return (
+        _clean(result.get("requirement_id")), _clean(result.get("trainer_id")),
+        result.get("shortlist") or {}, result.get("trainer") or {},
     )
-    if not shortlist:
-        return "", "", {}, {}
-    for trainer in shortlist.get("top_trainers") or []:
-        trainer_addr = _email_address(trainer.get("email") or trainer.get("trainer_email"))
-        if trainer_addr == email:
-            status = _clean(trainer.get("pipeline_status") or trainer.get("slot_status")).lower()
-            if status in {"slot_booked", "details_received", "waiting_reply3", "sent_to_client", "clarification_sent"}:
-                return _clean(shortlist.get("requirement_id")), _clean(trainer.get("trainer_id")), shortlist, trainer
-    return "", "", {}, {}
 
 
 def _client_name_from_context(requirement: Dict[str, Any], shortlist: Dict[str, Any]) -> str:
@@ -6164,21 +6188,13 @@ async def _send_toc_request_before_slot_if_missing(
     )
     if existing_trainer and existing_client:
         sent_at = existing_trainer.get("sent_at") or _now()
-        await db["shortlists"].update_one(
-            {"requirement_id": requirement_id, "top_trainers.trainer_id": trainer_id},
-            {"$set": {
-                "top_trainers.$.pipeline_status": "toc_requested",
-                "top_trainers.$.toc_status": "requested",
-                "top_trainers.$.toc_email_id": existing_trainer.get("email_id") or "",
-                "top_trainers.$.client_toc_email_id": existing_client.get("email_id") or "",
-                "top_trainers.$.last_mail_type": "mail6_toc",
-                "top_trainers.$.last_mail_type_attempted": "mail6_toc",
-                "top_trainers.$.last_mailed_at": sent_at,
-                "top_trainers.$.last_mail_error": "",
-                "top_trainers.$.updated_at": _now(),
-                "updated_at": _now(),
-            }},
-        )
+        await update_shortlist_trainer_state(requirement_id, trainer_id, {
+            "pipeline_status": "toc_requested", "toc_status": "requested",
+            "toc_email_id": existing_trainer.get("email_id") or "",
+            "client_toc_email_id": existing_client.get("email_id") or "",
+            "last_mail_type": "mail6_toc", "last_mail_type_attempted": "mail6_toc",
+            "last_mailed_at": sent_at, "last_mail_error": "", "updated_at": _now(),
+        })
         return {
             "success": True,
             "already_sent": True,
@@ -6238,22 +6254,18 @@ async def _send_toc_request_before_slot_if_missing(
     trainer_result = existing_trainer or await _send_and_log(trainer_email, messages["trainer"], "mail6_toc")
     client_result = existing_client or await _send_and_log(client_email, messages["client"], "client_toc_details_request")
     overall_success = bool(trainer_result.get("success", True) and client_result.get("success", True))
-    await db["shortlists"].update_one(
-        {"requirement_id": requirement_id, "top_trainers.trainer_id": trainer_id},
-        {"$set": {
-            "top_trainers.$.pipeline_status": "toc_requested" if overall_success else "toc_request_failed",
-            "top_trainers.$.toc_status": "requested" if overall_success else "request_failed",
-            "top_trainers.$.toc_email_id": trainer_result.get("email_id") or "",
-            "top_trainers.$.client_toc_email_id": client_result.get("email_id") or "",
-            "top_trainers.$.toc_requested_at": now if overall_success else None,
-            "top_trainers.$.last_mail_type": "mail6_toc" if overall_success else trainer.get("last_mail_type", ""),
-            "top_trainers.$.last_mail_type_attempted": "mail6_toc",
-            "top_trainers.$.last_mailed_at": now if overall_success else trainer.get("last_mailed_at"),
-            "top_trainers.$.last_mail_error": "" if overall_success else (trainer_result.get("error") or client_result.get("error") or "ToC request send failed"),
-            "top_trainers.$.updated_at": now,
-            "updated_at": now,
-        }},
-    )
+    await update_shortlist_trainer_state(requirement_id, trainer_id, {
+        "pipeline_status": "toc_requested" if overall_success else "toc_request_failed",
+        "toc_status": "requested" if overall_success else "request_failed",
+        "toc_email_id": trainer_result.get("email_id") or "",
+        "client_toc_email_id": client_result.get("email_id") or "",
+        "toc_requested_at": now if overall_success else None,
+        "last_mail_type": "mail6_toc" if overall_success else trainer.get("last_mail_type", ""),
+        "last_mail_type_attempted": "mail6_toc",
+        "last_mailed_at": now if overall_success else trainer.get("last_mailed_at"),
+        "last_mail_error": "" if overall_success else (trainer_result.get("error") or client_result.get("error") or "ToC request send failed"),
+        "updated_at": now,
+    })
     return {
         "success": overall_success,
         "reason": "toc_requested_before_slot" if overall_success else "toc_request_failed",
@@ -6402,8 +6414,7 @@ async def _client_pipeline_email_body(
     context: Dict[str, Any],
 ) -> Tuple[str, str]:
     """Use global AI wording mode while keeping workflow facts authoritative."""
-    setting = await db["automation_settings"].find_one({"key": "generation_mode"}, {"_id": 0}) or {}
-    if _clean(setting.get("value")).lower() != "ai":
+    if await get_generation_mode() != "ai":
         return reference_body, "template"
     try:
         from app.routes.inbox_actions import _ai_draft_reply
@@ -6549,24 +6560,8 @@ async def _send_client_interview_schedule_email(
         return {"success": False, "reason": "missing_meeting_link_no_mail_sent", "error": error, "email_id": "", "to": client_email}
     # Claim the delivery before SMTP. Inbox polling and manual sync may reach
     # one client reply concurrently; only one process may send this email.
-    send_claim = await db["shortlists"].update_one(
-        {
-            "requirement_id": requirement_id,
-            "top_trainers": {"$elemMatch": {
-                "trainer_id": trainer_id,
-                "client_schedule_sending": {"$ne": True},
-                # A replacement Meet link is a new client delivery even
-                # though the old interview invitation was already sent.
-                "$or": [
-                    {"client_email_sent": {"$ne": True}},
-                    {"meet_link": {"$ne": meeting_link}},
-                    {"interview_link": {"$ne": meeting_link}},
-                ],
-            }},
-        },
-        {"$set": {"top_trainers.$.client_schedule_sending": True, "top_trainers.$.updated_at": sent_at, "updated_at": sent_at}},
-    )
-    if not send_claim.modified_count:
+    send_claimed = await claim_client_schedule_delivery(requirement_id, trainer_id, meeting_link, sent_at)
+    if not send_claimed:
         existing_delivery = await db["email_logs"].find_one(
             {
                 "direction": "outbound", "status": "sent", "mail_type": "client_interview_schedule",
@@ -6588,7 +6583,7 @@ async def _send_client_interview_schedule_email(
         meeting_link=meeting_link,
         extra_paragraph=extra_paragraph,
     )
-    requirement = await db["requirements"].find_one({"requirement_id": requirement_id}, {"_id": 0}) or {}
+    requirement = await get_requirement(requirement_id)
     message_body, generation_source = await _client_pipeline_email_body(
         db,
         requirement=requirement,
@@ -6654,9 +6649,8 @@ async def _send_client_interview_schedule_email(
         "created_at": sent_at,
         "updated_at": sent_at,
     })
-    await db["shortlists"].update_one(
-        {"requirement_id": requirement_id, "top_trainers.trainer_id": trainer_id},
-        {"$set": {"top_trainers.$.client_schedule_sending": False, "top_trainers.$.updated_at": _now(), "updated_at": _now()}},
+    await update_shortlist_trainer_state(
+        requirement_id, trainer_id, {"client_schedule_sending": False, "updated_at": _now()},
     )
     return {
         "success": success,
@@ -6783,11 +6777,11 @@ async def _handle_trainer_commercial_negotiation_reply(
     if not requirement_id or not trainer_id:
         return {"attempted": False, "reason": "missing_requirement_or_trainer_link"}
 
-    shortlist = await db["shortlists"].find_one({"requirement_id": requirement_id}, {"_id": 0}) or {}
-    requirement = await db["requirements"].find_one({"requirement_id": requirement_id}, {"_id": 0}) or {}
+    shortlist = await get_shortlist(requirement_id)
+    requirement = await get_requirement(requirement_id)
     trainer = _find_shortlist_trainer(shortlist, trainer_id)
     if not trainer:
-        trainer = await db["trainers"].find_one({"trainer_id": trainer_id}, {"_id": 0}) or {}
+        trainer = await get_trainer(trainer_id)
     if not trainer:
         trainer = {"trainer_id": trainer_id, "name": email_doc.get("trainer_name") or "Trainer"}
 
@@ -6803,45 +6797,26 @@ async def _handle_trainer_commercial_negotiation_reply(
     now = _now()
 
     if intent == "rejected":
-        await db["shortlists"].update_one(
-            {"requirement_id": requirement_id, "top_trainers.trainer_id": trainer_id},
-            {"$set": {
-                "top_trainers.$.pipeline_status": "rejected",
-                "top_trainers.$.commercial_status": "rejected_by_trainer",
-                "top_trainers.$.commercial_rejected_at": now,
-                "top_trainers.$.updated_at": now,
-                "updated_at": now,
-            }},
-        )
+        await update_shortlist_trainer_state(requirement_id, trainer_id, {
+            "pipeline_status": "rejected", "commercial_status": "rejected_by_trainer",
+            "commercial_rejected_at": now, "updated_at": now,
+        })
         return {"attempted": True, "success": True, "reason": "trainer_rejected_commercial", "intent": intent}
 
     if intent != "accepted":
         status = "counter_offer_from_trainer" if intent == "counter_offer" else "needs_manual_review"
-        await db["shortlists"].update_one(
-            {"requirement_id": requirement_id, "top_trainers.trainer_id": trainer_id},
-            {"$set": {
-                "top_trainers.$.commercial_status": status,
-                "top_trainers.$.commercial_reply_review_at": now,
-                "top_trainers.$.updated_at": now,
-                "updated_at": now,
-            }},
-        )
+        await update_shortlist_trainer_state(requirement_id, trainer_id, {
+            "commercial_status": status, "commercial_reply_review_at": now, "updated_at": now,
+        })
         return {"attempted": True, "success": False, "reason": status, "intent": intent}
 
     # Commercial negotiation is not a trigger for a second slot request.
     # Current Mail 1 already asks for exactly three slots; keep the accepted
     # status recorded and wait for the Mail 1/Mail 2 slot reply.
-    await db["shortlists"].update_one(
-        {"requirement_id": requirement_id, "top_trainers.trainer_id": trainer_id},
-        {"$set": {
-            "top_trainers.$.pipeline_status": "details_received",
-            "top_trainers.$.commercial_status": "accepted_by_trainer",
-            "top_trainers.$.commercial_accepted_at": now,
-            "top_trainers.$.last_mail_error": "",
-            "top_trainers.$.updated_at": now,
-            "updated_at": now,
-        }},
-    )
+    await update_shortlist_trainer_state(requirement_id, trainer_id, {
+        "pipeline_status": "details_received", "commercial_status": "accepted_by_trainer",
+        "commercial_accepted_at": now, "last_mail_error": "", "updated_at": now,
+    })
     return {
         "attempted": True,
         "success": True,
@@ -6877,21 +6852,13 @@ async def _handle_trainer_commercial_negotiation_reply(
     )
     if existing:
         sent_at = existing.get("sent_at") or now
-        await db["shortlists"].update_one(
-            {"requirement_id": requirement_id, "top_trainers.trainer_id": trainer_id},
-            {"$set": {
-                "top_trainers.$.pipeline_status": "slot_booked",
-                "top_trainers.$.last_mail_type": "mail3",
-                "top_trainers.$.last_mail_type_attempted": "mail3",
-                "top_trainers.$.last_mail_attempted_at": sent_at,
-                "top_trainers.$.last_mailed_at": sent_at,
-                "top_trainers.$.last_mail_error": "",
-                "top_trainers.$.commercial_status": "accepted_by_trainer",
-                "top_trainers.$.commercial_accepted_at": sent_at,
-                "top_trainers.$.updated_at": now,
-                "updated_at": now,
-            }},
-        )
+        await update_shortlist_trainer_state(requirement_id, trainer_id, {
+            "pipeline_status": "slot_booked", "last_mail_type": "mail3",
+            "last_mail_type_attempted": "mail3", "last_mail_attempted_at": sent_at,
+            "last_mailed_at": sent_at, "last_mail_error": "",
+            "commercial_status": "accepted_by_trainer", "commercial_accepted_at": sent_at,
+            "updated_at": now,
+        })
         return {
             "attempted": True,
             "success": True,
@@ -6963,9 +6930,10 @@ async def _handle_trainer_commercial_negotiation_reply(
     else:
         set_fields["top_trainers.$.last_mail_error"] = error or "Slot booking email failed"
 
-    await db["shortlists"].update_one(
-        {"requirement_id": requirement_id, "top_trainers.trainer_id": trainer_id},
-        {"$set": set_fields},
+    await update_shortlist_trainer_state(
+        requirement_id, trainer_id,
+        {key.removeprefix("top_trainers.$."): value for key, value in set_fields.items()
+         if key.startswith("top_trainers.$.")},
     )
 
     return {
@@ -7013,19 +6981,11 @@ async def _send_trainer_mail3_if_missing(
     )
     if existing:
         sent_at = existing.get("sent_at") or _now()
-        await db["shortlists"].update_one(
-            {"requirement_id": requirement_id, "top_trainers.trainer_id": trainer_id},
-            {"$set": {
-                "top_trainers.$.pipeline_status": "slot_booked",
-                "top_trainers.$.last_mail_type": "mail3",
-                "top_trainers.$.last_mail_type_attempted": "mail3",
-                "top_trainers.$.last_mail_attempted_at": sent_at,
-                "top_trainers.$.last_mailed_at": sent_at,
-                "top_trainers.$.last_mail_error": "",
-                "top_trainers.$.updated_at": _now(),
-                "updated_at": _now(),
-            }},
-        )
+        await update_shortlist_trainer_state(requirement_id, trainer_id, {
+            "pipeline_status": "slot_booked", "last_mail_type": "mail3",
+            "last_mail_type_attempted": "mail3", "last_mail_attempted_at": sent_at,
+            "last_mailed_at": sent_at, "last_mail_error": "", "updated_at": _now(),
+        })
         return {
             "success": True,
             "already_sent": True,
@@ -7101,9 +7061,10 @@ async def _send_trainer_mail3_if_missing(
         })
     else:
         set_fields["top_trainers.$.last_mail_error"] = error or "Mail 3 slot booking send failed"
-    await db["shortlists"].update_one(
-        {"requirement_id": requirement_id, "top_trainers.trainer_id": trainer_id},
-        {"$set": set_fields},
+    await update_shortlist_trainer_state(
+        requirement_id, trainer_id,
+        {key.removeprefix("top_trainers.$."): value for key, value in set_fields.items()
+         if key.startswith("top_trainers.$.")},
     )
     return {
         "success": bool(success),
@@ -7152,11 +7113,11 @@ async def _handle_trainer_slot_reply(
     if not requirement_id or not trainer_id:
         return {"attempted": False, "reason": "missing_requirement_or_trainer_link"}
 
-    shortlist = inferred_shortlist or await db["shortlists"].find_one({"requirement_id": requirement_id}, {"_id": 0}) or {}
-    requirement = await db["requirements"].find_one({"requirement_id": requirement_id}, {"_id": 0}) or {}
+    shortlist = inferred_shortlist or await get_shortlist(requirement_id)
+    requirement = await get_requirement(requirement_id)
     trainer = inferred_trainer or _find_shortlist_trainer(shortlist, trainer_id)
     if not trainer:
-        trainer = await db["trainers"].find_one({"trainer_id": trainer_id}, {"_id": 0}) or {}
+        trainer = await get_trainer(trainer_id)
     if not trainer:
         trainer = {"trainer_id": trainer_id, "name": email_doc.get("trainer_name") or "Trainer"}
 
@@ -7213,17 +7174,13 @@ async def _handle_trainer_slot_reply(
             )
             requested_date = _clean(trainer.get("reschedule_requested_date"))
             if not client_email:
-                await db["shortlists"].update_one(
-                    {"requirement_id": requirement_id, "top_trainers.trainer_id": trainer_id},
-                    {"$set": {
-                        "top_trainers.$.pipeline_status": "interview_reschedule_requested",
-                        "top_trainers.$.slot_status": "reschedule_needs_client_date",
-                        "top_trainers.$.reschedule_trainer_reply": reply_text,
-                        "top_trainers.$.last_mail_error": "Client email missing for reschedule date request.",
-                        "top_trainers.$.updated_at": now,
-                        "updated_at": now,
-                    }},
-                )
+                await update_shortlist_trainer_state(requirement_id, trainer_id, {
+                    "pipeline_status": "interview_reschedule_requested",
+                    "slot_status": "reschedule_needs_client_date",
+                    "reschedule_trainer_reply": reply_text,
+                    "last_mail_error": "Client email missing for reschedule date request.",
+                    "updated_at": now,
+                })
                 return {
                     "attempted": True,
                     "success": False,
@@ -7286,21 +7243,15 @@ async def _handle_trainer_slot_reply(
                 "created_at": now,
                 "updated_at": now,
             })
-            await db["shortlists"].update_one(
-                {"requirement_id": requirement_id, "top_trainers.trainer_id": trainer_id},
-                {"$set": {
-                    "top_trainers.$.pipeline_status": "interview_reschedule_requested",
-                    "top_trainers.$.slot_status": "reschedule_waiting_client_date" if success else "reschedule_client_date_send_failed",
-                    "top_trainers.$.reschedule_requested": True,
-                    "top_trainers.$.reschedule_requested_by": "client",
-                    "top_trainers.$.reschedule_trainer_reply": reply_text,
-                    "top_trainers.$.reschedule_client_date_email_id": email_id if success else "",
-                    "top_trainers.$.last_mail_type": "client_interview_reschedule_date_request",
-                    "top_trainers.$.last_mail_error": "" if success else error,
-                    "top_trainers.$.updated_at": now,
-                    "updated_at": now,
-                }},
-            )
+            await update_shortlist_trainer_state(requirement_id, trainer_id, {
+                "pipeline_status": "interview_reschedule_requested",
+                "slot_status": "reschedule_waiting_client_date" if success else "reschedule_client_date_send_failed",
+                "reschedule_requested": True, "reschedule_requested_by": "client",
+                "reschedule_trainer_reply": reply_text,
+                "reschedule_client_date_email_id": email_id if success else "",
+                "last_mail_type": "client_interview_reschedule_date_request",
+                "last_mail_error": "" if success else error, "updated_at": now,
+            })
             return {
                 "attempted": True,
                 "success": bool(success),
@@ -7311,16 +7262,10 @@ async def _handle_trainer_slot_reply(
                 "error": error or "",
                 "sent_at": now if success else None,
             }
-        await db["shortlists"].update_one(
-            {"requirement_id": requirement_id, "top_trainers.trainer_id": trainer_id},
-            {"$set": {
-                "top_trainers.$.pipeline_status": "rejected",
-                "top_trainers.$.slot_status": "rejected_by_trainer",
-                "top_trainers.$.slot_rejected_at": now,
-                "top_trainers.$.updated_at": now,
-                "updated_at": now,
-            }},
-        )
+        await update_shortlist_trainer_state(requirement_id, trainer_id, {
+            "pipeline_status": "rejected", "slot_status": "rejected_by_trainer",
+            "slot_rejected_at": now, "updated_at": now,
+        })
         return {"attempted": True, "success": True, "reason": "trainer_rejected_slot", "intent": intent}
 
     if intent in {"too_many_slots", "unclear_slots", "unknown"}:
@@ -7353,17 +7298,11 @@ async def _handle_trainer_slot_reply(
 
     client_email = await _client_email_from_context(db, requirement_id, trainer_email, requirement, shortlist)
     if not client_email:
-        await db["shortlists"].update_one(
-            {"requirement_id": requirement_id, "top_trainers.trainer_id": trainer_id},
-            {"$set": {
-                "top_trainers.$.slot_status": "missing_client_email",
-                "top_trainers.$.client_slot_error": "Client email missing; trainer slots were not sent to client.",
-                "top_trainers.$.slot_reply_at": now,
-                "top_trainers.$.slot_reply_text": reply_text,
-                "top_trainers.$.updated_at": now,
-                "updated_at": now,
-            }},
-        )
+        await update_shortlist_trainer_state(requirement_id, trainer_id, {
+            "slot_status": "missing_client_email",
+            "client_slot_error": "Client email missing; trainer slots were not sent to client.",
+            "slot_reply_at": now, "slot_reply_text": reply_text, "updated_at": now,
+        })
         return {"attempted": True, "success": False, "reason": "missing_client_email", "intent": intent, "error": "Client email missing"}
 
     duplicate_terms = []
@@ -7390,23 +7329,14 @@ async def _handle_trainer_slot_reply(
     )
     if existing:
         sent_at = existing.get("sent_at") or now
-        await db["shortlists"].update_one(
-            {"requirement_id": requirement_id, "top_trainers.trainer_id": trainer_id},
-            {"$set": {
-                "top_trainers.$.pipeline_status": "slot_booked",
-                "top_trainers.$.slot_status": "sent_to_client",
-                "top_trainers.$.slot_reply_at": now,
-                "top_trainers.$.slot_reply_text": reply_text,
-                "top_trainers.$.client_slots_sent": True,
-                "top_trainers.$.client_slots_sent_at": sent_at,
-                "top_trainers.$.client_slots_email_id": existing.get("email_id"),
-                "top_trainers.$.client_slot_error": "",
-                "top_trainers.$.client_handoff_error_detail": "",
-                "top_trainers.$.client_handoff_retry_after": None,
-                "top_trainers.$.updated_at": now,
-                "updated_at": now,
-            }},
-        )
+        await update_shortlist_trainer_state(requirement_id, trainer_id, {
+            "pipeline_status": "slot_booked", "slot_status": "sent_to_client",
+            "slot_reply_at": now, "slot_reply_text": reply_text,
+            "client_slots_sent": True, "client_slots_sent_at": sent_at,
+            "client_slots_email_id": existing.get("email_id"), "client_slot_error": "",
+            "client_handoff_error_detail": "", "client_handoff_retry_after": None,
+            "updated_at": now,
+        })
         return {
             "attempted": True,
             "success": True,
@@ -7450,18 +7380,12 @@ async def _handle_trainer_slot_reply(
         for option in parsed_options
     ) if len(parsed_options) == 3 else _extract_slot_lines(reply_text)
     if not _has_proper_interview_slots(slot_text):
-        await db["shortlists"].update_one(
-            {"requirement_id": requirement_id, "top_trainers.trainer_id": trainer_id},
-            {"$set": {
-                "top_trainers.$.pipeline_status": "slot_booked",
-                "top_trainers.$.slot_status": "invalid_slot_text",
-                "top_trainers.$.slot_reply_at": now,
-                "top_trainers.$.slot_reply_text": reply_text,
-                "top_trainers.$.client_slot_error": "Trainer reply did not include dated time slots; client slot mail was not sent.",
-                "top_trainers.$.updated_at": now,
-                "updated_at": now,
-            }},
-        )
+        await update_shortlist_trainer_state(requirement_id, trainer_id, {
+            "pipeline_status": "slot_booked", "slot_status": "invalid_slot_text",
+            "slot_reply_at": now, "slot_reply_text": reply_text,
+            "client_slot_error": "Trainer reply did not include dated time slots; client slot mail was not sent.",
+            "updated_at": now,
+        })
         return {
             "attempted": True,
             "success": False,
@@ -7634,19 +7558,6 @@ async def _handle_trainer_slot_reply(
             "updated_at": now,
         })
     retry_pending = not success and not needs_input
-    update_filter: Dict[str, Any] = {
-        "requirement_id": requirement_id,
-        "top_trainers.trainer_id": trainer_id,
-    }
-    if not success:
-        # A concurrent successful sender wins.  Do not regress a delivered
-        # handoff back to a retry state.
-        update_filter["top_trainers"] = {
-            "$elemMatch": {
-                "trainer_id": trainer_id,
-                "client_slots_sent": {"$ne": True},
-            }
-        }
     update_fields = {
         "top_trainers.$.pipeline_status": "slot_booked",
         "top_trainers.$.slot_status": "sent_to_client" if success else ("client_handoff_needs_input" if needs_input else "client_handoff_retry_pending"),
@@ -7666,12 +7577,21 @@ async def _handle_trainer_slot_reply(
     if needs_input:
         update_fields["pipeline_summary.current_stage"] = "client_handoff_needs_input"
         update_fields["top_trainers.$.client_handoff_input_version"] = input_version
-    update_doc: Dict[str, Any] = {"$set": update_fields}
-    if not success:
-        update_doc["$inc"] = {"top_trainers.$.client_handoff_attempts": 1}
-    await db["shortlists"].update_one(
-        update_filter,
-        update_doc,
+    trainer_state = {
+        key.removeprefix("top_trainers.$."): value for key, value in update_fields.items()
+        if key.startswith("top_trainers.$.")
+    }
+    shortlist_state = {
+        key: value for key, value in update_fields.items()
+        if key.startswith("pipeline_summary.")
+    }
+    await update_shortlist_trainer_state(
+        requirement_id,
+        trainer_id,
+        trainer_state,
+        not_equal={"client_slots_sent": True} if not success else {},
+        shortlist_updates=shortlist_state,
+        increments={"client_handoff_attempts": 1} if not success else {},
     )
     return {
         "attempted": True,
@@ -8354,8 +8274,7 @@ async def _reschedule_mail_body(
     phrase it naturally but cannot change the recipient, slot count, or
     meeting-link promise. Failures always fall back to the reference text.
     """
-    setting = await db["automation_settings"].find_one({"key": "generation_mode"}, {"_id": 0}) or {}
-    generation_mode = _clean(setting.get("value")).lower() or "template"
+    generation_mode = await get_generation_mode()
     if generation_mode != "ai":
         return reference_body, "template"
     try:
@@ -8477,8 +8396,8 @@ async def _handle_trainer_logistics_question(db: AsyncIOMotorDatabase, email_doc
     text = _strip_quoted_email_history(email_doc.get("classification_body") or email_doc.get("body") or "")
     if not requirement_id or not trainer_id or not _is_trainer_logistics_question(text):
         return {"attempted": False}
-    req = await db["requirements"].find_one({"requirement_id": requirement_id}, {"_id": 0}) or {}
-    trainer = _find_shortlist_trainer(await db["shortlists"].find_one({"requirement_id": requirement_id}, {"_id": 0}) or {}, trainer_id) or {}
+    req = await get_requirement(requirement_id)
+    trainer = _find_shortlist_trainer(await get_shortlist(requirement_id), trainer_id) or {}
     trainer_email = _email_address(trainer.get("email") or trainer.get("trainer_email") or email_doc.get("from_email"))
     client_email = _email_address(req.get("client_email") or req.get("from_email") or req.get("requester_email"))
     trainer_name = _clean(trainer.get("name") or trainer.get("trainer_name") or email_doc.get("from_name") or "Trainer")
@@ -8504,7 +8423,7 @@ async def _handle_trainer_logistics_question(db: AsyncIOMotorDatabase, email_doc
     message_id = generate_message_id()
     ok, error = await _send_verified_workflow_email(db, requirement_id, trainer_id, "client_reply", to=client_email, subject=subject, body=body, smtp_config=settings_doc.get("emailCfg") or None, message_id_header=message_id)
     query_id = f"LQ-{uuid.uuid4().hex[:10].upper()}"
-    await db["trainer_logistics_queries"].insert_one({"query_id": query_id, "requirement_id": requirement_id, "trainer_id": trainer_id, "trainer_name": trainer_name, "trainer_email": trainer_email, "client_email": client_email, "clarification_subject": subject, "clarification_message_id": message_id, "trainer_question": text, "status": "client_asked" if ok else "client_ask_failed", "generation_source": source, "created_at": _now(), "updated_at": _now()})
+    await create_logistics_query({"query_id": query_id, "requirement_id": requirement_id, "trainer_id": trainer_id, "trainer_name": trainer_name, "trainer_email": trainer_email, "client_email": client_email, "clarification_subject": subject, "clarification_message_id": message_id, "trainer_question": text, "status": "client_asked" if ok else "client_ask_failed", "generation_source": source, "created_at": _now(), "updated_at": _now()})
     return {"attempted": True, "success": bool(ok), "asked_client": True, "query_id": query_id, "error": error or ""}
 
 
@@ -8516,11 +8435,11 @@ async def _relay_client_logistics_answer(db: AsyncIOMotorDatabase, email_doc: Di
     # sender, is the authoritative context for relaying that response.
     if not sender or not text:
         return {"attempted": False}
-    query_filter = {"client_email": {"$regex": f"^{re.escape(sender)}$", "$options": "i"}, "status": "client_asked"}
-    for field in ("requirement_id", "trainer_id"):
-        if email_doc.get(field):
-            query_filter[field] = email_doc[field]
-    query = await db["trainer_logistics_queries"].find_one(query_filter, {"_id": 0}, sort=[("created_at", -1)])
+    query = await get_open_client_logistics_query(
+        sender,
+        requirement_id=str(email_doc.get("requirement_id") or ""),
+        trainer_id=str(email_doc.get("trainer_id") or ""),
+    )
     if not query or not _email_address(query.get("trainer_email")):
         return {"attempted": False}
     query_subject = _email_subject_key(query.get("clarification_subject"))
@@ -8532,7 +8451,7 @@ async def _relay_client_logistics_answer(db: AsyncIOMotorDatabase, email_doc: Di
         return {"attempted": False}
     if not query_subject and query.get("clarification_message_id") and source_message_id != _clean(query.get("clarification_message_id")):
         return {"attempted": False}
-    req = await db["requirements"].find_one({"requirement_id": query.get("requirement_id")}, {"_id": 0}) or {}
+    req = await get_requirement(str(query.get("requirement_id") or ""))
     subject = f"Client Update: Travel / Stay Details - {_clean(req.get('technology_needed') or req.get('technology') or 'Training')}"
     required_fields = set(query.get("required_fields") or ("venue", "map", "travel"))
     client_venue = _client_confirmed_venue(text) or _clean(query.get("partial_client_venue")) or (
@@ -8632,7 +8551,7 @@ async def _relay_client_logistics_answer(db: AsyncIOMotorDatabase, email_doc: Di
                 bounded_documents.append(item)
                 total_pending_bytes += item_size
         pending_documents = bounded_documents
-        await db["trainer_logistics_queries"].update_one({"query_id": query["query_id"]}, {"$set": {
+        await patch_logistics_query(query["query_id"], {
             "status": "client_asked",
             "partial_client_answer": text[:5000],
             "partial_client_venue": client_venue,
@@ -8645,19 +8564,18 @@ async def _relay_client_logistics_answer(db: AsyncIOMotorDatabase, email_doc: Di
             "pending_booking_documents": pending_documents,
             "missing_confirmations": missing_confirmations,
             "updated_at": now,
-        }})
-        await db["shortlists"].update_one(
-            {"requirement_id": query.get("requirement_id"), "top_trainers.trainer_id": query.get("trainer_id")},
-            {"$set": {
-                "top_trainers.$.post_interview_logistics.client_partial_answer": text[:5000],
-                "top_trainers.$.post_interview_logistics.missing_client_confirmations": missing_confirmations,
-                "top_trainers.$.post_interview_logistics.client_confirmed_venue": client_venue,
-                "top_trainers.$.post_interview_logistics.client_confirmed_maps_url": client_map_url,
-                "top_trainers.$.post_interview_logistics.client_confirmed_travel_terms": client_travel_terms,
-                "top_trainers.$.post_interview_logistics.map_pin_confirmed": bool(client_map_url),
-                "top_trainers.$.post_interview_logistics.status": "awaiting_client_confirmation",
-                "top_trainers.$.updated_at": now,
-            }},
+        })
+        await update_shortlist_trainer_state(
+            str(query.get("requirement_id") or ""), str(query.get("trainer_id") or ""),
+            {
+                "post_interview_logistics.client_partial_answer": text[:5000],
+                "post_interview_logistics.missing_client_confirmations": missing_confirmations,
+                "post_interview_logistics.client_confirmed_venue": client_venue,
+                "post_interview_logistics.client_confirmed_maps_url": client_map_url,
+                "post_interview_logistics.client_confirmed_travel_terms": client_travel_terms,
+                "post_interview_logistics.map_pin_confirmed": bool(client_map_url),
+                "post_interview_logistics.status": "awaiting_client_confirmation",
+            },
         )
         return {
             "attempted": True,
@@ -8718,7 +8636,7 @@ async def _relay_client_logistics_answer(db: AsyncIOMotorDatabase, email_doc: Di
     )
     whatsapp_result = {"success": False, "status": "not_attempted", "error": ""}
     if ok:
-        shortlist = await db["shortlists"].find_one({"requirement_id": query.get("requirement_id")}, {"_id": 0}) or {}
+        shortlist = await get_shortlist(str(query.get("requirement_id") or ""))
         trainer = next((
             item for item in shortlist.get("top_trainers") or []
             if _clean(item.get("trainer_id")) == _clean(query.get("trainer_id"))
@@ -8746,7 +8664,7 @@ async def _relay_client_logistics_answer(db: AsyncIOMotorDatabase, email_doc: Di
             email_id=_clean(email_doc.get("email_id") or email_doc.get("gmail_message_id")),
         )
     now = _now()
-    await db["trainer_logistics_queries"].update_one({"query_id": query["query_id"]}, {"$set": {
+    await patch_logistics_query(query["query_id"], {
         "status": "trainer_answer_sent" if ok else "trainer_answer_failed",
         "client_answer": text,
         "forwarded_attachment_names": forwarded_names,
@@ -8755,16 +8673,15 @@ async def _relay_client_logistics_answer(db: AsyncIOMotorDatabase, email_doc: Di
         "trainer_whatsapp_error": whatsapp_result.get("error") or "",
         "generation_source": source,
         "updated_at": now,
-    }})
-    await db["requirements"].update_one(
-        {"requirement_id": query.get("requirement_id")},
-        {"$set": {
+    })
+    await update_requirement_email_workflow_state(
+        str(query.get("requirement_id") or ""),
+        {
             # Per item, so an answer given in an earlier email is kept, not erased.
             **{f"offline_logistics.answers.{key}": value for key, value in logistics_answers.items() if value},
             **{f"offline_logistics.owners.{key}": value for key, value in logistics_owners.items()},
             "offline_logistics.client_confirmed_at": now,
-            "updated_at": now,
-        }},
+        },
     )
     shortlist_logistics_update = {
         "top_trainers.$.post_interview_logistics.client_answer": text[:5000],
@@ -8785,15 +8702,13 @@ async def _relay_client_logistics_answer(db: AsyncIOMotorDatabase, email_doc: Di
     }
     if ok:
         shortlist_logistics_update["top_trainers.$.post_interview_logistics.forwarded_booking_documents"] = forwarded_names
-    await db["shortlists"].update_one(
-        {"requirement_id": query.get("requirement_id"), "top_trainers.trainer_id": query.get("trainer_id")},
-        {"$set": shortlist_logistics_update},
+    await update_shortlist_trainer_state(
+        str(query.get("requirement_id") or ""), str(query.get("trainer_id") or ""),
+        {key.removeprefix("top_trainers.$."): value for key, value in shortlist_logistics_update.items()
+         if key.startswith("top_trainers.$.")},
     )
     if ok:
-        await db["trainer_logistics_queries"].update_one(
-            {"query_id": query["query_id"]},
-            {"$set": {"pending_booking_documents": []}},
-        )
+        await patch_logistics_query(query["query_id"], {"pending_booking_documents": []})
     return {
         "attempted": True, "success": bool(ok), "error": error or "",
         "whatsapp": whatsapp_result, "forwarded_attachment_names": forwarded_names,
@@ -9134,21 +9049,21 @@ async def _record_post_selection_trainer_logistics_reply(
     if not text:
         return {"attempted": True, "success": False, "error": "Trainer logistics reply had no readable message text."}
     now = _now()
-    result = await db["shortlists"].update_one(
-        {"requirement_id": requirement_id, "top_trainers.trainer_id": trainer_id},
-        {"$set": {
-            "top_trainers.$.post_interview_logistics.trainer_reply": text[:8000],
-            "top_trainers.$.post_interview_logistics.trainer_reply_received_at": now,
-            "top_trainers.$.post_interview_logistics.status": "trainer_details_received",
-            "top_trainers.$.updated_at": now,
-            "updated_at": now,
-        }},
+    matched = await update_shortlist_trainer_state(
+        requirement_id, trainer_id,
+        {
+            "post_interview_logistics.trainer_reply": text[:8000],
+            "post_interview_logistics.trainer_reply_received_at": now,
+            "post_interview_logistics.status": "trainer_details_received",
+        },
     )
-    await db["trainer_logistics_queries"].update_one(
-        {"requirement_id": requirement_id, "trainer_id": trainer_id, "query_type": "post_selection_trainer_logistics", "status": "trainer_asked"},
-        {"$set": {"status": "trainer_answer_received", "trainer_answer": text[:8000], "trainer_answer_received_at": now, "updated_at": now}},
+    await patch_matching_logistics_query(
+        {"requirement_id": requirement_id, "trainer_id": trainer_id,
+         "query_type": "post_selection_trainer_logistics", "status": "trainer_asked"},
+        {"status": "trainer_answer_received", "trainer_answer": text[:8000],
+         "trainer_answer_received_at": now, "updated_at": now},
     )
-    return {"attempted": True, "success": bool(result.matched_count), "requirement_id": requirement_id, "trainer_id": trainer_id}
+    return {"attempted": True, "success": matched, "requirement_id": requirement_id, "trainer_id": trainer_id}
 
 
 def _question_reply_needs_clarification(reply: Dict[str, Any]) -> bool:
@@ -9318,12 +9233,8 @@ async def _handle_trainer_general_question(
     query_id = _clean(claim.get("query_id"))
     claim_filter = {"query_id": query_id, "claim_token": claim.get("claim_token")}
 
-    requirement = await db["requirements"].find_one(
-        {"requirement_id": requirement_id}, {"_id": 0}
-    ) or {}
-    shortlist = await db["shortlists"].find_one(
-        {"requirement_id": requirement_id}, {"_id": 0}
-    ) or {}
+    requirement = await get_requirement(requirement_id)
+    shortlist = await get_shortlist(requirement_id)
     trainer = _find_shortlist_trainer(shortlist, trainer_id) or {}
     trainer_email = _email_address(
         trainer.get("email") or trainer.get("trainer_email") or email_doc.get("from_email")
@@ -9489,9 +9400,7 @@ async def _relay_client_question_answer(
     if _email_subject_key(email_doc.get("subject")) != _email_subject_key(query.get("clarification_subject")):
         return {"attempted": False}
 
-    requirement = await db["requirements"].find_one(
-        {"requirement_id": query.get("requirement_id")}, {"_id": 0}
-    ) or {}
+    requirement = await get_requirement(str(query.get("requirement_id") or ""))
     technology = _clean(
         requirement.get("technology_needed") or requirement.get("technology") or "Training"
     )
@@ -9569,11 +9478,11 @@ async def _handle_interview_reschedule_reply(
     if not requirement_id or not trainer_id:
         return {"attempted": True, "success": False, "reason": "missing_requirement_or_trainer_link", "error": "Requirement/trainer link missing"}
 
-    shortlist = await db["shortlists"].find_one({"requirement_id": requirement_id}, {"_id": 0}) or {}
-    requirement = await db["requirements"].find_one({"requirement_id": requirement_id}, {"_id": 0}) or {}
+    shortlist = await get_shortlist(requirement_id)
+    requirement = await get_requirement(requirement_id)
     trainer = _find_shortlist_trainer(shortlist, trainer_id)
     if not trainer:
-        trainer = await db["trainers"].find_one({"trainer_id": trainer_id}, {"_id": 0}) or {}
+        trainer = await get_trainer(trainer_id)
     trainer_name = _clean(trainer.get("name") or trainer.get("trainer_name") or email_doc.get("trainer_name")) or "Trainer"
     trainer_email = _email_address(trainer.get("email") or trainer.get("trainer_email") or email_doc.get("trainer_email"))
     inbound_sender = _email_address(email_doc.get("from_email") or email_doc.get("sender_email") or email_doc.get("from"))
@@ -9615,17 +9524,12 @@ async def _handle_interview_reschedule_reply(
     target_email = client_email if sender_is_trainer else trainer_email
     target_name = client_name if sender_is_trainer else trainer_name
     if not target_email:
-        await db["shortlists"].update_one(
-            {"requirement_id": requirement_id, "top_trainers.trainer_id": trainer_id},
-            {"$set": {
-                "top_trainers.$.pipeline_status": "interview_reschedule_requested",
-                "top_trainers.$.slot_status": "reschedule_needs_manual_email",
-                "top_trainers.$.reschedule_requested_by": "trainer" if sender_is_trainer else "client",
-                "top_trainers.$.reschedule_request_text": reply_text,
-                "top_trainers.$.updated_at": now,
-                "updated_at": now,
-            }},
-        )
+        await update_shortlist_trainer_state(requirement_id, trainer_id, {
+            "pipeline_status": "interview_reschedule_requested",
+            "slot_status": "reschedule_needs_manual_email",
+            "reschedule_requested_by": "trainer" if sender_is_trainer else "client",
+            "reschedule_request_text": reply_text, "updated_at": now,
+        })
         return {"attempted": True, "success": False, "reason": "missing_target_email", "error": "Other side email missing"}
 
     if sender_is_trainer:
@@ -9710,31 +9614,22 @@ async def _handle_interview_reschedule_reply(
         "reschedule_requested_by": "trainer" if sender_is_trainer else "client",
         "reschedule_request_text": reply_text,
         "reschedule_requested_date": requested_date,
-        "generation_mode": _clean((await db["automation_settings"].find_one({"key": "generation_mode"}, {"_id": 0}) or {}).get("value")) or "template",
+        "generation_mode": await get_generation_mode(),
         "generation_source": generation_source,
         "sent_at": now if success else None,
         "created_at": now,
         "updated_at": now,
     })
-    await db["shortlists"].update_one(
-        {"requirement_id": requirement_id, "top_trainers.trainer_id": trainer_id},
-        {"$set": {
-            "top_trainers.$.pipeline_status": "interview_reschedule_requested",
-            "top_trainers.$.slot_status": "reschedule_coordination",
-            "top_trainers.$.reschedule_requested": True,
-            "top_trainers.$.reschedule_requested_by": "trainer" if sender_is_trainer else "client",
-            "top_trainers.$.reschedule_request_text": reply_text,
-            "top_trainers.$.reschedule_requested_date": requested_date,
-            "top_trainers.$.reschedule_forward_email_id": email_id,
-            "top_trainers.$.last_mail_type": mail_type,
-            "top_trainers.$.last_mail_type_attempted": mail_type,
-            "top_trainers.$.last_mail_attempted_at": now,
-            "top_trainers.$.last_mailed_at": now if success else None,
-            "top_trainers.$.last_mail_error": "" if success else error,
-            "top_trainers.$.updated_at": now,
-            "updated_at": now,
-        }},
-    )
+    await update_shortlist_trainer_state(requirement_id, trainer_id, {
+        "pipeline_status": "interview_reschedule_requested", "slot_status": "reschedule_coordination",
+        "reschedule_requested": True,
+        "reschedule_requested_by": "trainer" if sender_is_trainer else "client",
+        "reschedule_request_text": reply_text, "reschedule_requested_date": requested_date,
+        "reschedule_forward_email_id": email_id, "last_mail_type": mail_type,
+        "last_mail_type_attempted": mail_type, "last_mail_attempted_at": now,
+        "last_mailed_at": now if success else None, "last_mail_error": "" if success else error,
+        "updated_at": now,
+    })
     return {
         "attempted": True,
         "success": bool(success),
@@ -9788,19 +9683,14 @@ async def _handle_trainer_toc_reply(
         return {"attempted": False, "reason": "not_toc_content"}
 
     now = _now()
-    await db["shortlists"].update_one(
-        {"requirement_id": requirement_id, "top_trainers.trainer_id": trainer_id},
-        {"$set": {
-            "top_trainers.$.pipeline_status": "toc_received_pending",
-            "top_trainers.$.toc_status": "received",
-            "top_trainers.$.toc_received_at": now,
-            "top_trainers.$.toc_reply_email_id": email_doc.get("email_id") or "",
-            "top_trainers.$.toc_reply_text": reply_text,
-            "top_trainers.$.last_mail_type": "mail6_toc",
-            "top_trainers.$.updated_at": now,
-            "selection_status": "toc_received_pending",
-            "updated_at": now,
-        }},
+    await update_shortlist_trainer_state(
+        requirement_id, trainer_id,
+        {
+            "pipeline_status": "toc_received_pending", "toc_status": "received", "toc_received_at": now,
+            "toc_reply_email_id": email_doc.get("email_id") or "", "toc_reply_text": reply_text,
+            "last_mail_type": "mail6_toc", "updated_at": now,
+        },
+        shortlist_updates={"selection_status": "toc_received_pending"},
     )
     try:
         await db["email_logs"].insert_one({
@@ -9822,11 +9712,11 @@ async def _handle_trainer_toc_reply(
     except Exception:
         pass
 
-    shortlist = await db["shortlists"].find_one({"requirement_id": requirement_id}, {"_id": 0}) or {}
-    requirement = await db["requirements"].find_one({"requirement_id": requirement_id}, {"_id": 0}) or {}
+    shortlist = await get_shortlist(requirement_id)
+    requirement = await get_requirement(requirement_id)
     trainer = _find_shortlist_trainer(shortlist, trainer_id)
     if not trainer:
-        trainer = await db["trainers"].find_one({"trainer_id": trainer_id}, {"_id": 0}) or {}
+        trainer = await get_trainer(trainer_id)
     if not trainer:
         trainer = {
             "trainer_id": trainer_id,
@@ -9851,17 +9741,16 @@ async def _handle_trainer_toc_reply(
         source_email_id=email_doc.get("email_id") or "",
         source_gmail_message_id=_current_inbound_message_id(email_doc),
     )
-    await db["shortlists"].update_one(
-        {"requirement_id": requirement_id, "top_trainers.trainer_id": trainer_id},
-        {"$set": {
-            "top_trainers.$.client_toc_received_email_id": client_toc_result.get("email_id") or "",
-            "top_trainers.$.toc_status": "shared_with_client" if client_toc_result.get("success") else "client_share_failed",
-            "top_trainers.$.pipeline_status": "slot_booked" if mail3_result.get("success") else "toc_received_pending",
-            "top_trainers.$.last_mail_type": "mail3" if mail3_result.get("success") else "mail6_toc",
-            "top_trainers.$.last_mail_error": "" if mail3_result.get("success") else (mail3_result.get("error") or client_toc_result.get("error") or ""),
-            "top_trainers.$.updated_at": _now(),
+    await update_shortlist_trainer_state(
+        requirement_id, trainer_id,
+        {
+            "client_toc_received_email_id": client_toc_result.get("email_id") or "",
+            "toc_status": "shared_with_client" if client_toc_result.get("success") else "client_share_failed",
+            "pipeline_status": "slot_booked" if mail3_result.get("success") else "toc_received_pending",
+            "last_mail_type": "mail3" if mail3_result.get("success") else "mail6_toc",
+            "last_mail_error": "" if mail3_result.get("success") else (mail3_result.get("error") or client_toc_result.get("error") or ""),
             "updated_at": _now(),
-        }},
+        },
     )
 
     return {
@@ -9912,11 +9801,11 @@ async def _handle_client_slot_confirmation_reply(
     if not requirement_id or not trainer_id:
         return {"attempted": False, "reason": "missing_requirement_or_trainer_link"}
 
-    shortlist = await db["shortlists"].find_one({"requirement_id": requirement_id}, {"_id": 0}) or {}
-    requirement = await db["requirements"].find_one({"requirement_id": requirement_id}, {"_id": 0}) or {}
+    shortlist = await get_shortlist(requirement_id)
+    requirement = await get_requirement(requirement_id)
     trainer = _find_shortlist_trainer(shortlist, trainer_id)
     if not trainer:
-        trainer = await db["trainers"].find_one({"trainer_id": trainer_id}, {"_id": 0}) or {}
+        trainer = await get_trainer(trainer_id)
     if not trainer:
         trainer = {"trainer_id": trainer_id, "name": email_doc.get("trainer_name") or "Trainer"}
 
@@ -9960,20 +9849,12 @@ async def _handle_client_slot_confirmation_reply(
     client_name = _client_name_from_context(requirement, shortlist)
     if not client_email:
         error = "Client email missing; Google Meet link was not sent to client."
-        await db["shortlists"].update_one(
-            {"requirement_id": requirement_id, "top_trainers.trainer_id": trainer_id},
-            {"$set": {
-                "top_trainers.$.pipeline_status": "slot_booked",
-                "top_trainers.$.slot_status": "missing_client_email",
-                "top_trainers.$.slot_reply_at": now,
-                "top_trainers.$.slot_reply_text": reply_text,
-                "top_trainers.$.last_mail_type_attempted": "mail4",
-                "top_trainers.$.last_mail_attempted_at": now,
-                "top_trainers.$.last_mail_error": error,
-                "top_trainers.$.updated_at": now,
-                "updated_at": now,
-            }},
-        )
+        await update_shortlist_trainer_state(requirement_id, trainer_id, {
+            "pipeline_status": "slot_booked", "slot_status": "missing_client_email",
+            "slot_reply_at": now, "slot_reply_text": reply_text,
+            "last_mail_type_attempted": "mail4", "last_mail_attempted_at": now,
+            "last_mail_error": error, "updated_at": now,
+        })
         return {"attempted": True, "success": False, "reason": "missing_client_email", "error": error, "intent": intent}
 
     selected_slot_text = _extract_slot_selection_text(reply_text)
@@ -10207,9 +10088,10 @@ async def _handle_client_slot_confirmation_reply(
             duplicate_update_fields["top_trainers.$.client_slots_email_id"] = client_slots_email_id
         if client_slots_sent_at:
             duplicate_update_fields["top_trainers.$.client_slots_sent_at"] = client_slots_sent_at
-        await db["shortlists"].update_one(
-            {"requirement_id": requirement_id, "top_trainers.trainer_id": trainer_id},
-            {"$set": duplicate_update_fields},
+        await update_shortlist_trainer_state(
+            requirement_id, trainer_id,
+            {key.removeprefix("top_trainers.$."): value for key, value in duplicate_update_fields.items()
+             if key.startswith("top_trainers.$.")},
         )
         return {
             "attempted": True,
@@ -10230,20 +10112,12 @@ async def _handle_client_slot_confirmation_reply(
 
     if not resolved_slot.get("start") or not resolved_slot.get("end"):
         error = "Could not resolve selected slot date/time for Google Meet creation."
-        await db["shortlists"].update_one(
-            {"requirement_id": requirement_id, "top_trainers.trainer_id": trainer_id},
-            {"$set": {
-                "top_trainers.$.pipeline_status": "slot_booked",
-                "top_trainers.$.slot_status": "meet_link_failed",
-                "top_trainers.$.slot_reply_at": now,
-                "top_trainers.$.slot_reply_text": reply_text,
-                "top_trainers.$.last_mail_type_attempted": "mail4",
-                "top_trainers.$.last_mail_attempted_at": now,
-                "top_trainers.$.last_mail_error": error,
-                "top_trainers.$.updated_at": now,
-                "updated_at": now,
-            }},
-        )
+        await update_shortlist_trainer_state(requirement_id, trainer_id, {
+            "pipeline_status": "slot_booked", "slot_status": "meet_link_failed",
+            "slot_reply_at": now, "slot_reply_text": reply_text,
+            "last_mail_type_attempted": "mail4", "last_mail_attempted_at": now,
+            "last_mail_error": error, "updated_at": now,
+        })
         return {
             "attempted": True,
             "success": False,
@@ -10306,29 +10180,15 @@ async def _handle_client_slot_confirmation_reply(
             "created_at": now,
             "updated_at": now,
         })
-        await db["shortlists"].update_one(
-            {"requirement_id": requirement_id, "top_trainers.trainer_id": trainer_id},
-            {"$set": {
-                "top_trainers.$.pipeline_status": "calendar_failed_manual_review",
-                "top_trainers.$.slot_status": "calendar_failed_no_mail_sent",
-                "top_trainers.$.slot_reply_at": now,
-                "top_trainers.$.slot_reply_text": reply_text,
-                "top_trainers.$.interview_date": interview_date,
-                "top_trainers.$.interview_link": "",
-                "top_trainers.$.meet_link": "",
-                "top_trainers.$.calendar_event": calendar_event,
-                "top_trainers.$.calendar_event_id": "",
-                "top_trainers.$.google_meet_error": calendar_error,
-                "top_trainers.$.client_email_sent": False,
-                "top_trainers.$.trainer_email_sent": False,
-                "top_trainers.$.last_mail_type": "mail3",
-                "top_trainers.$.last_mail_type_attempted": "mail4",
-                "top_trainers.$.last_mail_attempted_at": now,
-                "top_trainers.$.last_mail_error": calendar_error,
-                "top_trainers.$.updated_at": now,
-                "updated_at": now,
-            }},
-        )
+        await update_shortlist_trainer_state(requirement_id, trainer_id, {
+            "pipeline_status": "calendar_failed_manual_review", "slot_status": "calendar_failed_no_mail_sent",
+            "slot_reply_at": now, "slot_reply_text": reply_text, "interview_date": interview_date,
+            "interview_link": "", "meet_link": "", "calendar_event": calendar_event,
+            "calendar_event_id": "", "google_meet_error": calendar_error,
+            "client_email_sent": False, "trainer_email_sent": False, "last_mail_type": "mail3",
+            "last_mail_type_attempted": "mail4", "last_mail_attempted_at": now,
+            "last_mail_error": calendar_error, "updated_at": now,
+        })
         return {
             "attempted": True,
             "success": False,
@@ -10532,9 +10392,10 @@ async def _handle_client_slot_confirmation_reply(
     if not overall_success:
         update_fields["top_trainers.$.last_mail_error"] = client_schedule_result.get("error") or error or "Interview schedule email failed"
 
-    await db["shortlists"].update_one(
-        {"requirement_id": requirement_id, "top_trainers.trainer_id": trainer_id},
-        {"$set": update_fields},
+    await update_shortlist_trainer_state(
+        requirement_id, trainer_id,
+        {key.removeprefix("top_trainers.$."): value for key, value in update_fields.items()
+         if key.startswith("top_trainers.$.")},
     )
 
     reschedule_phone_notifications: List[Dict[str, Any]] = []
@@ -10567,12 +10428,10 @@ async def _handle_client_slot_confirmation_reply(
                 except Exception as exc:
                     logger.warning("Reschedule phone notification failed for %s: %s", recipient_type, exc)
                     reschedule_phone_notifications.append({"recipient_type": recipient_type, "success": False, "error": str(exc)})
-        await db["shortlists"].update_one(
-            {"requirement_id": requirement_id, "top_trainers.trainer_id": trainer_id},
-            {"$set": {
-                "top_trainers.$.reschedule_phone_notifications": reschedule_phone_notifications,
-                "top_trainers.$.reschedule_phone_notified_at": now,
-            }},
+        await update_shortlist_trainer_state(
+            requirement_id, trainer_id,
+            {"reschedule_phone_notifications": reschedule_phone_notifications,
+             "reschedule_phone_notified_at": now},
         )
 
     return {
@@ -10617,12 +10476,12 @@ async def _relay_selected_training_details(db, email_doc):
                 details[key] = value
     if not details:
         return
-    requirement = await db["requirements"].find_one({"requirement_id": requirement_id}) or {}
+    requirement = await get_requirement(requirement_id)
     selected = requirement.get("selected_trainer_id")
     sender = _email_address(email_doc.get("from_email"))
     if not selected or not sender or sender != _email_address(requirement.get("client_email")):
         return
-    shortlist = await db["shortlists"].find_one({"requirement_id": requirement_id}) or {}
+    shortlist = await get_shortlist(requirement_id)
     trainer = _find_shortlist_trainer(shortlist, selected) or {}
     address = _email_address(trainer.get("email") or trainer.get("trainer_email"))
     if not address:
@@ -10635,7 +10494,9 @@ async def _relay_selected_training_details(db, email_doc):
         idempotency_key=f"trainer-schedule:{requirement_id}:{selected}:{message_id}",
     ), db)
     if result.get("success"):
-        await db["requirements"].update_one({"requirement_id": requirement_id, "selected_trainer_id": selected}, {"$set": details})
+        await update_requirement_email_workflow_state(
+            requirement_id, details, only_if={"selected_trainer_id": selected},
+        )
 
 
 async def _auto_request_client_po(
@@ -10647,7 +10508,7 @@ async def _auto_request_client_po(
     if not requirement_id:
         return {"attempted": False, "reason": "missing_requirement_id"}
 
-    requirement = await db["requirements"].find_one({"requirement_id": requirement_id}, {"_id": 0})
+    requirement = await get_requirement(requirement_id)
     if not requirement:
         return {"attempted": True, "success": False, "reason": "requirement_not_found"}
     if _is_offline_requirement(requirement) and requirement.get("offline_coordination_status") != "complete":
@@ -10671,9 +10532,8 @@ async def _auto_request_client_po(
     )
     if prior_po:
         now = _now()
-        await db["requirements"].update_one(
-            {"requirement_id": requirement_id},
-            {"$set": {"client_po_requested": True, "client_po_requested_at": now, "updated_at": now}},
+        await update_requirement_email_workflow_state(
+            requirement_id, {"client_po_requested": True, "client_po_requested_at": now},
         )
         return {"attempted": True, "skipped": True, "reason": "po_request_already_sent", "email_id": prior_po.get("email_id")}
 
@@ -10687,7 +10547,7 @@ async def _auto_request_client_po(
         return {"attempted": True, "success": False, "reason": "missing_client_email"}
 
     trainer_name = ""
-    shortlist = await db["shortlists"].find_one({"requirement_id": requirement_id}, {"_id": 0, "top_trainers": 1})
+    shortlist = await get_shortlist(requirement_id)
     for trainer in (shortlist or {}).get("top_trainers", []):
         if str(trainer.get("trainer_id") or "") == str(trainer_id or ""):
             trainer_name = trainer.get("name") or trainer.get("trainer_name") or ""
@@ -10697,7 +10557,7 @@ async def _auto_request_client_po(
         async with httpx.AsyncClient(timeout=30) as client:
             response = await _post_with_local_fallback(
                 client,
-                f"{CORE_API_URL}/api/v1/requirements/{requirement_id}/request-client-po",
+                f"{CLIENT_REQUIREMENTS_SERVICE_URL}/api/v1/requirements/{requirement_id}/request-client-po",
                 json={
                     "client_email": client_email,
                     "client_name": requirement.get("client_name") or requirement.get("client_company") or "",
@@ -10783,9 +10643,7 @@ async def _record_initial_offline_logistics_request(
         return {"recorded": False, "reason": "no_initial_logistics_request"}
     query_id = f"client-initial-offline-logistics:{requirement_id}"
     now = _now()
-    await db["trainer_logistics_queries"].update_one(
-        {"_id": query_id},
-        {"$set": {
+    await record_initial_logistics_query({
             "query_id": query_id,
             "query_type": "initial_offline_logistics",
             "requirement_id": requirement_id,
@@ -10795,9 +10653,8 @@ async def _record_initial_offline_logistics_request(
             "required_fields": fields,
             "status": "client_asked",
             "updated_at": now,
-        }, "$setOnInsert": {"created_at": now}},
-        upsert=True,
-    )
+            "created_at": now,
+        })
     return {"recorded": True, "query_id": query_id, "requested_fields": fields}
 
 
@@ -10815,11 +10672,11 @@ async def complete_offline_coordination(
     payload: OfflineCoordinationCompleteRequest,
     db: AsyncIOMotorDatabase = Depends(get_db),
 ):
-    requirement = await db["requirements"].find_one({"requirement_id": requirement_id}, {"_id": 0})
+    requirement = await get_requirement(requirement_id)
     if not requirement or not _is_offline_requirement(requirement):
         raise HTTPException(404, "Offline requirement not found")
-    task_id = requirement.get("offline_coordination_task_id") or f"offline-coordination:{requirement_id}:{requirement.get('selected_trainer_id') or ''}"
-    task = await db["offline_coordination_tasks"].find_one({"_id": task_id}, {"_id": 0})
+    trainer_id = str(requirement.get("selected_trainer_id") or "")
+    task = await get_offline_coordination_task(requirement_id, trainer_id)
     if not task:
         raise HTTPException(409, "Offline coordination task is missing")
     if requirement.get("trainer_po_approval_status") != "sent":
@@ -10853,20 +10710,19 @@ async def complete_offline_coordination(
             if not success:
                 raise HTTPException(502, f"Could not send WhatsApp group invite to {recipient}: {error}")
     now = _now()
-    await db["offline_coordination_tasks"].update_one({"_id": task_id}, {"$set": {
+    await update_offline_coordination_task(requirement_id, trainer_id, {
         "status": "complete", "booking_complete": True,
         "actual_expenses": payload.actual_expenses,
         "whatsapp_group_invite_link": whatsapp_invite_link,
         "whatsapp_group_status": "invite_link_ready" if whatsapp_invite_link else "not_requested",
         "completed_at": now, "updated_at": now,
-    }})
-    await db["requirements"].update_one({"requirement_id": requirement_id}, {"$set": {
+    })
+    await update_requirement_email_workflow_state(requirement_id, {
         "offline_coordination_status": "complete",
         "offline_logistics.actual_expenses": payload.actual_expenses,
         "offline_logistics.whatsapp_group_invite_link": whatsapp_invite_link,
         "offline_logistics.completed_at": now,
-        "updated_at": now,
-    }})
+    })
     result = await _auto_request_client_po(
         db, requirement_id=requirement_id, trainer_id=str(requirement.get("selected_trainer_id") or ""),
     )
@@ -10923,10 +10779,14 @@ async def _handle_client_selection_reply(
     # Continue only where that name resolves to exactly one shortlist entry.
     if requirement_id and not trainer_id:
         reminder_trainer_name = str(email_doc.get("trainer_name") or "").strip().casefold()
-        shortlist = await db["shortlists"].find_one(
-            {"requirement_id": requirement_id},
-            {"_id": 0, "top_trainers": 1},
-        ) or {}
+        if isinstance(db, dict):
+            shortlist_collection = db.get("shortlists")
+            shortlist_reader = getattr(shortlist_collection, "find_one", None)
+            shortlist = await shortlist_reader(
+                {"requirement_id": requirement_id}, {"_id": 0, "top_trainers": 1},
+            ) if shortlist_reader else {}
+        else:
+            shortlist = await get_shortlist(requirement_id)
         candidates = [
             item for item in (shortlist.get("top_trainers") or [])
             if isinstance(item, dict)
@@ -10938,18 +10798,19 @@ async def _handle_client_selection_reply(
     if not requirement_id or not trainer_id:
         return {"attempted": True, "success": False, "reason": "missing_requirement_or_trainer_link"}
 
-    requirements_collection = db["requirements"]
-    requirement_reader = getattr(requirements_collection, "find_one", None)
-    requirement = await requirement_reader(
-        {"requirement_id": requirement_id}, {"_id": 0},
-    ) if requirement_reader else {}
-    requirement = requirement or {}
-    # Lightweight workflow fixtures can omit persistence collections. Production
-    # Mongo databases always expose the reservation collection through db[name].
-    reservation_store_available = not isinstance(db, dict) or "trainer_date_reservations" in db
-    if reservation_store_available and requirement_reader:
-        acquired, reservation_status, reserved_dates = await sync_trainer_date_reservations(
-            db, requirement_id, trainer_id, requirement,
+    if isinstance(db, dict):
+        requirements_collection = db.get("requirements")
+        requirement_reader = getattr(requirements_collection, "find_one", None)
+        requirement = await requirement_reader(
+            {"requirement_id": requirement_id}, {"_id": 0},
+        ) if requirement_reader else {}
+    else:
+        requirement = await get_requirement(requirement_id)
+    # Dict-backed workflow fixtures don't make network calls. The production
+    # route delegates reservation ownership to trainer-service.
+    if not isinstance(db, dict):
+        acquired, reservation_status, reserved_dates = await sync_availability_reservations(
+            requirement_id, trainer_id, requirement,
         )
         if not acquired:
             return {
@@ -10973,28 +10834,26 @@ async def _handle_client_selection_reply(
         "top_trainers.$.updated_at": now,
         "updated_at": now,
     }
-    await db["shortlists"].update_one({"requirement_id": requirement_id, "top_trainers.trainer_id": trainer_id}, {"$set": update})
+    await update_shortlist_trainer_state(
+        requirement_id,
+        trainer_id,
+        {key.removeprefix("top_trainers.$."): value for key, value in update.items()
+         if key.startswith("top_trainers.$.")},
+    )
 
-    shortlist_doc = await db["shortlists"].find_one(
-        {"requirement_id": requirement_id, "top_trainers.trainer_id": trainer_id},
-        {"_id": 0, "top_trainers.$": 1, "requirement_id": 1},
-    ) or {}
-    trainer_doc = (shortlist_doc.get("top_trainers") or [{}])[0] or {}
+    shortlist_doc = await get_shortlist(requirement_id)
+    trainer_doc = _find_shortlist_trainer(shortlist_doc, trainer_id)
     # Keep the requirement record authoritative for the client pipeline, PO,
     # invoice, and dashboard views. Previously only the shortlist array was
     # updated, so a selected trainer appeared unrecognized elsewhere.
-    await db["requirements"].update_one(
-        {"requirement_id": requirement_id},
-        {"$set": {
+    await update_requirement_email_workflow_state(requirement_id, {
             "selected_trainer_id": trainer_id,
             "selected_trainer_name": trainer_doc.get("name") or trainer_doc.get("trainer_name") or email_doc.get("trainer_name") or "Trainer",
             "selection_status": "selected",
             "status": "active",
             "availability_reservation_status": reservation_status,
             "availability_reserved_dates": reserved_dates,
-            "updated_at": now,
-        }},
-    )
+    })
     trainer_email = trainer_doc.get("email") or trainer_doc.get("trainer_email") or email_doc.get("trainer_email") or ""
     trainer_name = trainer_doc.get("name") or trainer_doc.get("trainer_name") or email_doc.get("trainer_name") or "Trainer"
     technology = (
@@ -11013,11 +10872,9 @@ async def _handle_client_selection_reply(
         logistics_update = {f"offline_logistics.owners.{key}": value for key, value in logistics["owners"].items()}
         logistics_update.update({f"offline_logistics.answers.{key}": value for key, value in logistics["answers"].items()})
         logistics_update["offline_logistics.whatsapp_group_requested"] = logistics["whatsapp_group_requested"]
-        await db["requirements"].update_one({"requirement_id": requirement_id}, {"$set": logistics_update})
+        await update_requirement_email_workflow_state(requirement_id, logistics_update)
         coord_id = f"offline-coordination:{requirement_id}:{trainer_id}"
-        await db["offline_coordination_tasks"].update_one(
-            {"_id": coord_id},
-            {"$set": {
+        await upsert_offline_coordination_task({
                 "task_id": coord_id,
                 "requirement_id": requirement_id,
                 "trainer_id": trainer_id,
@@ -11027,23 +10884,14 @@ async def _handle_client_selection_reply(
                 "logistics_owners": logistics["owners"],
                 "whatsapp_group_requested": logistics["whatsapp_group_requested"],
                 "updated_at": now,
-            }, "$setOnInsert": {
-                # A replayed selection email must not reset a task that has already moved on.
-                "status": "pending_trainer_po_approval",
-                "whatsapp_group_status": "staff_action_required",
-                "booking_requests": [],
                 "created_at": now,
-            }},
-            upsert=True,
-        )
+        })
         from shared.commercial_policy import commercial_breakdown
         commercials = commercial_breakdown(requirement)
         client_training_amount = commercials["training_client_amount"]
         if client_training_amount and not commercials["needs_lab_price"] and not commercials["invalid"]:
             trainer_po_finance_id = f"trainer-po:{requirement_id}:{trainer_id}"
-            await db["finance_approvals"].update_one(
-                {"finance_id": trainer_po_finance_id},
-                {"$setOnInsert": {
+            trainer_po_approval = await ensure_trainer_po_approval({
                     "finance_id": trainer_po_finance_id,
                     "request_type": "trainer_po",
                     "status": "pending_human_approval",
@@ -11062,12 +10910,7 @@ async def _handle_client_selection_reply(
                     "commercial_breakdown": commercials,
                     "created_at": now,
                     "updated_at": now,
-                }},
-                upsert=True,
-            )
-            trainer_po_approval = await db["finance_approvals"].find_one(
-                {"finance_id": trainer_po_finance_id}, {"_id": 0, "status": 1},
-            ) or {}
+                })
             if trainer_po_approval.get("status") in {"pending_human_approval", "trainer_po_send_failed"}:
                 try:
                     async with httpx.AsyncClient(timeout=90) as client:
@@ -11077,41 +10920,37 @@ async def _handle_client_selection_reply(
                     po_response.raise_for_status()
                 except Exception as exc:
                     logger.exception("Automatic trainer PO processing failed for %s", trainer_po_finance_id)
-                    await db["finance_approvals"].update_one(
-                        {"finance_id": trainer_po_finance_id, "status": {"$ne": "trainer_po_sent"}},
-                        {"$set": {
+                    await patch_finance_approval(
+                        trainer_po_finance_id,
+                        {
                             "status": "trainer_po_send_failed",
                             "automation_error": str(exc)[:500],
                             "updated_at": _now(),
-                        }},
+                        },
+                        unless_invoice_sent=True,
                     )
         elif commercials["needs_lab_price"] or commercials["invalid"]:
-            await db["requirements"].update_one(
-                {"requirement_id": requirement_id},
-                {"$set": {
-                    "commercial_breakdown": commercials,
-                    "trainer_po_approval_status": "commercial_split_required",
-                    "commercial_split_error": (
-                        "Send the client lab workbook before calculating the trainer PO"
-                        if commercials["needs_lab_price"] else
-                        "Client combined budget is lower than the lab amount"
-                    ),
-                    "updated_at": now,
-                }},
-            )
-        await db["requirements"].update_one(
-            # Only when this task starts: a replay must not undo a trainer PO that was already sent.
+            await update_requirement_email_workflow_state(requirement_id, {
+                "commercial_breakdown": commercials,
+                "trainer_po_approval_status": "commercial_split_required",
+                "commercial_split_error": (
+                    "Send the client lab workbook before calculating the trainer PO"
+                    if commercials["needs_lab_price"] else
+                    "Client combined budget is lower than the lab amount"
+                ),
+            })
+        # Only when this task starts: a replay must not undo a trainer PO that was already sent.
+        await update_requirement_email_workflow_state(
+            requirement_id,
             {
-                "requirement_id": requirement_id,
-                "offline_coordination_task_id": {"$ne": coord_id},
-                "trainer_po_approval_status": {"$ne": "sent"},
-            },
-            {"$set": {
                 "offline_coordination_status": "pending_trainer_po_approval",
                 "offline_coordination_task_id": coord_id,
                 "trainer_po_approval_status": "pending_automation",
-                "updated_at": now,
-            }},
+            },
+            not_equal={
+                "offline_coordination_task_id": coord_id,
+                "trainer_po_approval_status": "sent",
+            },
         )
     mail5_result: Dict[str, Any]
     # Inbox polling can replay a message after a restart.  Reuse a completed
@@ -11262,11 +11101,8 @@ async def _send_trainer_decision_mail(
     decision: str,
     now: datetime,
 ) -> Dict[str, Any]:
-    shortlist_doc = await db["shortlists"].find_one(
-        {"requirement_id": requirement_id, "top_trainers.trainer_id": trainer_id},
-        {"_id": 0, "top_trainers.$": 1, "requirement_id": 1},
-    ) or {}
-    trainer_doc = (shortlist_doc.get("top_trainers") or [{}])[0] or {}
+    shortlist_doc = await get_shortlist(requirement_id)
+    trainer_doc = _find_shortlist_trainer(shortlist_doc, trainer_id)
     trainer_email = trainer_doc.get("email") or trainer_doc.get("trainer_email") or email_doc.get("trainer_email") or ""
     trainer_name = trainer_doc.get("name") or trainer_doc.get("trainer_name") or email_doc.get("trainer_name") or "Trainer"
     technology = (
@@ -11340,7 +11176,7 @@ async def _advance_to_next_trainer_after_client_rejection(
     rejected_trainer_id: str,
 ) -> Dict[str, Any]:
     """Move to the next ranked viable trainer without repeating Mail 1."""
-    shortlist = await db["shortlists"].find_one({"requirement_id": requirement_id}, {"_id": 0, "top_trainers": 1}) or {}
+    shortlist = await get_shortlist(requirement_id)
     ranked_trainers = shortlist.get("top_trainers") or []
     rejected_index = next(
         (index for index, trainer in enumerate(ranked_trainers) if _clean(trainer.get("trainer_id")) == rejected_trainer_id),
@@ -11378,17 +11214,18 @@ async def _advance_to_next_trainer_after_client_rejection(
     )
 
     now = _now()
-    set_fields = {
-        "top_trainers.$.next_candidate_after_rejection": True,
-        "top_trainers.$.activated_after_rejection_at": now,
-        "top_trainers.$.updated_at": now,
-        "pipeline_summary.status": "in_progress",
-        "pipeline_summary.current_stage": "contacting_next_trainer",
-        "updated_at": now,
-    }
-    await db["shortlists"].update_one(
-        {"requirement_id": requirement_id, "top_trainers.trainer_id": next_trainer_id},
-        {"$set": set_fields},
+    await update_shortlist_trainer_state(
+        requirement_id,
+        next_trainer_id,
+        {
+            "next_candidate_after_rejection": True,
+            "activated_after_rejection_at": now,
+            "updated_at": now,
+        },
+        shortlist_updates={
+            "pipeline_summary.status": "in_progress",
+            "pipeline_summary.current_stage": "contacting_next_trainer",
+        },
     )
     if existing_mail1:
         # The candidate is already active in the same requirement. Never
@@ -11417,13 +11254,10 @@ async def _advance_to_next_trainer_after_client_rejection(
             response.raise_for_status()
             result = response.json() or {}
     except Exception as exc:
-        await db["shortlists"].update_one(
-            {"requirement_id": requirement_id, "top_trainers.trainer_id": next_trainer_id},
-            {"$set": {
-                "top_trainers.$.last_mail_error": str(exc),
-                "top_trainers.$.updated_at": _now(),
-                "updated_at": _now(),
-            }},
+        await update_shortlist_trainer_state(
+            requirement_id,
+            next_trainer_id,
+            {"last_mail_error": str(exc), "updated_at": _now()},
         )
         return {"attempted": True, "success": False, "reason": "next_trainer_mail1_failed", "error": str(exc), "trainer_id": next_trainer_id}
 
@@ -11480,20 +11314,12 @@ async def _handle_client_rejection_reply(
         decision="rejected",
         now=now,
     )
-    await db["shortlists"].update_one(
-        {"requirement_id": requirement_id, "top_trainers.trainer_id": trainer_id},
-        {"$set": {
-            "top_trainers.$.pipeline_status": "rejected",
-            "top_trainers.$.selected": False,
-            "top_trainers.$.rejected_at": now,
-            "top_trainers.$.slot_status": "rejected_by_client",
-            "top_trainers.$.last_mail_type": "mail5_no",
-            "top_trainers.$.last_mail_type_attempted": "mail5_no",
-            "top_trainers.$.last_mail_attempted_at": now,
-            "top_trainers.$.updated_at": now,
-            "updated_at": now,
-        }},
-    )
+    await update_shortlist_trainer_state(requirement_id, trainer_id, {
+        "pipeline_status": "rejected", "selected": False, "rejected_at": now,
+        "slot_status": "rejected_by_client", "last_mail_type": "mail5_no",
+        "last_mail_type_attempted": "mail5_no", "last_mail_attempted_at": now,
+        "updated_at": now,
+    })
     next_trainer_result = await _advance_to_next_trainer_after_client_rejection(
         db,
         requirement_id=requirement_id,
@@ -11531,11 +11357,11 @@ async def _handle_client_budget_reply(
     client_budget_amounts = _client_budget_amounts(reply_text)
     if not client_budget_amounts:
         if _client_same_commercial_acceptance(reply_text):
-            shortlist = await db["shortlists"].find_one({"requirement_id": requirement_id}, {"_id": 0}) or {}
-            requirement = await db["requirements"].find_one({"requirement_id": requirement_id}, {"_id": 0}) or {}
+            shortlist = await get_shortlist(requirement_id)
+            requirement = await get_requirement(requirement_id)
             trainer = _find_shortlist_trainer(shortlist, trainer_id)
             if not trainer:
-                trainer = await db["trainers"].find_one({"trainer_id": trainer_id}, {"_id": 0}) or {}
+                trainer = await get_trainer(trainer_id)
             if not trainer:
                 trainer = {"trainer_id": trainer_id, "name": email_doc.get("trainer_name") or "Trainer"}
             current_stage = _clean(trainer.get("pipeline_status") or trainer.get("status")).lower()
@@ -11573,15 +11399,10 @@ async def _handle_client_budget_reply(
                 source_gmail_message_id=_current_inbound_message_id(email_doc),
             )
             now = _now()
-            await db["shortlists"].update_one(
-                {"requirement_id": requirement_id, "top_trainers.trainer_id": trainer_id},
-                {"$set": {
-                    "top_trainers.$.commercial_status": "approved_by_client",
-                    "top_trainers.$.client_commercial_approved_at": now,
-                    "top_trainers.$.updated_at": now,
-                    "updated_at": now,
-                }},
-            )
+            await update_shortlist_trainer_state(requirement_id, trainer_id, {
+                "commercial_status": "approved_by_client", "client_commercial_approved_at": now,
+                "updated_at": now,
+            })
             return {
                 **toc_result,
                 "attempted": True,
@@ -11625,25 +11446,13 @@ async def _handle_client_budget_reply(
     )
     if existing:
         now = existing.get("sent_at") or _now()
-        await db["shortlists"].update_one(
-            {"requirement_id": requirement_id, "top_trainers.trainer_id": trainer_id},
-            {
-                "$set": {
-                    "top_trainers.$.pipeline_status": "waiting_reply2",
-                    "top_trainers.$.last_mail_type": "commercial_negotiation",
-                    "top_trainers.$.last_mail_type_attempted": "commercial_negotiation",
-                    "top_trainers.$.last_mail_attempted_at": now,
-                    "top_trainers.$.last_mailed_at": now,
-                    "top_trainers.$.last_mail_error": "",
-                    "top_trainers.$.commercial_status": "negotiating_with_trainer",
-                    "top_trainers.$.client_budget_amount": client_budget,
-                    "top_trainers.$.trainer_target_rate": target_amount,
-                    "top_trainers.$.commercial_negotiation_sent_at": now,
-                    "top_trainers.$.updated_at": now,
-                    "updated_at": now,
-                }
-            },
-        )
+        await update_shortlist_trainer_state(requirement_id, trainer_id, {
+            "pipeline_status": "waiting_reply2", "last_mail_type": "commercial_negotiation",
+            "last_mail_type_attempted": "commercial_negotiation", "last_mail_attempted_at": now,
+            "last_mailed_at": now, "last_mail_error": "", "commercial_status": "negotiating_with_trainer",
+            "client_budget_amount": client_budget, "trainer_target_rate": target_amount,
+            "commercial_negotiation_sent_at": now, "updated_at": now,
+        })
         return {
             "attempted": True,
             "success": True,
@@ -11655,11 +11464,11 @@ async def _handle_client_budget_reply(
             "unit": unit,
         }
 
-    shortlist = await db["shortlists"].find_one({"requirement_id": requirement_id}, {"_id": 0}) or {}
-    requirement = await db["requirements"].find_one({"requirement_id": requirement_id}, {"_id": 0}) or {}
+    shortlist = await get_shortlist(requirement_id)
+    requirement = await get_requirement(requirement_id)
     trainer = _find_shortlist_trainer(shortlist, trainer_id)
     if not trainer:
-        trainer = await db["trainers"].find_one({"trainer_id": trainer_id}, {"_id": 0}) or {}
+        trainer = await get_trainer(trainer_id)
     if not trainer:
         trainer = {"trainer_id": trainer_id, "name": email_doc.get("trainer_name") or "Trainer"}
     trainer_email = _email_address(trainer.get("email") or trainer.get("trainer_email"))
@@ -11730,9 +11539,10 @@ async def _handle_client_budget_reply(
     else:
         set_fields["top_trainers.$.last_mail_error"] = error or "Commercial negotiation email failed"
 
-    await db["shortlists"].update_one(
-        {"requirement_id": requirement_id, "top_trainers.trainer_id": trainer_id},
-        {"$set": set_fields},
+    await update_shortlist_trainer_state(
+        requirement_id, trainer_id,
+        {key.removeprefix("top_trainers.$."): value for key, value in set_fields.items()
+         if key.startswith("top_trainers.$.")},
     )
 
     return {
@@ -11760,11 +11570,11 @@ async def _set_trainer_commercial_forward_status(
     if not requirement_id or not trainer_id:
         return
     now = sent_at or _now()
-    shortlist = await db["shortlists"].find_one(
-        {"requirement_id": requirement_id, "top_trainers.trainer_id": trainer_id},
-        {"_id": 0, "top_trainers.$": 1},
-    ) or {}
-    current_trainer = (shortlist.get("top_trainers") or [{}])[0]
+    shortlist = await get_shortlist(requirement_id)
+    current_trainer = next(
+        (item for item in shortlist.get("top_trainers") or [] if str(item.get("trainer_id") or "") == trainer_id),
+        {},
+    )
     current_stage = str(current_trainer.get("pipeline_status") or "")
     commercial_forward_terminal_stages = {
         "slot_booked",
@@ -11804,9 +11614,10 @@ async def _set_trainer_commercial_forward_status(
             "top_trainers.$.last_mail_attempted_at": now,
             "top_trainers.$.last_mail_error": error,
         })
-    await db["shortlists"].update_one(
-        {"requirement_id": requirement_id, "top_trainers.trainer_id": trainer_id},
-        {"$set": set_fields},
+    await update_shortlist_trainer_state(
+        requirement_id, trainer_id,
+        {key.removeprefix("top_trainers.$."): value for key, value in set_fields.items()
+         if key.startswith("top_trainers.$.")},
     )
 
 
@@ -11840,11 +11651,11 @@ async def _forward_trainer_commercials_to_client(
         sort=[("created_at", -1)],
     )
     if existing:
-        shortlist = await db["shortlists"].find_one({"requirement_id": requirement_id}, {"_id": 0}) or {}
-        requirement = await db["requirements"].find_one({"requirement_id": requirement_id}, {"_id": 0}) or {}
+        shortlist = await get_shortlist(requirement_id)
+        requirement = await get_requirement(requirement_id)
         trainer = _find_shortlist_trainer(shortlist, trainer_id)
         if not trainer:
-            trainer = await db["trainers"].find_one({"trainer_id": trainer_id}, {"_id": 0}) or {}
+            trainer = await get_trainer(trainer_id)
         if not trainer:
             trainer = {"trainer_id": trainer_id, "name": email_doc.get("trainer_name") or "Trainer", "email": trainer_email}
         comparable_amounts = amounts or _trainer_profile_commercial_amounts(trainer)
@@ -11911,11 +11722,11 @@ async def _forward_trainer_commercials_to_client(
                 "retry_after": failed_at + timedelta(hours=24),
             }
 
-    shortlist = await db["shortlists"].find_one({"requirement_id": requirement_id}, {"_id": 0}) or {}
-    requirement = await db["requirements"].find_one({"requirement_id": requirement_id}, {"_id": 0}) or {}
+    shortlist = await get_shortlist(requirement_id)
+    requirement = await get_requirement(requirement_id)
     trainer = _find_shortlist_trainer(shortlist, trainer_id)
     if not trainer:
-        trainer = await db["trainers"].find_one({"trainer_id": trainer_id}, {"_id": 0}) or {}
+        trainer = await get_trainer(trainer_id)
     if not trainer:
         trainer = {"trainer_id": trainer_id, "name": email_doc.get("trainer_name") or "Trainer", "email": trainer_email}
 
@@ -12190,15 +12001,9 @@ async def _send_client_auto_reply(
             or email_doc.get("body")
             or ""
         )
-        requirement_doc = await db["requirements"].find_one(
-                {"requirement_id": effective_requirement_id},
-                {"_id": 0},
-            ) or {}
-        shortlist_doc = await db["shortlists"].find_one(
-            {"requirement_id": effective_requirement_id, "top_trainers.trainer_id": email_doc.get("trainer_id")},
-            {"_id": 0, "top_trainers.$": 1, "client_email": 1, "client_name": 1, "technology_needed": 1},
-        ) or {}
-        current_trainer = (shortlist_doc.get("top_trainers") or [{}])[0] or {}
+        requirement_doc = await get_requirement(effective_requirement_id)
+        shortlist_doc = await get_shortlist(effective_requirement_id)
+        current_trainer = _find_shortlist_trainer(shortlist_doc, str(email_doc.get("trainer_id") or ""))
         evidence_doc = _trainer_detail_evidence_doc(email_doc, current_trainer)
         evidence_text = evidence_doc.get("classification_body") or trainer_reply_text
         if _trainer_reply_has_requested_details(evidence_text, requirement_doc, evidence_doc):
@@ -12763,25 +12568,7 @@ async def _update_existing_requirement_from_extracted(
     # confirmed engagement back into the proposal pipeline.  Replies may
     # promote an earlier proposal when they explicitly confirm it, but the
     # existing confirmed classification remains authoritative otherwise.
-    existing_requirement = await db["requirements"].find_one(
-        {"requirement_id": requirement_id},
-        {
-            "_id": 0,
-            "batch_flow": 1,
-            "batch_type": 1,
-            "requirement_type": 1,
-            "training_status": 1,
-            "pipeline_target": 1,
-            "pipeline_page": 1,
-            "selected_trainer_id": 1,
-            "training_dates": 1,
-            "preferred_dates": 1,
-            "timeline_start": 1,
-            "timeline_end": 1,
-            "company_id": 1,
-            "client_email": 1,
-        },
-    ) or {}
+    existing_requirement = await get_requirement(requirement_id)
     existing_flow = " ".join(
         _clean(existing_requirement.get(field)).lower()
         for field in (
@@ -12905,11 +12692,10 @@ async def _update_existing_requirement_from_extracted(
     schedule_fields = ("training_dates", "preferred_dates", "timeline_start", "timeline_end")
     selected_trainer_id = _clean(existing_requirement.get("selected_trainer_id"))
     if selected_trainer_id and any(field in update for field in schedule_fields):
-        reservation_store_available = not isinstance(db, dict) or "trainer_date_reservations" in db
-        if reservation_store_available:
+        if not isinstance(db, dict):
             schedule_requirement = {**existing_requirement, **update, "requirement_id": requirement_id}
-            acquired, reservation_status, reserved_dates = await sync_trainer_date_reservations(
-                db, requirement_id, selected_trainer_id, schedule_requirement,
+            acquired, reservation_status, reserved_dates = await sync_availability_reservations(
+                requirement_id, selected_trainer_id, schedule_requirement,
             )
             if acquired:
                 update["availability_reservation_status"] = reservation_status
@@ -12926,10 +12712,7 @@ async def _update_existing_requirement_from_extracted(
                 update["availability_conflict_detail"] = reservation_status
 
     if len(update) > 1:
-        await db["requirements"].update_one(
-            {"requirement_id": requirement_id},
-            {"$set": update},
-        )
+        await update_requirement_email_workflow_state(requirement_id, update)
 
 
 async def _find_existing_client_requirement(
@@ -12945,16 +12728,11 @@ async def _find_existing_client_requirement(
     if not client_email:
         return None
 
-    status_filter = {"$nin": list(OPEN_REQUIREMENT_EXCLUDED_STATUSES)}
     thread_requirement_id = _clean(email_doc.get("requirement_id"))
     if thread_requirement_id:
-        existing = await db["requirements"].find_one(
-            {
-                "requirement_id": thread_requirement_id,
-                "status": status_filter,
-            },
-            {"_id": 0},
-        )
+        existing = await get_requirement(thread_requirement_id)
+        if _clean((existing or {}).get("status")).lower() in OPEN_REQUIREMENT_EXCLUDED_STATUSES:
+            existing = {}
         if existing:
             return existing
 
@@ -12972,21 +12750,14 @@ async def _find_existing_client_requirement(
             sort=[("updated_at", -1), ("created_at", -1)],
         )
         if prior_email and _subjects_match_thread(email_doc.get("subject"), prior_email.get("subject")):
-            return await db["requirements"].find_one(
-                {"requirement_id": prior_email.get("requirement_id"), "status": status_filter},
-                {"_id": 0},
-            )
+            existing = await get_requirement(str(prior_email.get("requirement_id") or ""))
+            return existing if _clean((existing or {}).get("status")).lower() not in OPEN_REQUIREMENT_EXCLUDED_STATUSES else None
         return None
 
     if not _is_reply_thread(email_doc.get("subject") or "", email_doc):
         return None
 
-    query = {
-        "client_email": {"$regex": f"^{re.escape(client_email)}$", "$options": "i"},
-        "technology_needed": {"$regex": f"^{re.escape(technology)}$", "$options": "i"},
-        "status": status_filter,
-    }
-    existing = await db["requirements"].find_one(query, {"_id": 0}, sort=[("created_at", -1)])
+    existing = await find_requirement_reply_match(client_email, technology)
     if existing:
         return existing
 
@@ -13006,10 +12777,8 @@ async def _find_existing_client_requirement(
     )
     if not prior_email:
         return None
-    return await db["requirements"].find_one(
-        {"requirement_id": prior_email.get("requirement_id"), "status": status_filter},
-        {"_id": 0},
-    )
+    existing = await get_requirement(str(prior_email.get("requirement_id") or ""))
+    return existing if _clean((existing or {}).get("status")).lower() not in OPEN_REQUIREMENT_EXCLUDED_STATUSES else None
 
 
 async def _create_requirement(
@@ -13028,23 +12797,13 @@ async def _create_requirement(
         extracted.get("is_training_request")
         or str(email_doc.get("office_mail_category") or "").lower() == "new_training_requirement"
     )
-    deleted_identity_clauses: List[Dict[str, Any]] = []
-    if email_id:
-        deleted_identity_clauses.append({"source_email_id": email_id})
     gmail_message_id = _clean(email_doc.get("gmail_message_id") or email_doc.get("latest_gmail_message_id") or "")
-    if gmail_message_id:
-        deleted_identity_clauses.extend([
-            {"gmail_message_id": gmail_message_id},
-            {"latest_gmail_message_id": gmail_message_id},
-            {"thread_message_ids": gmail_message_id},
-        ])
     gmail_thread_id = _clean(email_doc.get("gmail_thread_id") or email_doc.get("thread_id") or "")
-    if gmail_thread_id:
-        deleted_identity_clauses.append({"gmail_thread_id": gmail_thread_id})
-    if deleted_identity_clauses and not force_new_requirement:
-        deleted_identity = await db["deleted_requirements"].find_one(
-            {"$or": deleted_identity_clauses},
-            {"_id": 0, "requirement_id": 1, "source_email_id": 1, "client_email": 1},
+    if (email_id or gmail_message_id or gmail_thread_id) and not force_new_requirement:
+        deleted_identity = await get_deleted_requirement_identity(
+            source_email_id=str(email_id or ""),
+            gmail_message_id=gmail_message_id,
+            gmail_thread_id=gmail_thread_id,
         )
         if deleted_identity:
             return {
@@ -13056,10 +12815,7 @@ async def _create_requirement(
 
     if email_doc.get("requirement_id") and not force_new_requirement:
         requirement_id = email_doc["requirement_id"]
-        deleted_requirement = await db["deleted_requirements"].find_one(
-            {"requirement_id": requirement_id},
-            {"_id": 0, "requirement_id": 1, "deleted_at": 1},
-        )
+        deleted_requirement = await get_deleted_requirement_identity(requirement_id=requirement_id)
         if deleted_requirement:
             return {
                 "requirement_id": "",
@@ -13067,20 +12823,19 @@ async def _create_requirement(
                 "reason": "requirement_deleted",
                 "deleted_requirement_id": requirement_id,
             }
-        existing_requirement = await db["requirements"].find_one({"requirement_id": requirement_id}, {"_id": 0})
+        existing_requirement = await get_requirement(str(requirement_id))
         if existing_requirement:
             await _update_existing_requirement_from_extracted(db, requirement_id, extracted)
             return {"requirement_id": requirement_id, "existing": True, "requirement": existing_requirement}
 
         payload = _requirement_payload_from_email(email_doc, extracted)
         payload["requirement_id"] = requirement_id
-        return await _create_requirement_via_core_or_db(db, payload)
+        return await _create_requirement_via_service(payload)
 
-    existing = await db["requirements"].find_one({"metadata.source_email_id": email_id}, {"_id": 0})
+    existing = await get_requirement_by_source_email(str(email_id or "")) if email_id else {}
     if existing:
-        deleted_requirement = await db["deleted_requirements"].find_one(
-            {"requirement_id": existing.get("requirement_id")},
-            {"_id": 0, "requirement_id": 1},
+        deleted_requirement = await get_deleted_requirement_identity(
+            requirement_id=str(existing.get("requirement_id") or ""),
         )
         if deleted_requirement:
             if force_new_requirement:
@@ -13107,7 +12862,7 @@ async def _create_requirement(
             return {"requirement_id": existing.get("requirement_id"), "existing": True, "requirement": existing}
 
     payload = _requirement_payload_from_email(email_doc, extracted)
-    return await _create_requirement_via_core_or_db(db, payload)
+    return await _create_requirement_via_service(payload)
 
 
 async def _send_initial_trainer_mail(
@@ -13216,40 +12971,20 @@ async def _call_intelligence_search(
     return {"domain": domain, "location": location, "found": 0, "profiles": []}
 
 
-async def _create_requirement_via_core_or_db(
-    db: AsyncIOMotorDatabase,
+async def _create_requirement_via_service(
     payload: Dict[str, Any],
 ) -> Dict[str, Any]:
     try:
         async with httpx.AsyncClient(timeout=90) as client:
-            response = await _post_with_local_fallback(client, f"{CORE_API_URL}/api/v1/requirements", json=payload)
+            response = await client.post(
+                f"{CLIENT_REQUIREMENTS_SERVICE_URL}/api/v1/requirements", json=payload,
+            )
             response.raise_for_status()
             return response.json()
-    except Exception as exc:
-        logger.warning("Core API requirement creation failed; falling back to direct DB insert: %s", exc)
-
-    now = _now()
-    doc = dict(payload)
-    req_id = _clean(doc.get("requirement_id")) or f"REQ-{uuid.uuid4().hex[:8].upper()}"
-    doc.update({
-        "requirement_id": req_id,
-        "created_at": now,
-        "updated_at": now,
-    })
-    await db["requirements"].update_one(
-        {"requirement_id": req_id},
-        {
-            "$setOnInsert": doc,
-        },
-        upsert=True,
-    )
-    return {
-        "success": True,
-        "requirement_id": req_id,
-        "shortlist": {},
-        "requirement": doc,
-        "created_via": "email_service_db_fallback",
-    }
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(exc.response.status_code, "Client requirements service rejected the request") from exc
+    except httpx.RequestError as exc:
+        raise HTTPException(503, "Client requirements service is unavailable") from exc
 
 
 async def _start_trainer_search_after_client_reply(
@@ -13556,23 +13291,19 @@ async def _bundle_slot_delivery_files(
     files: List[Dict[str, Any]] = []
     lab_extracted = _merge_existing_requirement_context(lab_requirement_probe, email_doc)
     lab_extracted = await _merge_requirement_record_context(db, lab_extracted, email_doc["requirement_id"])
-    requirement = await db["requirements"].find_one({"requirement_id": email_doc["requirement_id"]}, {"_id": 0}) or {}
+    requirement = await get_requirement(str(email_doc["requirement_id"]))
     source_agenda = {}
     if asks_lab:
         slot_lab_context = _lab_request_context(latest_message_body, lab_extracted)
         known = slot_lab_context.get("known_inputs") or {}
-        await db["requirements"].update_one(
-            {"requirement_id": email_doc["requirement_id"]},
-            {"$set": {
-                **({"participant_count": known["participant_count"]} if known.get("participant_count_source") == "client" else {}),
-                **({"lab_hours_per_day": known["hours_per_day"]} if known.get("hours_per_day_source") == "client" else {}),
-                "cloud_provider": known.get("cloud_provider") or "AWS",
-                "lab_cost_requested": True,
-                "lab_cost_status": "inputs_received",
-                "updated_at": _now(),
-            }},
-        )
-        requirement = await db["requirements"].find_one({"requirement_id": email_doc["requirement_id"]}, {"_id": 0}) or requirement
+        await update_requirement_email_workflow_state(email_doc["requirement_id"], {
+            **({"participant_count": known["participant_count"]} if known.get("participant_count_source") == "client" else {}),
+            **({"lab_hours_per_day": known["hours_per_day"]} if known.get("hours_per_day_source") == "client" else {}),
+            "cloud_provider": known.get("cloud_provider") or "AWS",
+            "lab_cost_requested": True,
+            "lab_cost_status": "inputs_received",
+        })
+        requirement = await get_requirement(str(email_doc["requirement_id"])) or requirement
         lab_file = await _create_revised_lab_cost_attachment(db, requirement, slot_lab_context, source_agenda=source_agenda)
         if lab_file:
             files.append(lab_file)
@@ -13721,7 +13452,7 @@ async def _process_client_requirement_email(
     force_new_requirement: bool = False,
 ) -> Dict[str, Any]:
     if force_new_requirement and email_doc.get("email_id"):
-        await db["deleted_requirements"].delete_many({"source_email_id": email_doc.get("email_id")})
+        await restore_deleted_source_identity(str(email_doc.get("email_id")))
 
     sender_email = email_doc.get("from_email") or email_doc.get("sender") or ""
     if not force_new_requirement and _is_obvious_non_client_email(
@@ -13770,24 +13501,14 @@ async def _process_client_requirement_email(
             "reason": "trainer_reply_to_toc_correction",
         }
 
-    deleted_source_clauses: List[Dict[str, Any]] = []
-    if email_doc.get("email_id"):
-        deleted_source_clauses.append({"source_email_id": email_doc.get("email_id")})
     inbound_message_id = _clean(email_doc.get("gmail_message_id") or email_doc.get("latest_gmail_message_id") or "")
-    if inbound_message_id:
-        deleted_source_clauses.extend([
-            {"gmail_message_id": inbound_message_id},
-            {"latest_gmail_message_id": inbound_message_id},
-            {"thread_message_ids": inbound_message_id},
-        ])
     inbound_thread_id = _clean(email_doc.get("gmail_thread_id") or email_doc.get("thread_id") or "")
-    if inbound_thread_id:
-        deleted_source_clauses.append({"gmail_thread_id": inbound_thread_id})
     deleted_source = None
-    if deleted_source_clauses and not force_new_requirement:
-        deleted_source = await db["deleted_requirements"].find_one(
-            {"$or": deleted_source_clauses},
-            {"_id": 0, "requirement_id": 1, "deleted_at": 1},
+    if (email_doc.get("email_id") or inbound_message_id or inbound_thread_id) and not force_new_requirement:
+        deleted_source = await get_deleted_requirement_identity(
+            source_email_id=str(email_doc.get("email_id") or ""),
+            gmail_message_id=inbound_message_id,
+            gmail_thread_id=inbound_thread_id,
         )
 
     if (email_doc.get("deleted") is True or deleted_source) and not force_new_requirement:
@@ -14097,13 +13818,10 @@ async def _process_client_requirement_email(
             }
             if known.get("participant_count_source") == "client":
                 lab_update["participant_count"] = known.get("participant_count")
-            await db["requirements"].update_one(
-                {"requirement_id": email_doc["requirement_id"]},
-                {"$set": lab_update},
-            )
-            requirement = await db["requirements"].find_one(
-                {"requirement_id": email_doc["requirement_id"]}, {"_id": 0},
-            ) or {**extracted, **lab_update, "requirement_id": email_doc["requirement_id"]}
+            await update_requirement_email_workflow_state(email_doc["requirement_id"], lab_update)
+            requirement = await get_requirement(str(email_doc["requirement_id"])) or {
+                **extracted, **lab_update, "requirement_id": email_doc["requirement_id"],
+            }
             # Generate from the exact saved ToC plus the latest client inputs.
             # A message must only claim an attachment when this succeeds.
             source_agenda = {}
@@ -14157,7 +13875,7 @@ async def _process_client_requirement_email(
                 # Save the client-facing split with the lab workbook so the
                 # later trainer PO and client PO use the same figures.
                 lab_update["commercial_breakdown"] = commercial_breakdown({**requirement, **lab_update})
-                await db["requirements"].update_one({"requirement_id": email_doc["requirement_id"]}, {"$set": lab_update})
+                await update_requirement_email_workflow_state(email_doc["requirement_id"], lab_update)
                 await db["client_emails"].update_one(
                     {"email_id": email_doc.get("email_id")},
                     {"$set": {
@@ -14583,13 +14301,9 @@ async def _process_client_requirement_email(
                 "filenames": [item.get("filename") for item in bundled_files],
             }
             if bundled_files and email_doc.get("requirement_id"):
-                await db["requirements"].update_one(
-                    {"requirement_id": email_doc["requirement_id"]},
-                    {"$set": {
+                await update_requirement_email_workflow_state(email_doc["requirement_id"], {
                         "lab_cost_status": "included_with_interview" if slot_result.get("lab_cost_included") else "inputs_received",
-                        "updated_at": now,
-                    }},
-                )
+                })
             await db["client_emails"].update_one(
                 {"email_id": email_doc.get("email_id")},
                 {"$set": {
@@ -14623,14 +14337,10 @@ async def _process_client_requirement_email(
             }
 
     if source_mail_type in {"mail1", "mail1_reminder", "mail1_toc_correction"} and email_doc.get("requirement_id") and email_doc.get("trainer_id"):
-        shortlist_state = await db["shortlists"].find_one(
-            {
-                "requirement_id": email_doc.get("requirement_id"),
-                "top_trainers.trainer_id": email_doc.get("trainer_id"),
-            },
-            {"_id": 0, "top_trainers.$": 1},
-        ) or {}
-        current_trainer_state = (shortlist_state.get("top_trainers") or [{}])[0]
+        shortlist_state = await get_shortlist(str(email_doc.get("requirement_id") or ""))
+        current_trainer_state = _find_shortlist_trainer(
+            shortlist_state, str(email_doc.get("trainer_id") or ""),
+        )
         current_stage = _clean(current_trainer_state.get("pipeline_status")).lower()
         current_last_mail = _clean(current_trainer_state.get("last_mail_type")).lower()
         current_commercial_status = _clean(current_trainer_state.get("commercial_status")).lower()
@@ -14684,15 +14394,9 @@ async def _process_client_requirement_email(
                     sort=[("created_at", -1)],
                 )
                 if not existing_mail3:
-                    mail3_requirement = await db["requirements"].find_one(
-                        {"requirement_id": requirement_id},
-                        {"_id": 0},
-                    ) or {}
-                    shortlist_doc = await db["shortlists"].find_one(
-                        {"requirement_id": requirement_id, "top_trainers.trainer_id": trainer_id},
-                        {"_id": 0, "top_trainers.$": 1, "client_email": 1, "client_name": 1, "technology_needed": 1},
-                    ) or {}
-                    current_trainer = (shortlist_doc.get("top_trainers") or [current_trainer_state or {}])[0] or current_trainer_state or {}
+                    mail3_requirement = await get_requirement(requirement_id)
+                    shortlist_doc = await get_shortlist(requirement_id)
+                    current_trainer = _find_shortlist_trainer(shortlist_doc, trainer_id) or current_trainer_state or {}
                     mail3_result = await _send_trainer_mail3_if_missing(
                         db,
                         requirement_id,
@@ -14773,16 +14477,12 @@ async def _process_client_requirement_email(
                 status="rejected",
                 reply_at=now,
             )
-            await db["shortlists"].update_one(
-                {"requirement_id": email_doc.get("requirement_id"), "top_trainers.trainer_id": email_doc.get("trainer_id")},
-                {"$set": {
-                    "top_trainers.$.pipeline_status": "rejected",
-                    "top_trainers.$.reply_sentiment": "negative",
-                    "top_trainers.$.declined_at": now,
-                    "top_trainers.$.decline_reason": latest_reply_text[:500],
-                    "top_trainers.$.updated_at": now,
-                    "updated_at": now,
-                }},
+            await update_shortlist_trainer_state(
+                email_doc.get("requirement_id") or "", email_doc.get("trainer_id") or "",
+                {
+                    "pipeline_status": "rejected", "reply_sentiment": "negative",
+                    "declined_at": now, "decline_reason": latest_reply_text[:500], "updated_at": now,
+                },
             )
             update = {
                 "processed": True,
@@ -14824,10 +14524,7 @@ async def _process_client_requirement_email(
         )
         mail2_requirement = {}
         if email_doc.get("requirement_id"):
-            mail2_requirement = await db["requirements"].find_one(
-                {"requirement_id": email_doc.get("requirement_id")},
-                {"_id": 0},
-            ) or {}
+            mail2_requirement = await get_requirement(str(email_doc.get("requirement_id") or ""))
         evidence_doc = _trainer_detail_evidence_doc(email_doc, current_trainer_state)
         evidence_text = evidence_doc.get("classification_body") or latest_reply_text
         document_review = await _persist_trainer_requirement_fit(
@@ -14843,21 +14540,19 @@ async def _process_client_requirement_email(
             # answer with these original options before forwarding to client.
             mail1_slot_count = _dated_interview_slot_count(latest_reply_text)
             if mail1_slot_count:
-                await db["shortlists"].update_one(
-                    {"requirement_id": email_doc.get("requirement_id"), "top_trainers.trainer_id": email_doc.get("trainer_id")},
-                    {"$set": {
-                        "top_trainers.$.pending_slot_reply_text": latest_reply_text,
-                        "top_trainers.$.slot_reply_text": latest_reply_text,
-                        "top_trainers.$.availability_text": latest_reply_text,
-                        "top_trainers.$.slot_status": (
+                await update_shortlist_trainer_state(
+                    email_doc.get("requirement_id") or "", email_doc.get("trainer_id") or "",
+                    {
+                        "pending_slot_reply_text": latest_reply_text,
+                        "slot_reply_text": latest_reply_text,
+                        "availability_text": latest_reply_text,
+                        "slot_status": (
                             "received_pending_requested_details"
                             if _slot_reply_intent(latest_reply_text) == "valid_slots"
                             else "partial_received_pending_followup"
                         ),
-                        "top_trainers.$.slot_count": mail1_slot_count,
-                        "top_trainers.$.updated_at": now,
-                        "updated_at": now,
-                    }},
+                        "slot_count": mail1_slot_count, "updated_at": now,
+                    },
                 )
             followup_result = await _send_missing_trainer_details_followup(
                 db,
@@ -14907,11 +14602,8 @@ async def _process_client_requirement_email(
         if advance_directly_to_slot_booking:
             requirement_id = email_doc.get("requirement_id") or ""
             trainer_id = email_doc.get("trainer_id") or ""
-            shortlist_doc = await db["shortlists"].find_one(
-                {"requirement_id": requirement_id, "top_trainers.trainer_id": trainer_id},
-                {"_id": 0, "top_trainers.$": 1, "client_email": 1, "client_name": 1, "technology_needed": 1},
-            ) or {}
-            current_trainer = (shortlist_doc.get("top_trainers") or [current_trainer_state or {}])[0] or current_trainer_state or {}
+            shortlist_doc = await get_shortlist(requirement_id)
+            current_trainer = _find_shortlist_trainer(shortlist_doc, trainer_id) or current_trainer_state or {}
             await _mark_shortlist_trainer_reply_received(
                 db,
                 {
@@ -15077,10 +14769,7 @@ async def _process_client_requirement_email(
         }
 
     if source_mail_type == "mail2" and email_doc.get("requirement_id") and email_doc.get("trainer_id"):
-        mail2_requirement = await db["requirements"].find_one(
-            {"requirement_id": email_doc.get("requirement_id")},
-            {"_id": 0, "batch_flow": 1, "batch_type": 1, "requirement_type": 1},
-        ) or {}
+        mail2_requirement = await get_requirement(str(email_doc.get("requirement_id") or ""))
         flow_value = _clean(
             mail2_requirement.get("batch_flow")
             or mail2_requirement.get("batch_type")
@@ -15124,18 +14813,11 @@ async def _process_client_requirement_email(
                 }
 
     if source_mail_type in {"mail2", "mail2_followup"} and email_doc.get("requirement_id") and email_doc.get("trainer_id"):
-        mail2_requirement = await db["requirements"].find_one(
-            {"requirement_id": email_doc.get("requirement_id")},
-            {"_id": 0},
-        ) or {}
-        shortlist_state = await db["shortlists"].find_one(
-            {
-                "requirement_id": email_doc.get("requirement_id"),
-                "top_trainers.trainer_id": email_doc.get("trainer_id"),
-            },
-            {"_id": 0, "top_trainers.$": 1},
-        ) or {}
-        current_trainer_state = (shortlist_state.get("top_trainers") or [{}])[0] or {}
+        mail2_requirement = await get_requirement(str(email_doc.get("requirement_id") or ""))
+        shortlist_state = await get_shortlist(str(email_doc.get("requirement_id") or ""))
+        current_trainer_state = _find_shortlist_trainer(
+            shortlist_state, str(email_doc.get("trainer_id") or ""),
+        )
         trainer_doc = {
             **email_doc,
             "from_email": sender_email or email_doc.get("from_email") or email_doc.get("sender") or "",
@@ -15362,9 +15044,7 @@ async def _process_client_requirement_email(
     if is_client_po or classification.get("scenario") == "client_asks_invoice":
         now = _now()
         source_email_id = email_doc.get("email_id") or f"INB-{uuid.uuid4().hex[:10].upper()}"
-        existing_approval = await db["finance_approvals"].find_one(
-            {"source_email_id": source_email_id}, {"_id": 0, "finance_id": 1, "status": 1, "invoice_id": 1},
-        ) or {}
+        existing_approval = await get_finance_approval_by_source_email(source_email_id)
         finance_id = existing_approval.get("finance_id") or f"FIN-{uuid.uuid4().hex[:10].upper()}"
         if existing_approval.get("status") in {"invoice_sent", "processing_invoice", "rejected"}:
             already_sent = existing_approval.get("status") == "invoice_sent"
@@ -15378,9 +15058,7 @@ async def _process_client_requirement_email(
         commercials: Dict[str, Any] = {}
         commercial_split_error = ""
         if email_doc.get("requirement_id"):
-            commercial_requirement = await db["requirements"].find_one(
-                {"requirement_id": email_doc.get("requirement_id")}, {"_id": 0},
-            ) or {}
+            commercial_requirement = await get_requirement(str(email_doc.get("requirement_id") or ""))
             if commercial_requirement:
                 from shared.commercial_policy import commercial_breakdown
                 commercials = commercial_breakdown(commercial_requirement)
@@ -15390,23 +15068,16 @@ async def _process_client_requirement_email(
                     commercial_split_error = "The combined client budget is lower than the lab commercial amount."
         if is_client_po:
             if email_doc.get("requirement_id"):
-                await db["requirements"].update_one(
-                    {"requirement_id": email_doc.get("requirement_id")},
-                    {"$set": {"client_po_received": True, "client_po_received_at": now, "client_po_status": "received", "updated_at": now}},
-                )
+                await update_requirement_email_workflow_state(email_doc.get("requirement_id") or "", {
+                    "client_po_received": True, "client_po_received_at": now, "client_po_status": "received",
+                })
             if email_doc.get("requirement_id") and email_doc.get("trainer_id"):
-                await db["shortlists"].update_one(
-                    {"requirement_id": email_doc.get("requirement_id"), "top_trainers.trainer_id": email_doc.get("trainer_id")},
-                    {"$set": {
-                        "top_trainers.$.pipeline_status": "client_po_received",
-                        "top_trainers.$.client_po_received": True,
-                        "top_trainers.$.client_po_received_at": now,
-                        "updated_at": now,
-                    }},
+                await update_shortlist_trainer_state(
+                    email_doc.get("requirement_id") or "", email_doc.get("trainer_id") or "",
+                    {"pipeline_status": "client_po_received", "client_po_received": True,
+                     "client_po_received_at": now, "updated_at": now},
                 )
-        await db["finance_approvals"].update_one(
-            {"source_email_id": source_email_id},
-            {"$set": {
+        await upsert_email_finance_approval({
                 "finance_id": finance_id,
                 "source_email_id": source_email_id,
                 "client_email": _email_address(email_doc.get("from_email") or ""),
@@ -15428,8 +15099,7 @@ async def _process_client_requirement_email(
                 "commercial_split_required": bool(commercial_split_error),
                 "commercial_split_error": commercial_split_error,
                 "updated_at": now,
-            }, "$setOnInsert": {"created_at": now}}, upsert=True,
-        )
+            })
         # Create an invoice only from a final, non-placeholder PO. Draft and
         # indicative samples stay in the finance queue without creating a
         # misleading invoice record.
@@ -15480,33 +15150,26 @@ async def _process_client_requirement_email(
             }
             await upsert_purchase_order(draft_po)
             await upsert_invoice(draft_invoice)
-            await db["finance_approvals"].update_one(
-                {"finance_id": finance_id},
-                {"$set": {"po_id": po_id, "invoice_id": invoice_id, "invoice_status": "draft", "status": "pending_human_approval", "updated_at": now}},
+            await patch_finance_approval(
+                finance_id,
+                {"po_id": po_id, "invoice_id": invoice_id, "invoice_status": "draft", "status": "pending_human_approval", "updated_at": now},
             )
             if email_doc.get("requirement_id"):
-                await db["requirements"].update_one(
-                    {"requirement_id": email_doc.get("requirement_id")},
-                    {"$set": {
+                await update_requirement_email_workflow_state(email_doc.get("requirement_id") or "", {
                         "client_po_status": "invoice_generated", "invoice_status": "draft", "po_id": po_id, "invoice_id": invoice_id,
                         "lab_invoice_status": "required" if commercials.get("lab_client_amount") else "not_applicable",
-                        "updated_at": now,
-                    }},
-                )
+                })
                 if email_doc.get("trainer_id"):
-                    await db["shortlists"].update_one(
-                        {"requirement_id": email_doc.get("requirement_id"), "top_trainers.trainer_id": email_doc.get("trainer_id")},
-                        {"$set": {"top_trainers.$.pipeline_status": "invoice_generated", "top_trainers.$.client_po_status": "invoice_generated", "updated_at": now}},
+                    await update_shortlist_trainer_state(
+                        email_doc.get("requirement_id") or "", email_doc.get("trainer_id") or "",
+                        {"pipeline_status": "invoice_generated", "client_po_status": "invoice_generated", "updated_at": now},
                     )
 
             auto_blockers = list(extracted_po.get("auto_processing_blockers") or [])
             sender_email = _email_address(email_doc.get("from_email") or "")
             linked_requirement = {}
             if email_doc.get("requirement_id"):
-                linked_requirement = await db["requirements"].find_one(
-                    {"requirement_id": email_doc.get("requirement_id")},
-                    {"_id": 0, "requirement_id": 1, "status": 1, "client_email": 1},
-                ) or {}
+                linked_requirement = await get_requirement(str(email_doc.get("requirement_id") or ""))
             if not sender_email:
                 auto_blockers.append("Client sender email is missing")
             if not linked_requirement:
@@ -15517,14 +15180,14 @@ async def _process_client_requirement_email(
                 auto_blockers.append("PO sender does not match the linked client's email")
             auto_blockers = list(dict.fromkeys(auto_blockers))
             auto_eligible = bool(extracted_po.get("auto_processing_eligible") and not auto_blockers)
-            await db["finance_approvals"].update_one(
-                {"finance_id": finance_id},
-                {"$set": {
+            await patch_finance_approval(
+                finance_id,
+                {
                     "automation_status": "ready" if auto_eligible else "review_required",
                     "auto_processing_eligible": auto_eligible,
                     "auto_processing_blockers": auto_blockers,
                     "updated_at": now,
-                }},
+                },
             )
             if auto_eligible:
                 auto_payload = {
@@ -15576,25 +15239,27 @@ async def _process_client_requirement_email(
                     }
                 except Exception as exc:
                     logger.exception("Automatic invoice processing failed for finance item %s", finance_id)
-                    await db["finance_approvals"].update_one(
-                        {"finance_id": finance_id, "status": {"$ne": "invoice_sent"}},
-                        {"$set": {
+                    await patch_finance_approval(
+                        finance_id,
+                        {
                             "status": "automation_failed",
                             "automation_status": "retry_required",
                             "auto_processing_eligible": False,
                             "auto_processing_error": str(exc)[:500],
                             "updated_at": _now(),
-                        }},
+                        },
+                        unless_invoice_sent=True,
                     )
         fallback_status = "automation_failed" if auto_eligible else "automation_blocked"
         if not auto_eligible:
-            await db["finance_approvals"].update_one(
-                {"finance_id": finance_id, "status": {"$ne": "invoice_sent"}},
-                {"$set": {
+            await patch_finance_approval(
+                finance_id,
+                {
                     "status": "automation_blocked",
                     "automation_status": "blocked_by_missing_or_invalid_data",
                     "updated_at": now,
-                }},
+                },
+                unless_invoice_sent=True,
             )
         # Blocked and failed finance items cannot be approved in Finance, so
         # flag them. A PO that failed document validation also gets one
@@ -17775,9 +17440,11 @@ async def _persist_trainer_requirement_fit(
     if linkedin_url:
         fields["top_trainers.$.linkedin_url"] = linkedin_url
         fields["top_trainers.$.linkedin_profile_url"] = linkedin_url
-    await db["shortlists"].update_one(
-        {"requirement_id": requirement_id, "top_trainers.trainer_id": trainer_id},
-        {"$set": fields},
+    await update_shortlist_trainer_state(
+        requirement_id,
+        trainer_id,
+        {key.removeprefix("top_trainers.$."): value for key, value in fields.items()
+         if key.startswith("top_trainers.$.")},
     )
     return validation
 

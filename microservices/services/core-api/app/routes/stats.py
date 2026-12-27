@@ -1,54 +1,44 @@
-from fastapi import APIRouter, Depends
-from motor.motor_asyncio import AsyncIOMotorDatabase
+from fastapi import APIRouter
 from datetime import datetime, timedelta
 
-from shared.database.service import get_db
+from app.clients.automations import automation_summary
+from app.clients.journeys import journey_summary
+from app.clients.requirements_summary import requirements_summary
 
 router = APIRouter()
 
 
 @router.get("/overview")
-async def get_overview_stats(db: AsyncIOMotorDatabase = Depends(get_db)):
+async def get_overview_stats():
     now = datetime.utcnow()
     week_ago = now - timedelta(days=7)
-    month_ago = now - timedelta(days=30)
 
-    customers_total = await db.customers.count_documents({})
-    customers_week = await db.customers.count_documents({"created_at": {"$gte": week_ago}})
-    requirements_total = await db.requirements.count_documents({})
-    requirements_active = await db.requirements.count_documents({"status": "active"})
-    requirements_pending = await db.requirements.count_documents({"status": "pending"})
-    journeys_total = await db.journeys.count_documents({})
-    journeys_active = await db.journeys.count_documents({"status": "active"})
-    automations_total = await db.automations.count_documents({})
-    automations_active = await db.automations.count_documents({"is_active": True})
-
-    pipeline = [
-        {"$group": {"_id": "$status", "count": {"$sum": 1}}}
-    ]
-    req_by_status = {
-        doc["_id"]: doc["count"]
-        async for doc in db.requirements.aggregate(pipeline)
-    }
+    client_counts = await requirements_summary(week_ago)
+    journeys = await journey_summary()
+    automation_counts = await automation_summary()
 
     return {
         "customers": {
-            "total": customers_total,
-            "new_this_week": customers_week,
+            "total": client_counts["customers_total"] if client_counts else None,
+            "new_this_week": client_counts.get("customers_since") if client_counts else None,
+            "available": client_counts is not None,
         },
         "requirements": {
-            "total": requirements_total,
-            "active": requirements_active,
-            "pending": requirements_pending,
-            "by_status": req_by_status,
+            "total": client_counts["requirements_total"] if client_counts else None,
+            "active": client_counts["requirements_active"] if client_counts else None,
+            "pending": client_counts["requirements_pending"] if client_counts else None,
+            "by_status": client_counts["requirements_by_status"] if client_counts else None,
+            "available": client_counts is not None,
         },
         "journeys": {
-            "total": journeys_total,
-            "active": journeys_active,
+            "total": journeys["total"] if journeys else None,
+            "active": journeys["active"] if journeys else None,
+            "available": journeys is not None,
         },
         "automations": {
-            "total": automations_total,
-            "active": automations_active,
+            "total": automation_counts["total"] if automation_counts else None,
+            "active": automation_counts["active"] if automation_counts else None,
+            "available": automation_counts is not None,
         },
         "generated_at": now.isoformat(),
     }
@@ -57,15 +47,15 @@ async def get_overview_stats(db: AsyncIOMotorDatabase = Depends(get_db)):
 @router.get("/activity")
 async def get_recent_activity(
     days: int = 7,
-    db: AsyncIOMotorDatabase = Depends(get_db),
 ):
     since = datetime.utcnow() - timedelta(days=days)
-    customers = await db.customers.count_documents({"created_at": {"$gte": since}})
-    requirements = await db.requirements.count_documents({"created_at": {"$gte": since}})
-    journeys = await db.journeys.count_documents({"created_at": {"$gte": since}})
+    client_counts = await requirements_summary(since)
+    journey_counts = await journey_summary(since)
     return {
         "period_days": days,
-        "new_customers": customers,
-        "new_requirements": requirements,
-        "new_journeys": journeys,
+        "new_customers": client_counts.get("customers_since") if client_counts else None,
+        "new_requirements": client_counts.get("requirements_since") if client_counts else None,
+        "client_requirements_available": client_counts is not None,
+        "new_journeys": journey_counts.get("since_count") if journey_counts else None,
+        "journeys_available": journey_counts is not None,
     }
