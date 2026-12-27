@@ -227,7 +227,16 @@ def in_process_finance_service_contracts(request, monkeypatch):
     async def template_mode(*_args, **_kwargs):
         return "template"
 
-    async def successful_update(*_args, **_kwargs):
+    async def update_requirement_finance_status(requirement_id, updates):
+        db = caller_db(("requirements",))
+        if db is None:
+            return None
+        try:
+            await db["requirements"].update_one(
+                {"requirement_id": requirement_id}, {"$set": updates},
+            )
+        except (AttributeError, TypeError):
+            return None
         return None
 
     service_fakes = {
@@ -240,7 +249,7 @@ def in_process_finance_service_contracts(request, monkeypatch):
         "get_learning_requirement_option": empty,
         "get_generation_mode": generation_mode,
         "get_curriculum_domain_terms": empty_list,
-        "update_requirement_finance_status": successful_update,
+        "update_requirement_finance_status": update_requirement_finance_status,
     }
     originals = {name: getattr(workflow_context, name) for name in service_fakes}
     # Service clients are HTTP adapters in production. Unit tests replace their

@@ -150,11 +150,20 @@ def mock_cross_service_reads(request, monkeypatch):
     async def empty(*_args, **_kwargs):
         return {}
 
+    async def local_admin_settings():
+        db = caller_db(("admin_settings",))
+        if db is None:
+            return {}
+        try:
+            return await db["admin_settings"].find_one({}) or {}
+        except (AttributeError, TypeError):
+            return {}
+
     async def recipient_allowed(*_args, **_kwargs):
         return ""
 
     monkeypatch.setattr(recipient_guard, "recipient_error", recipient_allowed)
-    monkeypatch.setattr(inbox, "get_admin_settings", empty)
+    monkeypatch.setattr(inbox, "get_admin_settings", local_admin_settings)
     monkeypatch.setattr(inbox, "get_invoice_by_finance", empty)
     monkeypatch.setattr(inbox, "upsert_invoice", empty)
     monkeypatch.setattr(inbox, "upsert_purchase_order", empty)
