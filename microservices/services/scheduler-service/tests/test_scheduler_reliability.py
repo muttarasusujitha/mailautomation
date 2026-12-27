@@ -161,7 +161,6 @@ def test_followup_reclaims_only_stale_claims(monkeypatch, second):
     monkeypatch.setattr(reminders, "complete_trainer_followup", completed)
     monkeypatch.setattr(reminders, "original_followup_reply_exists", AsyncMock(return_value=False))
     monkeypatch.setattr(reminders, "original_followup_trainer", AsyncMock(return_value={"trainer_id": "TRN-1"}))
-    monkeypatch.setattr(reminders, "get_db", lambda: {})
     _patch_followup_switches(monkeypatch)
     sends = []
     _capture_sends(monkeypatch, reminders, sends)
@@ -297,7 +296,6 @@ def test_toc_correction_skips_terminal_statuses(monkeypatch):
     monkeypatch.setattr(reminders, "due_toc_corrections", AsyncMock(return_value=[docs[2], docs[3]]))
     monkeypatch.setattr(reminders, "claim_toc_correction", AsyncMock(return_value=True))
     monkeypatch.setattr(reminders, "complete_toc_correction", AsyncMock(return_value=None))
-    monkeypatch.setattr(reminders, "get_db", lambda: {})
     monkeypatch.setattr(reminders, "_mail1_automation_enabled", AsyncMock(return_value=True))
     monkeypatch.setattr(reminders.httpx, "AsyncClient", Client)
 

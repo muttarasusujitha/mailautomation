@@ -76,7 +76,6 @@ def test_mail1_retry_targets_only_the_claimed_trainer(monkeypatch):
                 request=httpx.Request("POST", url),
             )
 
-    monkeypatch.setattr(reminders, "get_db", lambda: {"shortlists": Shortlists(), "requirements": Requirements()})
     monkeypatch.setattr(reminders, "_mail1_automation_enabled", AsyncMock(return_value=True))
     monkeypatch.setattr(reminders, "_gmail_quota_cooldown_active", AsyncMock(return_value={}))
     monkeypatch.setattr(reminders, "mail1_retry_candidates", AsyncMock(return_value=[
@@ -125,7 +124,6 @@ def test_first_followup_skips_reply_received_and_posts_trainer_id(monkeypatch):
         sends.append(kwargs["json"])
         return httpx.Response(200, json={"success": True})
 
-    monkeypatch.setattr(reminders, "get_db", lambda: {"email_logs": EmailLogs()})
     _patch_followup_switches(monkeypatch)
     monkeypatch.setattr(reminders, "due_trainer_followups", AsyncMock(return_value=[logs[1]]))
     monkeypatch.setattr(reminders, "claim_trainer_followup", AsyncMock(return_value=True))
@@ -165,7 +163,6 @@ def _followup2_db(original):
 
 def test_second_followup_stops_when_original_has_reply_received(monkeypatch):
     collection = _followup2_db({"trainer_id": "TRN-1", "trainer_name": "Asha", "reply_received": True})
-    monkeypatch.setattr(reminders, "get_db", lambda: {"email_logs": collection})
     _patch_followup_switches(monkeypatch)
     monkeypatch.setattr(reminders, "due_trainer_followups", AsyncMock(return_value=[{
         "email_id": "F1", "requirement_id": "REQ-1", "recipient": "trainer@example.com",
@@ -191,7 +188,6 @@ def test_second_followup_posts_trainer_id_from_original_mail1(monkeypatch):
         sends.append(kwargs["json"])
         return httpx.Response(200, json={"success": True})
 
-    monkeypatch.setattr(reminders, "get_db", lambda: {"email_logs": collection})
     _patch_followup_switches(monkeypatch)
     monkeypatch.setattr(reminders, "due_trainer_followups", AsyncMock(return_value=[{
         "email_id": "F1", "requirement_id": "REQ-1", "recipient": "trainer@example.com",
@@ -223,7 +219,6 @@ def test_second_followup_uses_its_own_final_template(monkeypatch):
         sends.append(kwargs["json"])
         return httpx.Response(200, json={"success": True})
 
-    monkeypatch.setattr(reminders, "get_db", lambda: {"email_logs": collection})
     _patch_followup_switches(monkeypatch)
     monkeypatch.setattr(reminders, "due_trainer_followups", AsyncMock(return_value=[{
         "email_id": "F1", "requirement_id": "REQ-1", "recipient": "trainer@example.com",
@@ -311,7 +306,6 @@ def test_followups_only_consider_recent_outreach(monkeypatch):
     # every unanswered Mail 1 ever sent as soon as the fix deploys.
     queries = []
 
-    monkeypatch.setattr(reminders, "get_db", lambda: {})
     _patch_followup_switches(monkeypatch)
     due = AsyncMock(return_value=[])
     monkeypatch.setattr(reminders, "due_trainer_followups", due)
