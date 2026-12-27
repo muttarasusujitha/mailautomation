@@ -3544,7 +3544,10 @@ async def _build_toc(requirement: Dict[str, Any], trainer: Dict[str, Any], db: A
         # The domain itself may contain meaningful scope (for example,
         # "DevOps including AWS and Azure"). Keep those client-stated topics
         # even when the curriculum service has no extracted technology list.
-        topics = _client_topic_phrases(domain) + domain_topics + explicit_topics + detected_topics
+        domain_topic_source = re.sub(
+            r"\b(?:including|such as|for example|e\.g\.)\b", ",", domain, flags=re.IGNORECASE,
+        )
+        topics = _client_topic_phrases(domain_topic_source) + domain_topics + explicit_topics + detected_topics
         for key in ("skills", "required_skills", "requested_topics"):
             value = requirement.get(key)
             topics.extend(value if isinstance(value, list) else [value] if value else [])

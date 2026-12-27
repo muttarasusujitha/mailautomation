@@ -12,7 +12,7 @@ def mock_cross_service_reads(request, monkeypatch):
     # Allow authenticated service adapters to reach the test's mocked HTTP
     # transport instead of failing their configuration guard first.
     monkeypatch.setattr(get_settings(), "INTERNAL_SERVICE_TOKEN", "test-internal-token")
-    if request.module.__name__.endswith(("test_recipient_guard", "test_workflow_aware_ai_reply", "test_no_approval_flow")):
+    if request.module.__name__.endswith(("test_recipient_guard", "test_workflow_aware_ai_reply")):
         return
 
     from app import recipient_guard
@@ -198,8 +198,13 @@ def mock_cross_service_reads(request, monkeypatch):
         db = caller_db(("requirements",))
         if db is None:
             return True
+        filters = {"requirement_id": requirement_id}
+        filters.update({
+            key: {"$ne": value}
+            for key, value in (_kwargs.get("not_equal") or {}).items()
+        })
         await db["requirements"].update_one(
-            {"requirement_id": requirement_id}, {"$set": updates},
+            filters, {"$set": updates},
         )
         return True
 
