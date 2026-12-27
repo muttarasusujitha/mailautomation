@@ -2,6 +2,7 @@
 
 import httpx
 from fastapi import HTTPException
+from fastapi.encoders import jsonable_encoder
 
 from app.config import get_settings
 
@@ -140,7 +141,7 @@ async def update_delivery_log(email_id: str, fields: dict) -> None:
             response = await client.patch(
                 f"{settings.EMAIL_SERVICE_URL.rstrip('/')}/api/v1/internal/scheduler/delivery-log/{email_id}",
                 headers={"X-Internal-Service-Token": token},
-                json={"fields": fields},
+                json=jsonable_encoder({"fields": fields}),
             )
         response.raise_for_status()
     except httpx.HTTPStatusError as exc:
@@ -179,7 +180,8 @@ async def update_interview_schedule(reminder_id: str, fields: dict) -> bool:
         async with httpx.AsyncClient(timeout=15) as client:
             response = await client.patch(
                 f"{settings.EMAIL_SERVICE_URL.rstrip('/')}/api/v1/internal/scheduler/interview-schedules/{reminder_id}",
-                headers={"X-Internal-Service-Token": token}, json={"fields": fields},
+                headers={"X-Internal-Service-Token": token},
+                json=jsonable_encoder({"fields": fields}),
             )
         response.raise_for_status()
         return bool(response.json().get("updated"))
@@ -199,7 +201,7 @@ async def purge_trainer_email_logs(trainer_ids: list[str], emails: list[str]) ->
             response = await client.post(
                 f"{settings.EMAIL_SERVICE_URL.rstrip('/')}/api/v1/internal/scheduler/purge-trainer-logs",
                 headers={"X-Internal-Service-Token": token},
-                json={"trainer_ids": trainer_ids, "emails": emails},
+                json=jsonable_encoder({"trainer_ids": trainer_ids, "emails": emails}),
             )
         response.raise_for_status()
         return int(response.json().get("deleted") or 0)
@@ -219,7 +221,7 @@ async def count_trainer_email_logs(trainer_ids: list[str]) -> int:
             response = await client.post(
                 f"{settings.EMAIL_SERVICE_URL.rstrip('/')}/api/v1/internal/scheduler/trainer-log-count",
                 headers={"X-Internal-Service-Token": token},
-                json={"trainer_ids": trainer_ids},
+                json=jsonable_encoder({"trainer_ids": trainer_ids}),
             )
         response.raise_for_status()
         return int(response.json().get("count") or 0)
