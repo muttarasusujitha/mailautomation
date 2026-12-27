@@ -57,7 +57,9 @@ class FakeEmailService:
 
     async def get(self, url, **kwargs):
         self.gets.append({"url": url, **kwargs})
-        return httpx.Response(200, json={"items": self.email_logs})
+        response = httpx.Response(200, json={"items": self.email_logs})
+        response.request = httpx.Request("GET", url)
+        return response
 
 
 def _client(monkeypatch, *, email_logs=None, shortlists=None, response=None, trainer=TRAINER):
