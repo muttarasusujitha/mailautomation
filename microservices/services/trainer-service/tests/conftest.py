@@ -56,8 +56,12 @@ def in_process_finance_service_contracts(monkeypatch):
             return next((row for row in state["invoices"] if row.get("source_finance_id") == finance_id and row.get("invoice_kind") != "lab"), {})
 
         async def create_lab_invoice(requirement_id, *, lab_amount, gst_rate, due_date):
+            invoice_id = f"INV-LAB-{requirement_id}"
+            existing = by_id("invoices", "invoice_id", invoice_id)
+            if existing:
+                return {"invoice": existing}
             invoice = {
-                "invoice_id": f"INV-LAB-{requirement_id}", "requirement_id": requirement_id,
+                "invoice_id": invoice_id, "requirement_id": requirement_id,
                 "lab_requirement_id": requirement_id,
                 "invoice_kind": "lab", "total_amount": lab_amount, "gst_rate": gst_rate,
                 "due_date": due_date, "status": "draft",
