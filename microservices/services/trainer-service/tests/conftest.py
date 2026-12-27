@@ -1,6 +1,7 @@
 from io import BytesIO
 from pathlib import Path
 import sys
+import inspect
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -26,6 +27,65 @@ def in_process_finance_service_contracts(monkeypatch):
     from app.routes import finance_approvals, invoices, purchase_orders
     from app.clients import workflow_context
 
+    def caller_db(collection_names):
+        frame = inspect.currentframe().f_back
+        while frame:
+            db = frame.f_locals.get("db")
+            if db is not None:
+                for name in collection_names:
+                    try:
+                        db[name]
+                        return db
+                    except (KeyError, TypeError, AttributeError):
+                        continue
+            frame = frame.f_back
+        return None
+
+    async def get_requirement(requirement_id):
+        db = caller_db(("requirements",))
+        if db is None:
+            return {}
+        try:
+            return await db["requirements"].find_one({"requirement_id": requirement_id}) or {}
+        except (AttributeError, TypeError):
+            return {}
+
+    async def get_trainer(trainer_id):
+        db = caller_db(("trainers",))
+        if db is None:
+            return {}
+        try:
+            return await db["trainers"].find_one({"trainer_id": trainer_id}) or {}
+        except (AttributeError, TypeError):
+            return {}
+
+    async def find_requirement_by_client_email(email):
+        db = caller_db(("requirements",))
+        if db is None:
+            return {}
+        try:
+            return await db["requirements"].find_one({"client_email": email}) or {}
+        except (AttributeError, TypeError):
+            return {}
+
+    async def requirements_by_ids(requirement_ids):
+        result = {}
+        for requirement_id in requirement_ids:
+            item = await get_requirement(requirement_id)
+            if item:
+                result[str(requirement_id)] = item
+        return result
+
+    async def generation_mode(*_args, **_kwargs):
+        db = caller_db(("automation_settings",))
+        if db is None:
+            return "template"
+        try:
+            setting = await db["automation_settings"].find_one({}) or {}
+            return str(setting.get("value") or setting.get("generation_mode") or "template").lower()
+        except (AttributeError, TypeError):
+            return "template"
+
     async def empty(*_args, **_kwargs):
         return {}
 
@@ -39,14 +99,14 @@ def in_process_finance_service_contracts(monkeypatch):
         return None
 
     service_fakes = {
-        "get_requirement": empty,
-        "find_requirement_by_client_email": empty,
+        "get_requirement": get_requirement,
+        "find_requirement_by_client_email": find_requirement_by_client_email,
         "get_selected_requirement_rows": empty_list,
         "get_requirements_by_ids": empty,
-        "get_trainer": empty,
+        "get_trainer": get_trainer,
         "get_learning_requirement_options": empty_list,
         "get_learning_requirement_option": empty,
-        "get_generation_mode": template_mode,
+        "get_generation_mode": generation_mode,
         "get_curriculum_domain_terms": empty_list,
         "update_requirement_finance_status": successful_update,
     }
