@@ -85,6 +85,8 @@ def in_process_finance_service_contracts(monkeypatch):
 
         async def send_invoice(invoice_id, _to_email):
             invoice = by_id("invoices", "invoice_id", invoice_id)
+            if invoice.get("status") == "sent":
+                return {"already_sent": True, "invoice": invoice}
             async with httpx.AsyncClient(timeout=30) as client:
                 response = await client.post(
                     "http://email-service/api/v1/email/send",
@@ -94,7 +96,11 @@ def in_process_finance_service_contracts(monkeypatch):
                         "idempotency_key": f"invoice:{invoice_id}:{_to_email.strip().lower()}",
                     },
                 )
-            response.raise_for_status()
+            try:
+                response.raise_for_status()
+            except httpx.HTTPStatusError as exc:
+                detail = response.json().get("detail", response.text[:200])
+                raise RuntimeError(f"Email service error: {detail}") from exc
             result = response.json()
             if result.get("success") is not True:
                 raise RuntimeError("Email service did not confirm invoice delivery")
