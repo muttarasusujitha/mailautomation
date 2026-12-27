@@ -1,12 +1,13 @@
 """CRUD endpoints for trainers."""
 import io
+import hmac
 import re
 import zipfile
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from bson import ObjectId
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from motor.motor_asyncio import AsyncIOMotorDatabase
 from pydantic import BaseModel
 
@@ -15,6 +16,21 @@ from shared.database.service import get_db
 from shared.trainer_identity import trainer_identity_key_expression
 
 router = APIRouter()
+
+
+@router.get("/internal/by-id/{trainer_id}")
+async def internal_trainer_by_id(
+    trainer_id: str,
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    settings = get_settings()
+    if not settings.INTERNAL_SERVICE_TOKEN or not x_internal_service_token or not hmac.compare_digest(
+        settings.INTERNAL_SERVICE_TOKEN, x_internal_service_token
+    ):
+        raise HTTPException(401, "Valid internal service token required")
+    trainer = await db["trainers"].find_one({"trainer_id": trainer_id}, {"_id": 0})
+    return {"trainer": trainer or {}}
 
 CATEGORY_RULES = [
     ("DevOps", ["devops", "docker", "kubernetes", "jenkins", "terraform", "ansible", "ci/cd", "prometheus", "grafana", "helm"]),

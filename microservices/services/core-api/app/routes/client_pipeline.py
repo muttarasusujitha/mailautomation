@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, Query
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
 from shared.database.service import get_db
+from app.clients.finance import invoice_for_requirement, purchase_order_for_requirement
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -348,12 +349,8 @@ async def get_client_pipeline(
                 "name": shortlist.get("selected_trainer_name"),
             }
 
-        client_po = await db["purchase_orders"].find_one(
-            {"requirement_id": req_id, "po_id": {"$not": {"$regex": "^TPO-"}}}, {"_id": 0}, sort=[("created_at", -1)]
-        ) or {}
-        invoice = await db["invoices"].find_one(
-            {"requirement_id": req_id}, {"_id": 0}, sort=[("created_at", -1)]
-        ) or {}
+        client_po = await purchase_order_for_requirement(req_id)
+        invoice = await invoice_for_requirement(req_id)
         timeline = (
             await _client_timeline(db, req_id, req, client_po, invoice)
             if include_timeline else {"messages": [], "last_preview": ""}

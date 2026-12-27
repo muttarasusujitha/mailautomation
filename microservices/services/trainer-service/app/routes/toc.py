@@ -1,5 +1,6 @@
 """Training Table of Contents (TOC) generation endpoint."""
 import asyncio
+import hmac
 import hashlib
 import json
 import logging
@@ -9,7 +10,7 @@ from copy import deepcopy
 from datetime import datetime
 from math import ceil
 from typing import Any, Dict, List, Optional, Literal
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException
 from motor.motor_asyncio import AsyncIOMotorDatabase
 from pydantic import BaseModel, PrivateAttr, root_validator
 
@@ -26,6 +27,21 @@ from app.toc_generation_agent import (
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
+
+
+@router.get("/internal/by-requirement/{requirement_id}")
+async def internal_toc_for_requirement(
+    requirement_id: str,
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    expected = get_settings().INTERNAL_SERVICE_TOKEN
+    if not expected or not x_internal_service_token or not hmac.compare_digest(expected, x_internal_service_token):
+        raise HTTPException(401, "Valid internal service token required")
+    document = await db["toc_generations"].find_one(
+        {"requirement_id": requirement_id}, {"_id": 0}, sort=[("created_at", -1)],
+    )
+    return {"toc": document or {}}
 
 
 class TechnologyAllocation(BaseModel):

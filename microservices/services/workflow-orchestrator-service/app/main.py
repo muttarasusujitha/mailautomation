@@ -17,6 +17,8 @@ async def lifespan(_app: FastAPI):
     await db["workflow_runs"].create_index("workflow_id", unique=True)
     await db["workflow_runs"].create_index("idempotency_key", unique=True, sparse=True)
     await db["workflow_runs"].create_index([("status", 1), ("updated_at", 1)])
+    await db["orchestration_runs"].create_index("orchestration_id", unique=True)
+    await db["orchestration_runs"].create_index([("status", 1), ("created_at", -1)])
     yield
     await shutdown_db()
 

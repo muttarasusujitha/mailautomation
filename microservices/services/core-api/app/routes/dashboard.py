@@ -8,6 +8,7 @@ from motor.motor_asyncio import AsyncIOMotorDatabase
 
 from shared.database.service import get_db
 from shared.trainer_identity import count_unique_trainers
+from app.clients.finance import purchase_order_dashboard
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -578,10 +579,8 @@ async def dashboard_analytics(
         "top_trainers.pipeline_status": {"$in": PIPELINE_TRAINER_STAGES}
     })
 
-    po_docs = await db["purchase_orders"].find(
-        {},
-        {"_id": 0, "requirement_id": 1, "created_at": 1, "updated_at": 1, "total_amount": 1},
-    ).to_list(10000)
+    po_summary = await purchase_order_dashboard(month_start, now)
+    po_docs = po_summary.get("purchase_orders", [])
     po_req_ids = [doc.get("requirement_id") for doc in po_docs if doc.get("requirement_id")]
     req_by_id = {
         doc.get("requirement_id"): doc
@@ -599,10 +598,7 @@ async def dashboard_analytics(
     average_days_to_close = round(sum(close_days) / len(close_days), 1) if close_days else 0.0
 
     month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-    po_month_docs = await db["purchase_orders"].find(
-        _date_range_query("created_at", month_start, now),
-        {"_id": 0, "total_amount": 1},
-    ).to_list(10000)
+    po_month_docs = po_summary.get("monthly_purchase_orders", [])
     po_month = {
         "count": len(po_month_docs),
         "value": round(sum(_safe_float(doc.get("total_amount")) for doc in po_month_docs), 2),

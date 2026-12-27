@@ -64,6 +64,9 @@ class Settings(BaseSettings):
     CORE_API_URL: str = "http://core-api:8001"
     TRAINER_SERVICE_URL: str = "http://trainer-service:8004"
     CURRICULUM_SERVICE_URL: str = "http://curriculum-service:8011"
+    LAB_COST_SERVICE_URL: str = "http://lab-cost-service:8012"
+    PURCHASE_ORDER_SERVICE_URL: str = "http://purchase-order-service:8013"
+    INVOICE_SERVICE_URL: str = "http://invoice-service:8014"
     NOTIFICATION_SERVICE_URL: str = "http://notification-service:8003"
     INTERNAL_SERVICE_TOKEN: str = ""
 
