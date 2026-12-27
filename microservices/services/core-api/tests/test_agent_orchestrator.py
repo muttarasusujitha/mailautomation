@@ -389,7 +389,7 @@ def test_matching_agent_executes_refresh_tool_and_persists_result(monkeypatch):
 
     monkeypatch.setattr(agent_orchestrator, "_requirements_service_request", AsyncMock(return_value={"requirement": {"requirement_id": "REQ-1", "technology_needed": "DevOps"}}))
     monkeypatch.setattr(agent_orchestrator, "settings", SimpleNamespace(
-        INTERNAL_SERVICE_TOKEN="test-token", TRAINER_MATCHING_SERVICE_URL="http://matching.test",
+        INTERNAL_SERVICE_TOKEN="test-token", TRAINER_MATCHING_SERVICE_URL="http://matching.test", AGENT_ROLE="",
     ))
 
     class MatchingClient:
