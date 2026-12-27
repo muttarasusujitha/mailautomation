@@ -118,6 +118,29 @@ def mock_cross_service_reads(request, monkeypatch):
     async def record_initial_logistics_query(fields):
         return await create_logistics_query(fields)
 
+    async def get_offline_coordination_task(requirement_id, trainer_id):
+        return await find_local("offline_coordination_tasks", {
+            "requirement_id": requirement_id, "trainer_id": trainer_id,
+        })
+
+    async def upsert_offline_coordination_task(fields):
+        db = caller_db(("offline_coordination_tasks",))
+        if db is None:
+            return {}
+        await db["offline_coordination_tasks"].update_one(
+            {"requirement_id": fields.get("requirement_id"), "trainer_id": fields.get("trainer_id")},
+            {"$set": fields}, upsert=True,
+        )
+        return fields
+
+    async def update_offline_coordination_task(requirement_id, trainer_id, fields):
+        db = caller_db(("offline_coordination_tasks",))
+        if db is None:
+            return {}
+        return await db["offline_coordination_tasks"].update_one(
+            {"requirement_id": requirement_id, "trainer_id": trainer_id}, {"$set": fields},
+        )
+
     async def empty(*_args, **_kwargs):
         return {}
 
@@ -137,6 +160,9 @@ def mock_cross_service_reads(request, monkeypatch):
     monkeypatch.setattr(inbox, "patch_logistics_query", patch_logistics_query)
     monkeypatch.setattr(inbox, "patch_matching_logistics_query", patch_matching_logistics_query)
     monkeypatch.setattr(inbox, "record_initial_logistics_query", record_initial_logistics_query)
+    monkeypatch.setattr(inbox, "get_offline_coordination_task", get_offline_coordination_task)
+    monkeypatch.setattr(inbox, "upsert_offline_coordination_task", upsert_offline_coordination_task)
+    monkeypatch.setattr(inbox, "update_offline_coordination_task", update_offline_coordination_task)
 
     async def empty_finance(*_args, **_kwargs):
         return {}
@@ -162,6 +188,46 @@ def mock_cross_service_reads(request, monkeypatch):
         except (AttributeError, TypeError):
             return "template"
 
+    async def update_requirement_email_workflow_state(requirement_id, updates, **_kwargs):
+        db = caller_db(("requirements",))
+        if db is None:
+            return True
+        await db["requirements"].update_one(
+            {"requirement_id": requirement_id}, {"$set": updates},
+        )
+        return True
+
+    async def update_shortlist_trainer_state(
+        requirement_id, trainer_id, updates, *, shortlist_updates=None, **_kwargs,
+    ):
+        db = caller_db(("shortlists",))
+        if db is None:
+            return True
+        trainer_fields = {
+            key if key.startswith("top_trainers.") else f"top_trainers.$.{key}": value
+            for key, value in updates.items()
+        }
+        root_fields = dict(shortlist_updates or {})
+        await db["shortlists"].update_one(
+            {"requirement_id": requirement_id, "top_trainers.trainer_id": trainer_id},
+            {"$set": {**trainer_fields, **root_fields}},
+        )
+        return True
+
+    async def update_requirement_finance_status(requirement_id, updates):
+        db = caller_db(("requirements",))
+        if db is None:
+            return None
+        await db["requirements"].update_one({"requirement_id": requirement_id}, {"$set": updates})
+        return None
+
+    async def claim_client_schedule_delivery(requirement_id, trainer_id, meeting_link, claimed_at):
+        return await update_shortlist_trainer_state(requirement_id, trainer_id, {
+            "client_schedule_delivery_claimed": True,
+            "client_schedule_meeting_link": meeting_link,
+            "client_schedule_claimed_at": claimed_at,
+        })
+
     async def successful_update(*_args, **_kwargs):
         return True
 
@@ -178,11 +244,11 @@ def mock_cross_service_reads(request, monkeypatch):
         "get_active_slot_context_by_trainer_email": get_active_slot_context_by_trainer_email,
         "get_trainer": get_trainer,
         "get_generation_mode": generation_mode,
-        "update_requirement_finance_status": successful_update,
-        "update_requirement_email_workflow_state": successful_update,
-        "update_shortlist_trainer_state": successful_update,
+        "update_requirement_finance_status": update_requirement_finance_status,
+        "update_requirement_email_workflow_state": update_requirement_email_workflow_state,
+        "update_shortlist_trainer_state": update_shortlist_trainer_state,
         "restore_deleted_source_identity": successful_update,
-        "claim_client_schedule_delivery": successful_update,
+        "claim_client_schedule_delivery": claim_client_schedule_delivery,
         "sync_availability_reservations": reservation,
     }
     originals = {name: getattr(workflow_context, name) for name in defaults}
