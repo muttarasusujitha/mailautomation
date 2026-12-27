@@ -58,6 +58,7 @@ def in_process_finance_service_contracts(monkeypatch):
         async def create_lab_invoice(requirement_id, *, lab_amount, gst_rate, due_date):
             invoice = {
                 "invoice_id": f"INV-LAB-{requirement_id}", "requirement_id": requirement_id,
+                "lab_requirement_id": requirement_id,
                 "invoice_kind": "lab", "total_amount": lab_amount, "gst_rate": gst_rate,
                 "due_date": due_date, "status": "draft",
             }
