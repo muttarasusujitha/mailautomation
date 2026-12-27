@@ -74,6 +74,50 @@ def mock_cross_service_reads(request, monkeypatch):
         except (AttributeError, TypeError):
             return {}
 
+    async def get_open_logistics_query(client_email, *, requirement_id="", trainer_id=""):
+        db = caller_db(("trainer_logistics_queries",))
+        if db is None:
+            return {}
+        try:
+            return await db["trainer_logistics_queries"].find_one({
+                "client_email": client_email,
+                **({"requirement_id": requirement_id} if requirement_id else {}),
+                **({"trainer_id": trainer_id} if trainer_id else {}),
+            }) or {}
+        except (AttributeError, TypeError):
+            return {}
+
+    async def create_logistics_query(document):
+        db = caller_db(("trainer_logistics_queries",))
+        if db is None:
+            return None
+        try:
+            collection = db["trainer_logistics_queries"]
+            if hasattr(collection, "insert_one"):
+                await collection.insert_one(document)
+            elif hasattr(collection, "update_one"):
+                await collection.update_one({"query_id": document.get("query_id")}, {"$set": document}, upsert=True)
+        except (AttributeError, TypeError):
+            return None
+        return None
+
+    async def patch_logistics_query(query_id, fields):
+        db = caller_db(("trainer_logistics_queries",))
+        if db is None:
+            return None
+        await db["trainer_logistics_queries"].update_one({"query_id": query_id}, {"$set": fields})
+        return None
+
+    async def patch_matching_logistics_query(filters, fields):
+        db = caller_db(("trainer_logistics_queries",))
+        if db is None:
+            return None
+        await db["trainer_logistics_queries"].update_one(filters, {"$set": fields})
+        return None
+
+    async def record_initial_logistics_query(fields):
+        return await create_logistics_query(fields)
+
     async def empty(*_args, **_kwargs):
         return {}
 
@@ -87,6 +131,11 @@ def mock_cross_service_reads(request, monkeypatch):
     monkeypatch.setattr(inbox_actions, "get_invoice_by_requirement", empty)
     monkeypatch.setattr(inbox_actions, "get_purchase_order_by_requirement", empty)
     monkeypatch.setattr(inbox_actions, "get_toc_by_requirement", empty)
+    monkeypatch.setattr(inbox, "get_open_client_logistics_query", get_open_logistics_query)
+    monkeypatch.setattr(inbox, "create_logistics_query", create_logistics_query)
+    monkeypatch.setattr(inbox, "patch_logistics_query", patch_logistics_query)
+    monkeypatch.setattr(inbox, "patch_matching_logistics_query", patch_matching_logistics_query)
+    monkeypatch.setattr(inbox, "record_initial_logistics_query", record_initial_logistics_query)
 
     async def generation_mode(*_args, **_kwargs):
         db = caller_db(("automation_settings",))
