@@ -98,10 +98,34 @@ def in_process_finance_service_contracts(request, monkeypatch):
     async def empty_list(*_args, **_kwargs):
         return []
 
-    # Email timelines belong to email-service. Keep route tests away from an
-    # unconfigured internal HTTP call unless a test exercises that boundary.
-    monkeypatch.setattr(shortlists, "get_requirement_email_timeline", empty_list)
-    monkeypatch.setattr(shortlists, "get_trainer_email_timeline", empty_list)
+    # Email timelines belong to email-service. Mirror the local email records
+    # for route tests so idempotency and interview-sync cases see persisted rows.
+    async def local_email_timeline(*args, **kwargs):
+        db = caller_db(("email_logs",))
+        if db is None:
+            return []
+        requirement_id = str(args[0]) if args else ""
+        trainer_id = str(args[1]) if len(args) > 1 else ""
+        try:
+            collection = db["email_logs"]
+            if hasattr(collection, "find"):
+                query = {}
+                if requirement_id:
+                    query["requirement_id"] = requirement_id
+                cursor = collection.find(query)
+                if hasattr(cursor, "to_list"):
+                    try:
+                        return await cursor.to_list(length=500)
+                    except TypeError:
+                        return await cursor.to_list(500)
+                return [row async for row in cursor]
+            row = await collection.find_one({})
+            return [row] if row else []
+        except (AttributeError, TypeError, KeyError):
+            return []
+
+    monkeypatch.setattr(shortlists, "get_requirement_email_timeline", local_email_timeline)
+    monkeypatch.setattr(shortlists, "get_trainer_email_timeline", local_email_timeline)
 
     async def get_delivery_status(_idempotency_key):
         db = caller_db(("email_logs",))

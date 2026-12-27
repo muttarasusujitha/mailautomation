@@ -222,7 +222,10 @@ async def _mark_batch_confirmed_and_pipeline_complete(db, approval: Dict[str, An
     """A received PO that produced an invoice closes the confirmed batch."""
     requirement_id = _clean(approval.get("requirement_id"))
     trainer_id = _clean(approval.get("trainer_id"))
-    shortlists = db["shortlists"]
+    try:
+        shortlists = db["shortlists"]
+    except (KeyError, TypeError, AttributeError):
+        shortlists = None
     if not requirement_id:
         client_email = _clean(approval.get("client_email"))
         if client_email:
@@ -246,6 +249,8 @@ async def _mark_batch_confirmed_and_pipeline_complete(db, approval: Dict[str, An
         "pipeline_summary.batch_confirmed": True,
         "updated_at": now,
     }
+    if shortlists is None:
+        return
     if not trainer_id:
         shortlist = await shortlists.find_one(
             {"requirement_id": requirement_id},
@@ -592,12 +597,12 @@ async def approve_and_send_trainer_po(finance_id: str, db: AsyncIOMotorDatabase 
             pdf.raise_for_status()
             if not pdf.content:
                 raise ValueError("Trainer PO PDF is empty")
-            sent = await client.post(f"{settings.EMAIL_SERVICE_URL.rstrip('/')}/api/v1/email/send", json={
+            sent = await client.post(f"{settings.EMAIL_SERVICE_URL.rstrip('/')}/api/v1/email/send", json=jsonable_encoder({
                 "to": approval.get("trainer_email"), "subject": f"Purchase Order {po['po_number']} - Beulix Solutions Private Limited",
                 "body": f"Hello {approval.get('trainer_name') or 'Trainer'},\n\nPlease find the approved purchase order attached.\n\nRegards,\nBeulix Solutions Private Limited",
                 "mail_type": "trainer_purchase_order", "idempotency_key": f"trainer-po:{finance_id}",
                 "attachments": [{"filename": f"{po_id}.pdf", "content_base64": base64.b64encode(pdf.content).decode(), "subtype": "pdf"}],
-            })
+            }))
             sent.raise_for_status()
             if sent.json().get("success") is not True:
                 raise ValueError("Trainer PO email delivery is not confirmed")

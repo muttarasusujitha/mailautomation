@@ -1,6 +1,7 @@
 """Private client for notification-service owned offline coordination tasks."""
 import httpx
 from fastapi import HTTPException
+from fastapi.encoders import jsonable_encoder
 
 from app.config import get_settings
 
@@ -20,7 +21,10 @@ async def _request(method: str, *, requirement_id: str, trainer_id: str, fields:
             response = await client.request(
                 method, url, headers=_headers(),
                 params={"requirement_id": requirement_id, "trainer_id": trainer_id},
-                json={"fields": fields or {}, "booking_requested_item": booking_requested_item} if method == "PATCH" else None,
+                json=jsonable_encoder({
+                    "fields": fields or {},
+                    "booking_requested_item": booking_requested_item,
+                }) if method == "PATCH" else None,
             )
         response.raise_for_status()
         result = response.json()

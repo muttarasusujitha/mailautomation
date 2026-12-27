@@ -6970,7 +6970,13 @@ async def record_travel_booking_result(
         "travel_booking_reference": reference[:300],
         "travel_booking_status": "booked_pending_cost_review",
     })
-    await update_requirement_finance_status(requirement_id, {"offline_logistics": offline_logistics})
+    await update_requirement_finance_status(requirement_id, {
+        "offline_logistics.actual_expenses.travel": ticket_cost,
+        "offline_logistics.actual_expenses.accommodation": hotel_cost,
+        "offline_logistics.travel_booking_task_id": booking_task_id,
+        "offline_logistics.travel_booking_reference": reference[:300],
+        "offline_logistics.travel_booking_status": "booked_pending_cost_review",
+    })
     await db["shortlists"].update_one(
         {"requirement_id": requirement_id, "top_trainers.trainer_id": trainer_id},
         {"$set": {"top_trainers.$.post_interview_logistics.booking_status": "booked_pending_cost_review", "top_trainers.$.post_interview_logistics.booking_reference": reference[:300], "top_trainers.$.updated_at": now, "updated_at": now}},
