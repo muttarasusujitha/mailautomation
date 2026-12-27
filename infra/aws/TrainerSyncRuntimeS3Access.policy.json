@@ -1,0 +1,25 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ReadAndWriteTrainerSyncObjects",
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetObject",
+        "s3:PutObject"
+      ],
+      "Resource": [
+        "arn:aws:s3:::trainersync-prod-storage-356794254063-ap-southeast-2-an/toc-datasets/*",
+        "arn:aws:s3:::trainersync-prod-storage-356794254063-ap-southeast-2-an/resumes/*",
+        "arn:aws:s3:::trainersync-prod-storage-356794254063-ap-southeast-2-an/client-requirements/*",
+        "arn:aws:s3:::trainersync-prod-storage-356794254063-ap-southeast-2-an/markdown/*"
+      ]
+    },
+    {
+      "Sid": "DeleteResumeObjects",
+      "Effect": "Allow",
+      "Action": "s3:DeleteObject",
+      "Resource": "arn:aws:s3:::trainersync-prod-storage-356794254063-ap-southeast-2-an/resumes/*"
+    }
+  ]
+}

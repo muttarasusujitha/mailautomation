@@ -110,6 +110,7 @@ async def _call_ollama(
                 "system": system,
                 "prompt": prompt,
                 "stream": False,
+                "think": False,
                 "options": {
                     "temperature": temperature,
                     "num_predict": max_tokens,

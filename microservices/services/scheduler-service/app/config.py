@@ -21,13 +21,13 @@ class Settings(BaseSettings):
                 return True
         return value
 
-    MONGODB_URL: str = "mongodb://127.0.0.1:27017"
+    MONGODB_URL: str = ""
     MONGODB_DB_NAME: str = "trainersync"
-    REQUIREMENT_S3_BUCKET: str = "trainersync-toc-datasets-856114195130-eu-north-1"
+    REQUIREMENT_S3_BUCKET: str = "trainersync-prod-storage-356794254063-ap-southeast-2-an"
     REQUIREMENT_S3_PREFIX: str = "client-requirements"
-    MARKDOWN_S3_BUCKET: str = "trainersync-toc-datasets-856114195130-eu-north-1"
+    MARKDOWN_S3_BUCKET: str = "trainersync-prod-storage-356794254063-ap-southeast-2-an"
     MARKDOWN_S3_PREFIX: str = "markdown"
-    S3_REGION: str = "eu-north-1"
+    S3_REGION: str = "ap-southeast-2"
 
     # Redis / Celery broker
     REDIS_URL: str = "redis://127.0.0.1:6379"
@@ -37,8 +37,10 @@ class Settings(BaseSettings):
     # Internal service URLs (for HTTP calls between services)
     EMAIL_SERVICE_URL: str = "http://email-service:8002"
     TRAINER_SERVICE_URL: str = "http://trainer-service:8004"
+    INTERVIEW_SERVICE_URL: str = "http://interview-service:8016"
     NOTIFICATION_SERVICE_URL: str = "http://notification-service:8003"
     CORE_API_URL: str = "http://core-api:8001"
+    WORKFLOW_ORCHESTRATOR_URL: str = "http://workflow-orchestrator-service:8020"
     AGENT_CLIENT_REQUIREMENT_URL: str = "http://client-requirement-agent:8010"
     AGENT_TRAINER_MATCHING_URL: str = "http://trainer-matching-agent:8010"
     AGENT_OUTREACH_URL: str = "http://outreach-agent:8010"

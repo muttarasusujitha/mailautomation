@@ -14,6 +14,7 @@ from motor.motor_asyncio import AsyncIOMotorClient
 from pydantic import TypeAdapter, EmailStr
 from app.config import get_settings
 from app.security import ensure_indexes, hash_password
+from shared.database.connection import _require_atlas_uri
 
 
 def read_password():
@@ -33,7 +34,9 @@ def read_password():
 async def run(args):
     email = str(TypeAdapter(EmailStr).validate_python(args.email)).lower()
     settings = get_settings()
-    mongo = AsyncIOMotorClient(settings.AUTH_MONGODB_URL or settings.MONGODB_URL, serverSelectionTimeoutMS=10000)
+    mongo_url = settings.AUTH_MONGODB_URL or settings.MONGODB_URL
+    _require_atlas_uri(mongo_url)
+    mongo = AsyncIOMotorClient(mongo_url, serverSelectionTimeoutMS=10000)
     try:
         db = mongo[settings.AUTH_MONGODB_DB_NAME]
         await ensure_indexes(db)

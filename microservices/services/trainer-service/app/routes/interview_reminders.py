@@ -1,5 +1,6 @@
 """Interview reminder scheduling — create, list, cancel, reschedule."""
 import logging
+import hmac
 import re
 import uuid
 import zipfile
@@ -8,7 +9,7 @@ from io import BytesIO
 from typing import Any, Dict, List, Optional
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from motor.motor_asyncio import AsyncIOMotorDatabase
 from pydantic import BaseModel
 
@@ -19,6 +20,28 @@ schedules_router = APIRouter()
 router = APIRouter()
 logger = logging.getLogger(__name__)
 settings = get_settings()
+
+
+@router.get("/internal/trainer-phone")
+async def internal_trainer_phone(
+    reminder_id: str = "",
+    email_id: str = "",
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    if not settings.INTERNAL_SERVICE_TOKEN or not x_internal_service_token or not hmac.compare_digest(
+        settings.INTERNAL_SERVICE_TOKEN, x_internal_service_token
+    ):
+        raise HTTPException(401, "Valid internal service token required")
+    reminder_id = _clean(reminder_id)
+    email_id = _clean(email_id)
+    if not reminder_id and not email_id:
+        raise HTTPException(422, "Reminder or email ID is required")
+    query = {"reminder_id": reminder_id} if reminder_id else {"email_id": email_id}
+    document = await db["interview_reminders"].find_one(
+        query, {"_id": 0, "trainer_phone": 1}, sort=[("created_at", -1)] if email_id and not reminder_id else None,
+    )
+    return {"trainer_phone": _clean((document or {}).get("trainer_phone"))}
 
 
 def _interview_utc(value: str) -> datetime:

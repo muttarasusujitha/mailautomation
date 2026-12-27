@@ -1,247 +1,368 @@
-import { useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
-import { LogOut, Plus, Trash2, UploadCloud, UserRound, Linkedin, Award, BriefcaseBusiness, MapPin, CalendarDays, ArrowDown, ShieldCheck, ArrowUpRight, Home, FileText } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
+import { BookOpen, ClipboardList, Users, BarChart3, Plus, LogOut, ArrowLeft, RefreshCw, FileText, ExternalLink, CheckCircle2, Clock3 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import api from '../utils/api'
 import BrandMark from '../components/BrandMark'
 
-const split = value => value.split(',').map(item => item.trim()).filter(Boolean)
-const emptySkill = () => ({ name: '', subskills: '' })
-const TRAINER_APPLICATION_STAGES = ['Profile submitted', 'TrainerSync review', 'Approved for matching']
-const loadRazorpay = () => new Promise((resolve, reject) => {
-  if (window.Razorpay) return resolve(true)
-  const script = document.createElement('script')
-  script.src = 'https://checkout.razorpay.com/v1/checkout.js'
-  script.onload = () => resolve(true)
-  script.onerror = () => reject(new Error('Secure checkout could not be loaded.'))
-  document.body.appendChild(script)
-})
+const blankCourse = { requirement_id: '', title: '', domain: '', description: '', start_date: '', end_date: '', status: 'draft' }
+const blankQuestion = { kind: 'multiple_choice', prompt: '', options: ['', ''], correct_index: 0, points: 1, rubric: '', reference_answer: '', coding_spec: { language: 'python', entrypoint: 'main.py', project_type: 'code', grading_mode: 'stdin_stdout', grader_script: '', script_tests: [{ title: 'Basic behavior', points: 1 }], devops_checks: [{ title: 'Microservice boundaries, dependencies and health', path: 'docker-compose.yml', check_type: 'microservices_compose', expected: '{"minimum_services":2,"required_services":["catalog-service","enrollment-service"],"required_dependencies":{"enrollment-service":["catalog-service"]},"require_healthchecks":["catalog-service","enrollment-service"]}', gate: 'microservices', points: 1 }], live_checks_json: '[]', kubernetes_checks_json: '[]', infrastructure_checks_json: '[]', test_cases: [{ title: 'Basic behavior', stdin: '', expected_stdout: '', expected_exit_code: 0, points: 1, timeout_seconds: 3 }] } }
+const blankCourseDocument = { category: 'course_material', title: '', learner_id: '', assessment_id: '', file: null }
+const COURSE_DOCUMENT_CATEGORIES = [
+  ['course_material', 'Study material'], ['student_record', 'Student record'],
+  ['assessment_report', 'Assessment report'], ['trainer_report', 'Trainer report'], ['other', 'Other'],
+]
+const dateLabel = value => value ? new Date(value).toLocaleString() : '—'
+const errorText = error => error?.response?.data?.detail || error?.message || 'Something went wrong. Try again.'
+
+function Stat({ label, value, icon: Icon }) {
+  return <div className="rounded-2xl border border-blue-100 bg-white p-4 shadow-sm"><div className="flex items-center justify-between text-sm font-medium text-slate-500"><span>{label}</span><Icon size={17} className="text-blue-700" /></div><div className="mt-2 text-2xl font-bold text-slate-950">{value}</div></div>
+}
+
+function CodingChecksEditor({ question, setQuestion, onGenerate, generating, capstoneEnabled }) {
+  const spec = question.coding_spec || blankQuestion.coding_spec
+  const updateSpec = patch => setQuestion({ ...question, coding_spec: { ...spec, ...patch } })
+  const updateCase = (index, patch) => updateSpec({ test_cases: spec.test_cases.map((item, row) => row === index ? { ...item, ...patch } : item) })
+  const scriptMode = spec.grading_mode === 'python_script'
+  const devopsProject = spec.project_type === 'devops_project'
+  const devopsChecksMode = devopsProject && spec.grading_mode === 'devops_checks'
+  const devopsChecks = spec.devops_checks || blankQuestion.coding_spec.devops_checks
+  const scriptTests = spec.script_tests || [{ title: 'Behavior check', points: 1 }]
+  const updateScriptTest = (index, patch) => updateSpec({ script_tests: scriptTests.map((item, row) => row === index ? { ...item, ...patch } : item) })
+  const scoringChecks = devopsChecksMode ? devopsChecks : scriptMode ? scriptTests : spec.test_cases
+  const total = scoringChecks.reduce((sum, item) => sum + (Number(item.points) || 0), 0)
+  return <div className="mt-3 space-y-3 rounded-xl border border-blue-100 bg-blue-50/60 p-4">
+    <p className="text-sm font-bold text-slate-800">This question’s automatic checks · score comes from its test results</p>
+    <p className="text-xs text-slate-600">Enter the question only. Add question drafts checks and a reference solution automatically for supported stdin/stdout tasks. The sandbox validates the reference solution before publishing; unsupported or ambiguous tasks are not auto-added.</p>
+    <label className="block text-xs font-semibold text-slate-600">Assessment type<select value={spec.project_type || 'code'} onChange={event => { const project_type = event.target.value; updateSpec(project_type === 'devops_project' ? { project_type, language: 'python', entrypoint: '', grading_mode: 'devops_checks' } : { project_type, language: 'python', entrypoint: 'main.py', grading_mode: 'stdin_stdout' }) }} className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2.5 text-sm"><option value="code">Program with input and output</option><option value="devops_project">DevOps project (Docker, Kubernetes, Terraform, CI/CD)</option></select></label>
+    {devopsProject ? <div className="rounded-lg border border-sky-200 bg-sky-50 p-3 text-xs leading-5 text-sky-950"><b>Evidence based project grading.</b> Capstones require separate executable Code checks and a microservices architecture check naming at least two app services. Checks can validate Kubernetes manifests, Dockerfiles, Terraform plan JSON, Ansible playbooks, Prometheus configuration, Grafana dashboards, SonarQube quality-gate reports, and generic JSON/YAML fields. Use a custom Python grader for executable code checks; a file-presence check cannot pass the Code gate. Uploaded files only provide artifact evidence. Deployed infrastructure, exposed ports and live security need separate live checks; a file or screenshot alone never proves a cloud resource is running.</div> : <div className="grid gap-2 sm:grid-cols-2">
+      <label className="text-xs font-semibold text-slate-600">Runtime<select value={spec.language} onChange={event => { const language = event.target.value; const entries = { python: 'main.py', bash: 'main.sh', javascript: 'main.js', typescript: 'main.ts', java: 'Main.java', go: 'main.go', c: 'main.c', cpp: 'main.cpp', rust: 'main.rs' }; updateSpec({ language, entrypoint: entries[language], grading_mode: language === 'python' ? spec.grading_mode || 'stdin_stdout' : 'stdin_stdout' }) }} className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2.5 text-sm"><option value="python">Python 3</option><option value="bash">Bash</option><option value="javascript">JavaScript (Node.js)</option><option value="typescript">TypeScript</option><option value="java">Java</option><option value="go">Go</option><option value="c">C</option><option value="cpp">C++17</option><option value="rust">Rust</option></select></label>
+      <label className="text-xs font-semibold text-slate-600">Required entry-point file<input value={spec.entrypoint} onChange={event => updateSpec({ entrypoint: event.target.value })} className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2.5 text-sm" /></label>
+    </div>}
+    <button type="button" onClick={onGenerate} disabled={generating || !question.prompt.trim()} className="rounded-lg border border-blue-200 bg-white px-3 py-2 text-sm font-bold text-blue-800 disabled:opacity-50">{generating ? 'Drafting evidence checks…' : devopsProject ? 'Analyze project question and draft checks' : 'Generate or regenerate tests from question'}</button>
+    {spec.plan_assumptions?.length > 0 && <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950"><b>Review AI assumptions before publishing</b><ul className="mt-1 list-disc pl-5">{spec.plan_assumptions.map((item, index) => <li key={index}>{item}</li>)}</ul></div>}
+    {spec.manual_review_requirements?.length > 0 && <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950"><b>Needs trainer review: no live verifier is configured for these requirements</b><ul className="mt-1 list-disc pl-5">{spec.manual_review_requirements.map((item, index) => <li key={index}>{item}</li>)}</ul></div>}
+    <label className="block text-xs font-semibold text-slate-600">Scoring rubric<textarea value={question.rubric || ''} onChange={event => setQuestion({ ...question, rubric: event.target.value })} rows="3" className="mt-1 w-full rounded-lg border border-slate-200 bg-white p-2 text-xs" /></label>
+    <label className="block text-xs font-semibold text-slate-600">Staff-only reference solution<textarea value={spec.reference_solution || ''} onChange={event => updateSpec({ reference_solution: event.target.value })} rows="8" spellCheck="false" className="mt-1 w-full rounded-lg border border-slate-200 bg-white p-2 font-mono text-xs" placeholder="Generate or paste an approved reference solution. It is hidden from learners and tested before publish." /></label>
+    {devopsProject ? <label className="block text-xs font-semibold text-slate-600">Validation method<select value={spec.grading_mode} onChange={event => updateSpec({ grading_mode: event.target.value })} className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2.5 text-sm"><option value="devops_checks">Exact artifact checks (recommended)</option><option value="python_script">Custom Python grader script</option></select></label> : spec.language === 'python' && <label className="block text-xs font-semibold text-slate-600">Validation method<select value={spec.grading_mode || 'stdin_stdout'} onChange={event => updateSpec({ grading_mode: event.target.value, script_tests: scriptTests.length ? scriptTests : [{ title: 'Behavior check', points: 1 }] })} className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2.5 text-sm"><option value="stdin_stdout">Input and expected output</option><option value="python_script">Run an existing Python grader script</option></select></label>}
+    {devopsChecksMode && <div className="space-y-3 rounded-lg border border-sky-100 bg-white p-3"><p className="text-xs leading-5 text-slate-600">Each check is explicit and reproducible. The microservices validator needs at least two instructor-named application service boundaries; databases, Redis, and message brokers do not count as app services. If only one app service is present, it reports monolith or insufficient service split. Point checks at files in the learner ZIP; use literal assertions for infrastructure and firewall configuration. These checks inspect submitted artifacts and do not claim a live deployment ran. Screenshots are reviewed only when the Ollama vision model is configured, and remain supporting evidence.</p>{devopsChecks.map((item, index) => <div key={index} className="space-y-2 rounded-lg border border-slate-100 p-3"><div className="flex items-center gap-2"><input value={item.title} onChange={event => updateSpec({ devops_checks: devopsChecks.map((row, at) => at === index ? { ...row, title: event.target.value } : row) })} placeholder={`Artifact check ${index + 1}`} className="min-w-0 flex-1 rounded-lg border border-slate-200 p-2 text-sm font-semibold" /><label className="text-xs text-slate-600">Points<input type="number" min="1" max="100" value={item.points} onChange={event => updateSpec({ devops_checks: devopsChecks.map((row, at) => at === index ? { ...row, points: Number(event.target.value) } : row) })} className="ml-2 w-16 rounded border border-slate-200 p-1.5" /></label>{devopsChecks.length > 1 && <button type="button" onClick={() => updateSpec({ devops_checks: devopsChecks.filter((_, at) => at !== index) })} className="text-xs font-bold text-rose-700">Remove</button>}</div><div className="grid gap-2 sm:grid-cols-2"><label className="text-xs font-semibold text-slate-600">Project file<input value={item.path} onChange={event => updateSpec({ devops_checks: devopsChecks.map((row, at) => at === index ? { ...row, path: event.target.value } : row) })} placeholder="k8s/deployment.yaml" className="mt-1 w-full rounded-lg border border-slate-200 p-2 text-sm font-normal" /></label><label className="text-xs font-semibold text-slate-600">Check<select value={item.check_type} onChange={event => updateSpec({ devops_checks: devopsChecks.map((row, at) => at === index ? { ...row, check_type: event.target.value } : row) })} className="mt-1 w-full rounded-lg border border-slate-200 bg-white p-2 text-sm font-normal"><option value="file_exists">File exists</option><option value="file_contains">File contains exact text</option><option value="file_not_contains">File does not contain text</option><option value="kubernetes_manifest">Kubernetes YAML structure</option><option value="dockerfile_structure">Dockerfile structure</option><option value="dockerfile_non_root">Dockerfile uses non-root user</option><option value="docker_compose">Docker Compose structure</option><option value="microservices_compose">Microservices architecture, dependencies and health checks</option><option value="terraform_plan_json">Terraform plan JSON structure</option><option value="ansible_playbook">Ansible playbook structure</option><option value="prometheus_config">Prometheus scrape configuration</option><option value="grafana_dashboard">Grafana dashboard JSON</option><option value="sonarqube_quality_gate">SonarQube quality gate JSON</option><option value="cloudformation_template">AWS CloudFormation template</option><option value="json_valid">Valid JSON</option><option value="yaml_valid">Valid YAML</option><option value="json_path_equals">JSON field equals value</option><option value="yaml_path_equals">YAML field equals value</option></select></label></div><label className="block text-xs font-semibold text-slate-600">Evidence gate<select value={item.gate || 'artifacts'} onChange={event => updateSpec({ devops_checks: devopsChecks.map((row, at) => at === index ? { ...row, gate: event.target.value } : row) })} className="mt-1 w-full rounded-lg border border-slate-200 bg-white p-2 text-sm font-normal"><option value="microservices">Microservices</option><option value="artifacts">Artifact checks</option><option value="security_artifacts">Submitted security configuration</option><option value="observability_artifacts">Submitted observability configuration</option><option value="reproducibility">Reproducibility evidence</option></select></label>{item.check_type === 'microservices_compose' ? <label className="block text-xs font-semibold text-slate-600">Application service boundaries (JSON)<textarea value={item.expected} onChange={event => updateSpec({ devops_checks: devopsChecks.map((row, at) => at === index ? { ...row, expected: event.target.value } : row) })} rows="4" spellCheck="false" className="mt-1 w-full rounded-lg border border-slate-200 p-2 font-mono text-xs" placeholder='{"minimum_services":3,"required_services":["catalog-service","enrollment-service","payment-service"],"required_dependencies":{"enrollment-service":["catalog-service"],"payment-service":["catalog-service"]},"require_healthchecks":["catalog-service","enrollment-service","payment-service"]}' /></label> : item.check_type === 'kubernetes_manifest' ? <label className="block text-xs font-semibold text-slate-600">Expected resource kinds (optional, comma-separated)<input value={item.expected} onChange={event => updateSpec({ devops_checks: devopsChecks.map((row, at) => at === index ? { ...row, expected: event.target.value } : row) })} className="mt-1 w-full rounded-lg border border-slate-200 p-2 font-mono text-xs" placeholder="Deployment, Service, Ingress" /></label> : ['file_contains', 'file_not_contains', 'json_path_equals', 'yaml_path_equals'].includes(item.check_type) && <label className="block text-xs font-semibold text-slate-600">{item.check_type === "json_path_equals" || item.check_type === "yaml_path_equals" ? "Expected path=value" : "Expected literal text"}<textarea value={item.expected} onChange={event => updateSpec({ devops_checks: devopsChecks.map((row, at) => at === index ? { ...row, expected: event.target.value } : row) })} rows="2" className="mt-1 w-full rounded-lg border border-slate-200 p-2 font-mono text-xs" placeholder={item.check_type === "json_path_equals" || item.check_type === "yaml_path_equals" ? 'path=JSON value, e.g. projectStatus.status="OK"' : "apiVersion: apps/v1"} /></label>}</div>)}{devopsChecks.length < 20 && <button type="button" onClick={() => updateSpec({ devops_checks: [...devopsChecks, { title: `Artifact check ${devopsChecks.length + 1}`, path: '', check_type: 'file_exists', expected: '', points: 1 }] })} className="rounded-lg border border-sky-200 px-3 py-2 text-sm font-bold text-sky-800">+ Add artifact check</button>}</div>}
+    {scriptMode && <div className="space-y-3 rounded-lg border border-blue-100 bg-white p-3"><div className="rounded-lg bg-slate-50 p-3 text-xs leading-5 text-slate-700">The file must define <code>grade(project_dir)</code> and return one item per check. IDs are <code>case-1</code>, <code>case-2</code>, in the order below. Each result needs boolean <code>passed</code> and may include a <code>message</code>. It runs in the isolated Python sandbox with no network, standard-library only, and an 8-second limit. Add real assertions for your task; the app does not invent expected answers. {devopsProject && 'DevOps project ZIPs may include Dockerfiles, Kubernetes YAML, Terraform/HCL, CI files, logs and PNG/JPEG/WebP screenshots. Checks must assert the expected configuration and evidence for this exact assignment.'}</div><label className="block text-xs font-semibold text-slate-600">Load grader script (.py)<input type="file" accept=".py,text/x-python" onChange={async event => { const file = event.target.files?.[0]; if (!file) return; if (file.size > 65536) { toast.error('Grader scripts are limited to 64 KB.'); event.target.value = ''; return } updateSpec({ grader_script: await file.text() }) }} className="mt-1 w-full rounded-lg border border-slate-200 bg-white p-2 text-xs" /></label><label className="block text-xs font-semibold text-slate-600">Grader script<textarea value={spec.grader_script || ''} onChange={event => updateSpec({ grader_script: event.target.value })} rows="10" spellCheck="false" className="mt-1 w-full rounded-lg border border-slate-200 p-2 font-mono text-xs" placeholder={'def grade(project_dir):\n    raise NotImplementedError("Add real task assertions")'} /></label>{scriptTests.map((item, index) => <div key={index} className="flex items-center gap-2"><input value={item.title} onChange={event => updateScriptTest(index, { title: event.target.value })} placeholder={`Check ${index + 1}`} className="min-w-0 flex-1 rounded-lg border border-slate-200 p-2 text-sm" /><label className="text-xs text-slate-600">Points<input type="number" min="1" max="100" value={item.points} onChange={event => updateScriptTest(index, { points: Number(event.target.value) })} className="ml-2 w-16 rounded border border-slate-200 p-1.5" /></label>{scriptTests.length > 1 && <button type="button" onClick={() => updateSpec({ script_tests: scriptTests.filter((_, row) => row !== index) })} className="text-xs font-bold text-rose-700">Remove</button>}</div>)}{scriptTests.length < 20 && <button type="button" onClick={() => updateSpec({ script_tests: [...scriptTests, { title: `Check ${scriptTests.length + 1}`, points: 1 }] })} className="rounded-lg border border-blue-200 bg-white px-3 py-2 text-sm font-bold text-blue-800">+ Add scored check</button>}</div>}
+    {devopsProject && <label className="block text-xs font-semibold text-slate-600">Read-only Kubernetes and container checks (JSON)<textarea value={spec.kubernetes_checks_json || "[]"} onChange={event => updateSpec({ kubernetes_checks_json: event.target.value })} rows="10" spellCheck="false" className="mt-1 w-full rounded-lg border border-slate-200 bg-white p-2 font-mono text-xs" placeholder={`[{"id":"api-rollout","title":"API deployment is ready","check_type":"deployment_ready","gate":"microservices_runtime","name":"api","minimum":1},{"id":"api-endpoints","title":"API service has ready endpoints","check_type":"service_endpoints","gate":"microservices_runtime","name":"api","minimum":1},{"id":"api-container","title":"API image, port and resources match","check_type":"container_parameters_match","name":"api","container_name":"api","minimum":1,"parameters":{"image":"registry.example/api@sha256:...","container_port":"5143","requests.cpu":"250m","limits.memory":"512Mi"}},{"id":"api-security","title":"API uses restricted pod settings","check_type":"deployment_pod_security","gate":"security","name":"api","minimum":1},{"id":"prom-targets","title":"Prometheus scrapes the API","check_type":"prometheus_targets_healthy","gate":"observability","name":"prometheus","expected_value":"api","minimum":1},{"id":"prom-alert","title":"Prometheus alert is loaded","check_type":"prometheus_alert_rule_loaded","gate":"observability","name":"prometheus","expected_value":"ApiUnavailable","minimum":1}]`} /><span className="mt-1 block font-normal text-slate-500">The container agent compares only the image, port, and CPU/memory request or limit values you enter here with that learner’s named Kubernetes container. Omitted parameters are not guessed. Existing read-only checks also report rollout, CrashLoopBackOff, ImagePullBackOff, OOMKilled, service, job, ingress, and node state. Each learner uses an isolated namespace. Security checks inspect pod restrictions, network policies and service-account token mounting. Observability checks read only the named Prometheus service in that learner namespace and require an exact job or alert name.</span></label>}
+    {devopsProject && <label className="block text-xs font-semibold text-slate-600">Read-only AWS / Azure infrastructure checks (JSON)<textarea value={spec.infrastructure_checks_json || "[]"} onChange={event => updateSpec({ infrastructure_checks_json: event.target.value })} rows="5" spellCheck="false" className="mt-1 w-full rounded-lg border border-slate-200 bg-white p-2 font-mono text-xs" placeholder={`[{"id":"app-instance","title":"Application EC2 instance is running","provider":"aws","check_type":"aws_ec2_instance_state","resource_id":"app","expected_state":"running"},{"id":"azure-vm","title":"Azure VM provisioning succeeded","provider":"azure","check_type":"azure_resource_provisioned","resource_id":"/providers/Microsoft.Compute/virtualMachines/app","expected_state":"Succeeded"}]`} /><span className="mt-1 block font-normal text-slate-500">AWS resource_id is the TrainerSyncResourceName tag; resources must also carry TrainerSyncCourseId and TrainerSyncLearnerId. Azure resource_id is relative to the learner’s tscap resource group. Checks use a separate read-only identity; missing identity or scope means pending, never pass.</span></label>}
+    {devopsProject && <label className="block text-xs font-semibold text-slate-600">Live application, exposed port, and acceptance checks (JSON)<textarea value={spec.live_checks_json || "[]"} onChange={event => updateSpec({ live_checks_json: event.target.value })} rows="11" spellCheck="false" className="mt-1 w-full rounded-lg border border-slate-200 bg-white p-2 font-mono text-xs" placeholder={`[{"id":"health","title":"Health endpoint","gate":"application","method":"GET","path":"/health","expected_status":200,"expected_body_contains":"ok"},{"id":"port-5143","title":"Assigned HTTPS port responds","gate":"deployment_exposure","method":"GET","path":"/health","port":5143,"expected_status":200,"expected_body_contains":"healthy"},{"id":"deps-ready","title":"Microservices readiness endpoint confirms dependencies","gate":"microservices_runtime","method":"GET","path":"/health/ready","expected_status":200,"expected_body_contains":"healthy"},{"id":"workflow","title":"Required workflow response","gate":"acceptance_scenarios","method":"POST","path":"/api/example","expected_status":200,"request_json":{"synthetic":true},"expected_body_contains":"complete"}]`} /><span className="mt-1 block font-normal text-slate-500">Enter the instructor-approved HTTPS port (for example 5143), path, expected status, and response text under deployment_exposure. The deployment agent probes that exact port. For Kubernetes, add a microservices_runtime service_endpoints check for every name in the Compose required_services list. For non-Kubernetes deployments, configure an instructor-defined readiness/integration endpoint whose response reports dependencies healthy. This verifies observed runtime health, not arbitrary private service-to-service paths. During LMS upload, learners provide their public HTTPS staging origin. If a required value is missing, the check stays unresolved and the final capstone score is withheld. Never use production/third-party targets or real credentials/personal data.</span></label>}
+    {!scriptMode && !devopsProject && spec.test_cases.map((item, index) => <div key={index} className="space-y-2 rounded-lg border border-blue-100 bg-white p-3">
+      <div className="flex items-center justify-between gap-2"><input aria-label={`Check ${index + 1} title`} value={item.title} onChange={event => updateCase(index, { title: event.target.value })} placeholder={`Check ${index + 1}`} className="min-w-0 flex-1 rounded-lg border border-slate-200 p-2 text-sm font-semibold" /><label className="text-xs text-slate-600">Points<input type="number" min="1" max="100" value={item.points} onChange={event => updateCase(index, { points: Number(event.target.value) })} className="ml-2 w-16 rounded border border-slate-200 p-1.5" /></label>{spec.test_cases.length > 1 && <button type="button" onClick={() => updateSpec({ test_cases: spec.test_cases.filter((_, row) => row !== index) })} className="text-xs font-bold text-rose-700">Remove</button>}</div>
+      <label className="block text-xs font-semibold text-slate-600">Input sent to the submitted program<textarea value={item.stdin} onChange={event => updateCase(index, { stdin: event.target.value })} rows="2" className="mt-1 w-full rounded-lg border border-slate-200 p-2 font-mono text-xs" /></label>
+      <label className="block text-xs font-semibold text-slate-600">Expected output<textarea value={item.expected_stdout} onChange={event => updateCase(index, { expected_stdout: event.target.value })} rows="2" className="mt-1 w-full rounded-lg border border-slate-200 p-2 font-mono text-xs" /></label>
+      <label className="text-xs font-semibold text-slate-600">Expected exit code<input type="number" min="0" max="255" value={item.expected_exit_code} onChange={event => updateCase(index, { expected_exit_code: Number(event.target.value) })} className="ml-2 w-20 rounded border border-slate-200 p-1.5" /></label>
+    </div>)}
+    {!scriptMode && !devopsProject && spec.test_cases.length < 20 && <button type="button" onClick={() => updateSpec({ test_cases: [...spec.test_cases, { title: `Check ${spec.test_cases.length + 1}`, stdin: '', expected_stdout: '', expected_exit_code: 0, points: 1, timeout_seconds: 3 }] })} className="rounded-lg border border-blue-200 bg-white px-3 py-2 text-sm font-bold text-blue-800">+ Add test case</button>}
+    <p className="text-xs text-slate-600">Maximum score: <b>{total}</b>. {devopsChecksMode ? 'Each score is based on the exact artifact path and literal rule above; no deployment is run.' : scriptMode ? 'Script checks are scored from their returned pass/fail results.' : 'Each check must expect printed output or a non-zero exit code; a program merely starting successfully cannot earn points.'} {devopsChecksMode ? 'The project ZIP is inspected without executing student files.' : 'Checks run in an isolated sandbox without internet.'}</p>
+  </div>
+}
 
 export default function TrainerPortal({ onLogout, user }) {
-  const [form, setForm] = useState({ profile_name: '', experience_years: '', linkedin_url: '', domains: [''], skills: [emptySkill()], certifications: [''], summary: '', availability: '', timezone: '', preferred_delivery_modes: [], expected_day_rate: '' })
-  const [resume, setResume] = useState(null)
-  const [status, setStatus] = useState('incomplete')
-  const [reviewNote, setReviewNote] = useState('')
-  const [resumeName, setResumeName] = useState('')
+  const [courses, setCourses] = useState([])
+  const [requirements, setRequirements] = useState([])
+  const [course, setCourse] = useState(null)
+  const [learners, setLearners] = useState([])
+  const [assessments, setAssessments] = useState([])
+  const [attempts, setAttempts] = useState([])
+  const [attemptStatuses, setAttemptStatuses] = useState([])
+  const [documents, setDocuments] = useState([])
+  const [courseDocument, setCourseDocument] = useState(blankCourseDocument)
   const [loading, setLoading] = useState(true)
-  const [saving, setSaving] = useState(false)
-  const [opportunities, setOpportunities] = useState([])
-  const [opportunitiesLoading, setOpportunitiesLoading] = useState(true)
-  const [interestBusy, setInterestBusy] = useState('')
-  const [membership, setMembership] = useState(null)
-  const [membershipLoading, setMembershipLoading] = useState(true)
-  const [membershipBusy, setMembershipBusy] = useState(false)
-  const firstName = (form.profile_name || user?.name || 'Trainer').trim().split(/\s+/)[0]
-  const profileProgress = [form.profile_name, form.experience_years !== '', form.domains.some(value => value.trim()), form.skills.some(value => value.name.trim()), Boolean(resumeName || resume)].filter(Boolean).length
-  const update = (key, value) => setForm(current => ({ ...current, [key]: value }))
+  const [detailLoading, setDetailLoading] = useState(false)
+  const [view, setView] = useState('overview')
+  const [showCourseForm, setShowCourseForm] = useState(false)
+  const [courseForm, setCourseForm] = useState(blankCourse)
+  const [moduleForm, setModuleForm] = useState({ title: '', content: '', materials: '' })
+  const [lessonForm, setLessonForm] = useState({ title: '', content: '', materials: '' })
+  const [showLessonForm, setShowLessonForm] = useState(false)
+  const [question, setQuestion] = useState(blankQuestion)
+  const [questionList, setQuestionList] = useState([])
+  const [generatingPlan, setGeneratingPlan] = useState(false)
+  const [assessmentTitle, setAssessmentTitle] = useState('')
+  const [assessmentInstructions, setAssessmentInstructions] = useState('')
+  const [assessmentProfile, setAssessmentProfile] = useState('')
+  const [attemptAssessmentId, setAttemptAssessmentId] = useState('')
+  const [attemptLearnerId, setAttemptLearnerId] = useState('')
+  const [answers, setAnswers] = useState({})
+  const [gradeDraft, setGradeDraft] = useState({})
+  const [submissionContent, setSubmissionContent] = useState({})
+  const [busy, setBusy] = useState(false)
+  const displayName = user?.name || 'Trainer'
 
-  useEffect(() => {
-    api.get('/trainers/portal/profile').then(({ data }) => {
-      const p = data.profile || {}
-      setForm({
-        profile_name: p.profile_name || '', experience_years: p.experience_years ?? '', linkedin_url: p.linkedin_url || '',
-        domains: p.domains?.length ? p.domains : [''],
-        skills: p.skills?.length ? p.skills.map(item => ({ name: item.name || '', subskills: (item.subskills || []).join(', ') })) : [emptySkill()],
-        certifications: p.certifications?.length ? p.certifications : [''], summary: p.summary || '',
-        availability: p.availability || '', timezone: p.timezone || '',
-        preferred_delivery_modes: p.preferred_delivery_modes || [], expected_day_rate: p.expected_day_rate ?? '',
-      })
-      setStatus(p.status || 'incomplete')
-      setReviewNote(p.review_note || '')
-      setResumeName(p.resume_filename || '')
-    }).catch(error => toast.error(error.message)).finally(() => setLoading(false))
-  }, [])
-
-  useEffect(() => {
-    api.get('/trainer-membership/status').then(({ data }) => setMembership(data))
-      .catch(error => toast.error(error.message)).finally(() => setMembershipLoading(false))
-  }, [])
-
-  useEffect(() => {
-    if (membershipLoading) return
-    if (!membership?.active) { setOpportunities([]); setOpportunitiesLoading(false); return }
-    setOpportunitiesLoading(true)
-    api.get('/trainers/portal/opportunities').then(({ data }) => setOpportunities(data.items || []))
-      .catch(error => toast.error(error.message)).finally(() => setOpportunitiesLoading(false))
-  }, [membership, membershipLoading])
-
-  const subscribe = async () => {
-    setMembershipBusy(true)
-    try {
-      await loadRazorpay()
-      const { data: order } = await api.post('/trainer-membership/order')
-      const checkout = new window.Razorpay({
-        key: order.key_id, amount: order.amount, currency: order.currency,
-        name: 'TrainerSync', description: 'One-time Trainer Priority membership',
-        order_id: order.order_id, prefill: { name: order.name, email: order.email },
-        theme: { color: '#2563eb' },
-        handler: async payment => {
-          try {
-            const { data } = await api.post('/trainer-membership/verify', {
-              razorpay_order_id: payment.razorpay_order_id,
-              razorpay_payment_id: payment.razorpay_payment_id,
-              razorpay_signature: payment.razorpay_signature,
-            })
-            setMembership(current => ({ ...current, ...data, active: true, priority: true }))
-            toast.success('Trainer Priority membership is active.')
-          } catch (error) { toast.error(error.message) }
-          finally { setMembershipBusy(false) }
-        },
-        modal: { ondismiss: () => setMembershipBusy(false) },
-      })
-      checkout.on('payment.failed', () => { setMembershipBusy(false); toast.error('Payment did not complete. You have not been charged.') })
-      checkout.open()
-    } catch (error) { setMembershipBusy(false); toast.error(error.message) }
+  const loadCourses = async () => {
+    setLoading(true)
+    try { const { data } = await api.get('/trainers/learning-portal/courses'); setCourses(data.items || []) }
+    catch (error) { toast.error(errorText(error)) }
+    finally { setLoading(false) }
   }
-
-  const expressInterest = async opportunity => {
-    setInterestBusy(opportunity.opportunity_id)
+  const loadCourseData = async courseId => {
+    if (!courseId) return
+    setDetailLoading(true)
     try {
-      await api.post(`/trainers/portal/opportunities/${encodeURIComponent(opportunity.opportunity_id)}/interest`)
-      setOpportunities(items => items.map(item => item.opportunity_id === opportunity.opportunity_id ? { ...item, interest_submitted: true } : item))
-      toast.success('Your interest has been shared with the TrainerSync team.')
-    } catch (error) { toast.error(error.message) }
-    finally { setInterestBusy('') }
+      const [learnerRes, assessmentRes, reportRes, documentRes] = await Promise.all([
+        api.get(`/trainers/learning-portal/courses/${courseId}/learners`),
+        api.get(`/trainers/learning-portal/courses/${courseId}/assessments`),
+        api.get(`/trainers/learning-portal/courses/${courseId}/reports`),
+        api.get(`/trainers/learning-portal/courses/${courseId}/documents`),
+      ])
+      setLearners(learnerRes.data.items || [])
+      setAssessments(assessmentRes.data.items || [])
+      setAttempts(reportRes.data.attempts || [])
+      setAttemptStatuses(reportRes.data.statuses || [])
+      setDocuments(documentRes.data.items || [])
+    } catch (error) { toast.error(errorText(error)) }
+    finally { setDetailLoading(false) }
   }
+  useEffect(() => { loadCourses() }, [])
+  useEffect(() => { api.get('/trainers/learning-portal/requirements').then(({ data }) => setRequirements(data.items || [])).catch(error => toast.error(errorText(error))) }, [])
+  useEffect(() => { if (course) loadCourseData(course.course_id) }, [course?.course_id])
 
-  const submit = async event => {
+  const activeAssessment = useMemo(() => assessments.find(item => item.assessment_id === attemptAssessmentId), [assessments, attemptAssessmentId])
+  const openCourse = item => { setCourse(item); setView('overview') }
+  const createCourse = async event => {
+    event.preventDefault(); setBusy(true)
+    const modules = moduleForm.title.trim() ? [{ title: moduleForm.title, content: moduleForm.content,
+      materials: moduleForm.materials.split('\n').map(line => line.trim()).filter(Boolean).map(line => {
+        const [title, url] = line.split('|').map(value => value.trim()); return { title: title || url, url: url || title, kind: 'link' }
+      }) }] : []
+    try {
+      const { data } = await api.post('/trainers/learning-portal/courses', { ...courseForm, modules })
+      toast.success('Course created.'); setShowCourseForm(false); setCourseForm(blankCourse); setModuleForm({ title: '', content: '', materials: '' }); await loadCourses(); setCourse(data.course); setView('overview')
+    } catch (error) { toast.error(errorText(error)) }
+    finally { setBusy(false) }
+  }
+  const addLesson = async event => {
+    event.preventDefault(); setBusy(true)
+    const materials = lessonForm.materials.split('\n').map(line => line.trim()).filter(Boolean).map(line => {
+      const [title, url] = line.split('|').map(value => value.trim())
+      return { title: title || url, url: url || title, kind: 'link' }
+    })
+    const modules = [...(course.modules || []), { title: lessonForm.title, content: lessonForm.content, materials }]
+    try {
+      const { data } = await api.patch(`/trainers/learning-portal/courses/${course.course_id}`, { modules })
+      setCourse(data.course); setLessonForm({ title: '', content: '', materials: '' }); setShowLessonForm(false); toast.success('Study module added.')
+    } catch (error) { toast.error(errorText(error)) } finally { setBusy(false) }
+  }
+  const addQuestion = async () => {
+    if (!question.prompt.trim()) return toast.error('Enter the question first.')
+    if (question.kind === 'coding' && question.coding_spec?.project_type === 'code' &&
+        question.coding_spec?.grading_mode === 'stdin_stdout') {
+      const cases = question.coding_spec?.test_cases || []
+      const hasCompleteChecks = cases.length > 0 && cases.every(item => item.title?.trim() &&
+        (String(item.expected_stdout || '').trim() || Number(item.expected_exit_code) !== 0))
+      if (!hasCompleteChecks) {
+        const draftedQuestion = await generateCodingPlan()
+        if (!draftedQuestion) return
+        return appendQuestion(draftedQuestion)
+      }
+    }
+    return appendQuestion(question)
+  }
+  const appendQuestion = candidate => {
+    const existingCoding = questionList.filter(item => item.kind === 'coding')
+    if (candidate.kind === 'coding' && questionList.some(item => item.kind !== 'coding')) return toast.error('Coding tasks need a coding-only assessment so one ZIP can contain their solutions. Start a separate assessment for written or multiple-choice questions.')
+    if (candidate.kind !== 'coding' && existingCoding.length) return toast.error('This assessment already contains coding tasks. Add only coding questions to it, or start a separate assessment.')
+    if (candidate.kind === 'coding' && existingCoding.length >= 5) return toast.error('A coding assessment supports up to 5 coding questions.')
+    if (candidate.kind === 'multiple_choice' && (candidate.options.length < 2 || candidate.options.some(item => !item.trim()) || !candidate.options[candidate.correct_index]?.trim())) return toast.error('Complete every option and select the correct answer.')
+    const codeScriptMode = candidate.coding_spec?.grading_mode === 'python_script'
+    const devopsChecksMode = candidate.coding_spec?.grading_mode === 'devops_checks'
+    const codingChecks = codeScriptMode ? candidate.coding_spec?.script_tests : devopsChecksMode ? candidate.coding_spec?.devops_checks : candidate.coding_spec?.test_cases
+    if (candidate.kind === 'coding' && ((candidate.coding_spec?.project_type !== 'devops_project' && !candidate.coding_spec?.entrypoint?.trim()) || !codingChecks?.length || codingChecks.some(item => !item.title?.trim() || Number(item.points) < 1))) return toast.error('Add the required entry point and complete every coding check.')
+    if (candidate.kind === 'coding' && devopsChecksMode && codingChecks.some(item => !item.path?.trim() || (['file_contains', 'file_not_contains', 'json_path_equals', 'yaml_path_equals'].includes(item.check_type) && !item.expected?.trim()))) return toast.error('Add a project path and required expected values for every DevOps check.')
+    if (candidate.kind === 'coding' && codeScriptMode && (!candidate.coding_spec?.grader_script?.trim() || candidate.coding_spec.grader_script.length > 65536)) return toast.error('Load a valid Python grader script (maximum 64 KB).')
+    if (candidate.kind === 'coding' && !codeScriptMode && !devopsChecksMode && candidate.coding_spec.test_cases.some(item => !String(item.expected_stdout || '').trim() && Number(item.expected_exit_code) === 0)) return toast.error('Every coding check needs expected output or a non-zero expected exit code; a run-only check cannot award points.')
+    if (candidate.kind === 'coding' && candidate.coding_spec?.project_type !== 'devops_project' && existingCoding.some(item => item.coding_spec?.entrypoint?.toLowerCase() === candidate.coding_spec?.entrypoint?.toLowerCase())) return toast.error('Give each coding question a different entry-point path, such as q1/main.py and q2/main.py.')
+    if (candidate.kind === 'coding' && existingCoding.reduce((sum, item) => sum + (item.coding_spec?.test_cases?.length || item.coding_spec?.devops_checks?.length || item.coding_spec?.script_tests?.length || 0), 0) + codingChecks.length > 40) return toast.error('A coding assessment supports up to 40 total automated checks.')
+    const codePoints = candidate.kind === 'coding' ? codingChecks.reduce((sum, item) => sum + Number(item.points || 0), 0) : 0
+    const normalizedCandidate = candidate.kind === 'coding' && devopsChecksMode ? { ...candidate, coding_spec: { ...candidate.coding_spec, test_cases: codingChecks } } : candidate
+    setQuestionList(list => [...list, { ...normalizedCandidate, options: candidate.kind === 'multiple_choice' ? candidate.options.map(item => item.trim()) : [], correct_index: candidate.kind === 'multiple_choice' ? Number(candidate.correct_index) : null, points: candidate.kind === 'coding' ? codePoints : Number(candidate.points) || 1 }])
+    setQuestion(blankQuestion)
+    toast.success('Question added with automatic checks.')
+  }
+  const generateCodingPlan = async () => {
+    if (!question.prompt.trim()) return toast.error('Enter the coding question first.')
+    setGeneratingPlan(true)
+    try {
+      const language = question.coding_spec?.language || 'python'
+      const defaultEntrypoints = { python: 'main.py', bash: 'main.sh', javascript: 'main.js', typescript: 'main.ts', java: 'Main.java', go: 'main.go', c: 'main.c', cpp: 'main.cpp', rust: 'main.rs' }
+      const occupiedEntrypoints = new Set(questionList.filter(item => item.kind === 'coding').map(item => item.coding_spec?.entrypoint?.toLowerCase()).filter(Boolean))
+      let entrypoint = question.coding_spec?.entrypoint || defaultEntrypoints[language] || 'main.py'
+      if (occupiedEntrypoints.has(entrypoint.toLowerCase())) {
+        const filename = entrypoint.split('/').pop()
+        let sequence = questionList.filter(item => item.kind === 'coding').length + 1
+        do { entrypoint = `q${sequence++}/${filename}` } while (occupiedEntrypoints.has(entrypoint.toLowerCase()))
+      }
+      const { data } = await api.post('/trainers/learning-portal/assessment-plan', {
+        prompt: question.prompt,
+        language,
+        entrypoint,
+        max_points: 100,
+      })
+      if (!data.automatable) {
+        toast.error(data.reason || 'Could not draft reliable automatic checks. The question was not added.')
+        return null
+      }
+      const plan = data.plan
+      const draftedQuestion = { ...question, kind: 'coding', prompt: plan.clarified_prompt,
+        rubric: plan.rubric, points: 100, reference_answer: '',
+        coding_spec: { ...data.coding_spec, reference_solution: plan.reference_solution,
+          plan_assumptions: plan.assumptions } }
+      setQuestion(draftedQuestion)
+      toast.success(`Agent audit passed; the reference solution passed ${plan.reference_validation?.passed_checks ?? 0}/${plan.reference_validation?.total_checks ?? 0} isolated checks. Automated scoring is ready.`)
+      return draftedQuestion
+    } catch (error) { toast.error(errorText(error)); return null }
+    finally { setGeneratingPlan(false) }
+  }
+  const generateDevopsPlan = async () => {
+    if (!question.prompt.trim()) return toast.error('Enter the DevOps project question first.')
+    setGeneratingPlan(true)
+    try {
+      const { data } = await api.post('/trainers/learning-portal/devops-assessment-plan', {
+        prompt: question.prompt,
+        max_points: 100,
+      })
+      if (!data.automatable) {
+        toast.error(data.reason || 'Could not draft evidence checks. Keep this question for trainer review.')
+        return null
+      }
+      const plan = data.plan
+      const coding_spec = {
+        ...question.coding_spec,
+        project_type: 'devops_project',
+        grading_mode: 'devops_checks',
+        language: 'python',
+        entrypoint: '',
+        devops_checks: plan.checks,
+        test_cases: plan.checks,
+        live_checks_json: JSON.stringify(plan.live_checks || [], null, 2),
+        kubernetes_checks_json: JSON.stringify(plan.kubernetes_checks || [], null, 2),
+        infrastructure_checks_json: JSON.stringify(plan.infrastructure_checks || [], null, 2),
+        plan_assumptions: plan.assumptions || [],
+        manual_review_requirements: plan.manual_review_requirements || [],
+      }
+      const draftedQuestion = { ...question, kind: 'coding', prompt: plan.clarified_prompt, points: 100, coding_spec }
+      setQuestion(draftedQuestion)
+      toast.success('Draft checks added. Review each check and flagged manual requirement before publishing.')
+      return draftedQuestion
+    } catch (error) { toast.error(errorText(error)); return null }
+    finally { setGeneratingPlan(false) }
+  }
+  const loadUnitConverterPack = async () => {
+    if (!course?.course_id) return toast.error('Open a course before loading an assessment pack.')
+    setBusy(true)
+    try {
+      const { data } = await api.get('/trainers/learning-portal/assessment-packs/python-unit-converter-v1')
+      const pack = data.pack
+      const scriptTests = pack.checks.map(item => ({ title: item.title, points: item.points }))
+      setAssessmentTitle(pack.title || 'Python Unit Converter')
+      setAssessmentInstructions('Use Python 3. Submit converter.py. Follow the input/output contract in the question.')
+      setQuestion({ ...blankQuestion, kind: 'coding', prompt: pack.prompt,
+        points: pack.maximum_score, coding_spec: { language: pack.language, entrypoint: pack.entrypoint,
+          grading_mode: pack.grading_mode, grader_script: data.grader_script, script_tests,
+          test_cases: blankQuestion.coding_spec.test_cases } })
+      toast.success('Python unit-converter assessment pack loaded. Review the contract and checks, then add the question.')
+    } catch (error) { toast.error(errorText(error)) } finally { setBusy(false) }
+  }
+  const createAssessment = async event => {
     event.preventDefault()
-    const body = new FormData()
-    body.append('profile_name', form.profile_name)
-    body.append('experience_years', form.experience_years)
-    body.append('linkedin_url', form.linkedin_url)
-    body.append('domains_json', JSON.stringify(split(form.domains.join(','))))
-    body.append('skills_json', JSON.stringify(form.skills.filter(item => item.name.trim()).map(item => ({ name: item.name.trim(), subskills: split(item.subskills) }))))
-    body.append('certifications_json', JSON.stringify(split(form.certifications.join(','))))
-    body.append('summary', form.summary)
-    body.append('availability', form.availability)
-    body.append('timezone', form.timezone)
-    body.append('preferred_delivery_modes_json', JSON.stringify(form.preferred_delivery_modes))
-    body.append('expected_day_rate', form.expected_day_rate)
-    if (resume) body.append('file', resume)
-    setSaving(true)
+    if (!questionList.length) return toast.error('Add at least one question.')
+    setBusy(true)
+    try { await api.post(`/trainers/learning-portal/courses/${course.course_id}/assessments`, { title: assessmentTitle, instructions: assessmentInstructions, profile_id: assessmentProfile || null, questions: questionList, status: 'published' }); toast.success('Assessment published.'); setAssessmentTitle(''); setAssessmentInstructions(''); setAssessmentProfile(''); setQuestionList([]); await loadCourseData(course.course_id); setView('assessments') }
+    catch (error) { toast.error(errorText(error)) } finally { setBusy(false) }
+  }
+  const recordAttempt = async event => {
+    event.preventDefault(); setBusy(true)
+    try { await api.post(`/trainers/learning-portal/courses/${course.course_id}/attempts`, { assessment_id: attemptAssessmentId, learner_id: attemptLearnerId, responses: answers }); toast.success('Assessment attempt recorded.'); setAnswers({}); await loadCourseData(course.course_id); setView('results') }
+    catch (error) { toast.error(errorText(error)) } finally { setBusy(false) }
+  }
+  const gradeAttempt = async attempt => {
+    const manualAnswers = (attempt.answers || []).filter(answer => answer.auto_correct === null || answer.auto_correct === undefined)
     try {
-      const { data } = await api.post('/trainers/portal/profile', body)
-      setStatus(data.profile.status)
-      setReviewNote(data.profile.review_note || '')
-      setResumeName(data.profile.resume_filename)
-      setResume(null)
-      toast.success('Profile saved. TrainerSync will review it shortly.')
-    } catch (error) { toast.error(error.message) }
-    finally { setSaving(false) }
+      await api.patch(`/trainers/learning-portal/submissions/${attempt.submission_id}/grade`, { answers: manualAnswers.map(answer => ({ question_id: answer.question_id, points_awarded: gradeDraft[`${attempt.submission_id}:${answer.question_id}`]?.points ?? 0, feedback: gradeDraft[`${attempt.submission_id}:${answer.question_id}`]?.feedback ?? '' })) })
+      toast.success('Attempt graded.'); await loadCourseData(course.course_id)
+    } catch (error) { toast.error(errorText(error)) }
+  }
+  const downloadAttemptFile = async attempt => {
+    try {
+      const { data } = await api.get(`/trainers/learning-portal/submissions/${encodeURIComponent(attempt.submission_id)}/file`, { responseType: 'blob' })
+      const url = URL.createObjectURL(data); const link = document.createElement('a'); link.href = url
+      link.download = attempt.uploaded_file_name || 'assessment-submission'; link.click(); URL.revokeObjectURL(url)
+    } catch (error) { toast.error(errorText(error)) }
+  }
+  const downloadCourseDocument = async item => {
+    try {
+      const { data } = await api.get(`/trainers/learning-portal/documents/${encodeURIComponent(item.document_id)}/file`, { responseType: 'blob' })
+      const url = URL.createObjectURL(data); const link = document.createElement('a'); link.href = url
+      link.download = item.filename; link.click(); URL.revokeObjectURL(url)
+    } catch (error) { toast.error(errorText(error)) }
+  }
+  const uploadCourseDocument = async event => {
+    event.preventDefault()
+    if (!courseDocument.file) return toast.error('Choose a study material or course record to upload.')
+    const body = new FormData()
+    body.append('category', courseDocument.category)
+    body.append('title', courseDocument.title)
+    body.append('learner_id', courseDocument.learner_id)
+    body.append('assessment_id', courseDocument.assessment_id)
+    body.append('file', courseDocument.file)
+    setBusy(true)
+    try {
+      await api.post(`/trainers/learning-portal/courses/${encodeURIComponent(course.course_id)}/documents`, body, { timeout: 120000 })
+      toast.success('Course file uploaded. The LMS team and client can access the course record.')
+      setCourseDocument(blankCourseDocument)
+      event.target.reset()
+      await loadCourseData(course.course_id)
+    } catch (error) { toast.error(errorText(error)) }
+    finally { setBusy(false) }
+  }
+  const loadSubmissionContent = async attempt => {
+    if (submissionContent[attempt.submission_id] !== undefined) return
+    try {
+      const { data } = await api.get(`/trainers/learning-portal/submissions/${encodeURIComponent(attempt.submission_id)}/content`)
+      setSubmissionContent(current => ({ ...current, [attempt.submission_id]: data.text || '' }))
+    } catch (error) { toast.error(errorText(error)) }
+  }
+  const exportReport = () => {
+    const escape = value => `"${String(value ?? '').replaceAll('"', '""')}"`
+    const rows = [['Learner', 'Email', 'Assessment', 'Attempt', 'Score', 'Maximum score', 'Grading status', 'Submitted at', 'Responses']]
+    attempts.forEach(item => rows.push([item.learner_name, item.learner_email,
+      assessments.find(assessment => assessment.assessment_id === item.assessment_id)?.title || item.assessment_id,
+      item.attempt_number, item.score, item.max_score, item.grading_status, dateLabel(item.submitted_at),
+      (item.answers || []).map((answer, index) => `Q${index + 1}: ${answer.answer} (${answer.points_awarded ?? 'pending'} points)`).join(' | ')]))
+    const csv = rows.map(row => row.map(escape).join(',')).join('\r\n')
+    const url = URL.createObjectURL(new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8' }))
+    const link = document.createElement('a'); link.href = url; link.download = `${course.title.replaceAll(/[^a-z0-9]+/gi, '-')}-assessment-results.csv`; link.click(); URL.revokeObjectURL(url)
   }
 
-  return <main className="min-h-screen bg-[#F7F8FA] text-slate-900 lg:pl-64">
-    <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col border-r border-slate-200 bg-white px-5 py-6 lg:flex">
+  return <main className="min-h-screen bg-[#F5F9FF] text-slate-900">
+    <header className="sticky top-0 z-20 flex items-center justify-between border-b border-blue-100 bg-white/95 px-5 py-3 shadow-sm backdrop-blur sm:px-8">
       <BrandMark size="md" />
-      <p className="mt-8 px-3 text-[11px] font-bold uppercase tracking-[.16em] text-slate-400">Trainer workspace</p>
-      <nav aria-label="Trainer portal sidebar" className="mt-3 space-y-1">
-        <a href="#portal-home" className="flex items-center gap-3 rounded-xl bg-blue-50 px-3 py-2.5 text-sm font-semibold text-blue-700"><Home size={17} /> Home</a>
-        <a href="#trainer-profile" className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-50 hover:text-blue-700"><FileText size={17} /> My profile</a>
-        <a href="#trainer-opportunities" className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-50 hover:text-blue-700"><BriefcaseBusiness size={17} /> Opportunities</a>
-      </nav>
-      <div className="mt-auto"><button onClick={onLogout} className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-50"><LogOut size={17} /> Sign out</button></div>
-    </aside>
-    <header className="sticky top-0 z-20 flex items-center justify-between border-b border-[#E5E8EE] bg-white/95 px-5 py-4 shadow-sm backdrop-blur-xl sm:px-10">
-      <BrandMark size="md" />
-      <div className="flex items-center gap-2 sm:gap-4"><nav aria-label="Trainer navigation" className="flex items-center gap-1 rounded-xl bg-slate-100 p-1 text-sm font-semibold"><Link to="/home" className="rounded-lg px-3 py-2 text-slate-600 hover:bg-white hover:text-blue-700">Home</Link><Link to="/trainer-portal" aria-current="page" className="rounded-lg bg-white px-3 py-2 text-blue-700 shadow-sm">My portal</Link></nav><button onClick={onLogout} className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-600 transition hover:border-slate-300 hover:bg-slate-50"><LogOut size={16} /> <span className="hidden sm:inline">Sign out</span></button></div>
+      <div className="flex items-center gap-3"><span className="hidden text-sm font-semibold text-slate-600 sm:block">Trainer workspace · {displayName}</span><button onClick={onLogout} className="inline-flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-50"><LogOut size={16} /> Sign out</button></div>
     </header>
-    <div className="mx-auto max-w-6xl px-4 py-6 sm:px-8 sm:py-9">
-      <section id="portal-home" className="mb-8 scroll-mt-24 grid overflow-hidden rounded-[28px] border border-[#E5E8EE] bg-white shadow-[0_22px_60px_-40px_rgba(15,23,42,.35)] lg:grid-cols-[1.05fr_.95fr]">
-        <div className="relative min-h-[330px] overflow-hidden bg-gradient-to-br from-[#F8FBFF] via-[#EAF3FF] to-white sm:min-h-[440px]">
-          <img src="/images/office-girl.png" alt="Professional trainer using a laptop" className="absolute inset-0 h-full w-full object-contain object-center" />
-          <div className="absolute inset-0 bg-gradient-to-r from-white/55 via-white/5 to-blue-50/50" />
-          <div className="absolute bottom-5 left-5 right-5 grid gap-2 sm:bottom-7 sm:left-7 sm:right-7">
-            <div className="flex w-[88%] items-center gap-3 rounded-2xl border border-white/70 bg-white/90 p-3 shadow-lg backdrop-blur sm:p-3.5"><span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-sm font-bold text-blue-700">{(firstName[0] || 'T').toUpperCase()}</span><span className="min-w-0 flex-1"><span className="block text-xs font-extrabold text-slate-900">Trainer profile</span><span className="mt-0.5 block truncate text-[11px] font-semibold text-slate-600">{form.profile_name || firstName}</span></span><span className="rounded-full bg-blue-50 px-2.5 py-1 text-[10px] font-bold text-blue-700">{profileProgress}/5</span></div>
-            <div className="ml-auto flex w-[82%] items-center gap-3 rounded-2xl border border-white/70 bg-white/90 p-3 shadow-lg backdrop-blur sm:p-3.5"><span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-xs font-bold text-emerald-700">CV</span><span className="min-w-0 flex-1"><span className="block text-xs font-extrabold text-slate-900">Resume and expertise</span><span className="mt-0.5 block truncate text-[11px] font-semibold text-slate-600">{resumeName || (resume ? resume.name : 'Add your CV to complete your profile')}</span></span><span className={`rounded-full px-2.5 py-1 text-[10px] font-bold ${resumeName || resume ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}>{resumeName || resume ? 'Ready' : 'Add CV'}</span></div>
-          </div>
+    <div className="mx-auto max-w-7xl px-4 py-7 sm:px-8 sm:py-10">
+      {!course ? <>
+        <div className="flex flex-wrap items-end justify-between gap-4"><div><p className="text-xs font-bold uppercase tracking-[.18em] text-blue-700">Training delivery</p><h1 className="mt-2 text-3xl font-bold tracking-tight text-slate-950 sm:text-4xl">Your courses</h1><p className="mt-2 max-w-2xl text-slate-600">Organize course material, learner rosters, assessments and results in one workspace.</p></div><button onClick={() => setShowCourseForm(value => !value)} className="inline-flex items-center gap-2 rounded-xl bg-blue-700 px-4 py-3 text-sm font-bold text-white shadow-sm hover:bg-blue-800"><Plus size={17} /> Create course</button></div>
+        {showCourseForm && <form onSubmit={createCourse} className="mt-6 grid gap-3 rounded-2xl border border-blue-100 bg-white p-5 shadow-sm sm:grid-cols-2"><h2 className="text-lg font-bold sm:col-span-2">New course</h2><select required value={courseForm.requirement_id} onChange={e => { const request = requirements.find(item => item.requirement_id === e.target.value); setCourseForm({ ...courseForm, requirement_id: e.target.value, domain: courseForm.domain || request?.domain || '' }) }} className="rounded-xl border border-slate-300 p-3 sm:col-span-2"><option value="">Link to client requirement</option>{requirements.map(item => <option key={item.requirement_id} value={item.requirement_id}>{item.client_company || item.client_name || item.client_email} · {item.domain || item.title} · {item.requirement_id}</option>)}</select><input required maxLength="180" placeholder="Course title" value={courseForm.title} onChange={e => setCourseForm({ ...courseForm, title: e.target.value })} className="rounded-xl border border-slate-300 p-3" /><input placeholder="Domain (e.g. DevOps)" value={courseForm.domain} onChange={e => setCourseForm({ ...courseForm, domain: e.target.value })} className="rounded-xl border border-slate-300 p-3" /><input type="date" aria-label="Start date" value={courseForm.start_date} onChange={e => setCourseForm({ ...courseForm, start_date: e.target.value })} className="rounded-xl border border-slate-300 p-3" /><input type="date" aria-label="End date" value={courseForm.end_date} onChange={e => setCourseForm({ ...courseForm, end_date: e.target.value })} className="rounded-xl border border-slate-300 p-3" /><textarea placeholder="Course overview" rows="2" value={courseForm.description} onChange={e => setCourseForm({ ...courseForm, description: e.target.value })} className="rounded-xl border border-slate-300 p-3 sm:col-span-2" /><div className="rounded-xl border border-blue-100 bg-blue-50/40 p-4 sm:col-span-2"><p className="mb-2 text-sm font-bold">First study material module (optional)</p><div className="grid gap-2"><input placeholder="Module title" value={moduleForm.title} onChange={e => setModuleForm({ ...moduleForm, title: e.target.value })} className="rounded-lg border border-slate-300 bg-white p-3" /><textarea placeholder="Lesson notes / learning content" rows="3" value={moduleForm.content} onChange={e => setModuleForm({ ...moduleForm, content: e.target.value })} className="rounded-lg border border-slate-300 bg-white p-3" /><textarea placeholder={'Materials, one per line: PDF notes | https://...'} rows="2" value={moduleForm.materials} onChange={e => setModuleForm({ ...moduleForm, materials: e.target.value })} className="rounded-lg border border-slate-300 bg-white p-3" /></div></div><div className="flex justify-end gap-2 sm:col-span-2"><button type="button" onClick={() => setShowCourseForm(false)} className="rounded-xl px-4 py-2 font-semibold text-slate-600">Cancel</button><button disabled={busy || !requirements.length} className="rounded-xl bg-blue-700 px-5 py-2.5 font-bold text-white disabled:opacity-50">{busy ? 'Saving…' : 'Create course'}</button></div></form>}
+        <div className="mt-7 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{loading ? <p className="text-slate-500">Loading courses…</p> : courses.length ? courses.map(item => <button key={item.course_id} onClick={() => openCourse(item)} className="rounded-2xl border border-blue-100 bg-white p-5 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-blue-300 hover:shadow-md"><div className="flex items-start justify-between gap-3"><span className="rounded-xl bg-blue-50 p-2.5 text-blue-700"><BookOpen size={20} /></span><span className={`rounded-full px-3 py-1 text-xs font-bold ${item.status === 'active' ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>{item.status}</span></div><h2 className="mt-4 text-lg font-bold text-slate-950">{item.title}</h2><p className="mt-1 text-sm text-slate-500">{item.domain || 'Training course'}{item.start_date ? ` · ${item.start_date}` : ''}</p><p className="mt-4 line-clamp-2 min-h-10 text-sm text-slate-600">{item.description || 'Add course description and study materials.'}</p><div className="mt-4 flex gap-4 border-t border-slate-100 pt-4 text-xs font-semibold text-slate-500"><span className="inline-flex items-center gap-1"><Users size={14} />{item.learner_count} learners</span><span className="inline-flex items-center gap-1"><ClipboardList size={14} />{item.assessment_count} assessments</span></div></button>) : <div className="rounded-2xl border border-dashed border-blue-200 bg-white p-10 text-center sm:col-span-2 xl:col-span-3"><BookOpen size={32} className="mx-auto text-blue-500" /><h2 className="mt-3 text-lg font-bold">No courses yet</h2><p className="mt-1 text-sm text-slate-500">Create a course to add study materials, enroll learners and prepare assessments.</p></div>}</div>
+      </> : <>
+        <button onClick={() => setCourse(null)} className="mb-5 inline-flex items-center gap-2 text-sm font-semibold text-blue-700 hover:text-blue-900"><ArrowLeft size={16} /> All courses</button>
+        <div className="rounded-3xl border border-blue-100 bg-white p-5 shadow-sm sm:p-7"><div className="flex flex-wrap items-start justify-between gap-4"><div><p className="text-xs font-bold uppercase tracking-[.16em] text-blue-700">{course.domain || 'Course workspace'} · {course.status}</p><h1 className="mt-2 text-3xl font-bold tracking-tight">{course.title}</h1><p className="mt-2 max-w-3xl text-sm leading-6 text-slate-600">{course.description || 'Use this course space to manage lessons and learner progress.'}</p><p className="mt-3 text-xs font-medium text-slate-500">{course.start_date || 'Start date not set'}{course.end_date ? ` — ${course.end_date}` : ''}</p></div><button onClick={() => loadCourseData(course.course_id)} className="inline-flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-600"><RefreshCw size={15} /> Refresh</button></div>
+          <div className="mt-6 grid gap-3 sm:grid-cols-3"><Stat label="Learners" value={learners.length} icon={Users} /><Stat label="Assessments" value={assessments.length} icon={ClipboardList} /><Stat label="Recorded attempts" value={attempts.length} icon={BarChart3} /></div>
         </div>
-        <div className="flex flex-col justify-center p-6 sm:p-9 lg:p-10">
-          <p className="text-xs font-bold uppercase tracking-[.18em] text-blue-700">Your trainer workspace</p>
-          <h1 className="mt-3 max-w-2xl text-3xl font-bold leading-tight tracking-[-.035em] text-slate-950 sm:text-4xl">Welcome{firstName !== 'Trainer' ? `, ${firstName}` : ''}.<br />Your next opportunity starts here.</h1>
-          <p className="mt-4 max-w-xl text-sm leading-6 text-slate-600 sm:text-base">Share your experience, CV, and LinkedIn profile. TrainerSync reviews your profile and contacts you when a relevant opportunity comes up.</p>
-          <div className="mt-6 flex flex-wrap items-center gap-3"><a href="#trainer-profile" className="inline-flex items-center gap-2 rounded-xl bg-blue-700 px-4 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-blue-800">Complete your profile <ArrowDown size={16} /></a>{membership?.active && <a href="#trainer-opportunities" className="inline-flex items-center gap-2 rounded-xl border border-slate-200 px-4 py-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-50">Explore opportunities <ArrowUpRight size={16} /></a>}</div>
-          <div className="mt-7 grid gap-3 sm:grid-cols-2">
-            <div className="rounded-2xl bg-slate-50 p-4"><p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Profile status</p><p className="mt-1.5 font-bold text-slate-900">{status === 'approved' ? 'Approved' : status === 'needs_information' ? 'Needs information' : status === 'rejected' ? 'Not approved' : status === 'pending_review' ? 'In review' : 'Getting started'}</p></div>
-            <div className="rounded-2xl bg-slate-50 p-4"><div className="flex items-center justify-between gap-3"><p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Profile checklist</p><span className="text-xs font-bold text-blue-700">{profileProgress}/5</span></div><div className="mt-3 h-1.5 overflow-hidden rounded-full bg-slate-200"><div className="h-full rounded-full bg-blue-700 transition-all" style={{ width: `${profileProgress * 20}%` }} /></div></div>
-            {membership?.active && <div className="rounded-2xl bg-blue-50 p-4 sm:col-span-2"><p className="text-xs font-semibold uppercase tracking-wide text-blue-700">Matching openings</p><p className="mt-1.5 font-bold text-slate-900">{opportunitiesLoading ? 'Loading opportunities...' : `${opportunities.length} opportunities in your areas`}</p></div>}
-          </div>
-        </div>
-      </section>
-      {status !== 'incomplete' && <section aria-label="Trainer application tracking" className="mb-6 rounded-2xl border border-blue-100 bg-white p-5 shadow-sm sm:p-6">
-        <div role="status" className="flex items-start gap-3 rounded-xl border border-green-200 bg-green-50 p-4 text-sm text-green-950">
-          <ShieldCheck size={19} className="mt-0.5 shrink-0 text-green-700" />
-              <div><p className="font-semibold">{status === 'approved' ? 'Your trainer application is approved.' : status === 'needs_information' ? 'TrainerSync needs more information.' : status === 'rejected' ? 'Your application was not approved.' : 'Thank you — your profile and CV have been submitted.'}</p><p className="mt-1">{status === 'approved' ? 'Your approved profile is in the trainer network.' : status === 'needs_information' ? 'Please update your profile using the team note below, then save it again.' : status === 'rejected' ? 'Your application status and the review note are shown below.' : 'Your details are saved for review. You can update your profile while the team reviews it.'}</p>{reviewNote && <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950"><strong>TrainerSync team note:</strong> {reviewNote}</p>}</div>
-        </div>
-        <ol className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-3" aria-label="Application stages">
-          {TRAINER_APPLICATION_STAGES.map((label, index) => {
-            const activeIndex = status === 'approved' ? 2 : 1
-            const complete = index < activeIndex
-            const current = index === activeIndex
-            return <li key={label} className={`flex items-center gap-3 rounded-xl border p-3 text-sm ${current ? 'border-blue-300 bg-blue-50 text-blue-900' : complete ? 'border-green-200 bg-green-50 text-green-900' : 'border-slate-200 bg-slate-50 text-slate-500'}`}>
-              <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold ${complete ? 'bg-green-600 text-white' : current ? 'bg-blue-700 text-white' : 'bg-slate-200 text-slate-600'}`}>{complete ? '✓' : index + 1}</span>
-              <span className={current ? 'font-semibold' : ''}>{label}</span>
-            </li>
-          })}
-        </ol>
-      </section>}
-      <section className="mb-7 rounded-2xl border border-blue-100 bg-white p-5 shadow-sm sm:p-6" aria-labelledby="trainer-plan-title">
-        {membershipLoading ? <p className="text-sm text-slate-500">Checking trainer membership…</p> : membership?.active ? <div className="flex flex-wrap items-center justify-between gap-4"><div><p className="text-xs font-bold uppercase tracking-wide text-blue-700">Trainer Priority</p><h2 id="trainer-plan-title" className="mt-1 text-xl font-bold">Membership active</h2><p className="mt-1 max-w-2xl text-sm text-slate-600">Your profile is prioritized among suitable matches for partner companies and for the team’s review. Client selection still depends on the requirement.</p></div><span className="rounded-full bg-green-50 px-3 py-1.5 text-sm font-semibold text-green-700">₹99 paid once</span></div> : <div className="flex flex-wrap items-center justify-between gap-4"><div><p className="text-xs font-bold uppercase tracking-wide text-blue-700">Free trainer account</p><h2 id="trainer-plan-title" className="mt-1 text-xl font-bold">Upload your CV and LinkedIn profile</h2><p className="mt-1 max-w-2xl text-sm text-slate-600">Your profile is saved for TrainerSync review. A one-time ₹99 membership adds priority in suitable client matches and opens partner opportunities.</p></div><button type="button" disabled={membershipBusy || !membership?.checkout_enabled} onClick={subscribe} className="rounded-xl bg-blue-700 px-5 py-3 text-sm font-bold text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50">{membershipBusy ? 'Opening secure checkout…' : membership?.checkout_enabled ? 'Get priority · ₹99 once' : 'Checkout unavailable'}</button></div>}
-      </section>
-      {loading ? <div id="trainer-profile" className="rounded-3xl border border-white bg-white/90 p-8 text-slate-500 shadow-xl shadow-slate-300/30">Loading your profileâ€¦</div> : <form id="trainer-profile" onSubmit={submit} className="space-y-7 rounded-[28px] border border-white bg-white/95 p-5 shadow-[0_20px_60px_-38px_rgba(27,42,77,.35)] sm:p-8">
-        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-5"><div><p className="text-xs font-bold uppercase tracking-[.15em] text-blue-700">Step 1 · Your profile</p><h2 className="mt-1 text-2xl font-bold tracking-tight">Make your expertise stand out</h2><p className="mt-1 text-sm text-slate-500">A complete profile helps us match you to the right training assignments.</p></div><span className="inline-flex items-center gap-1.5 rounded-full bg-blue-50 px-3 py-1.5 text-xs font-bold text-blue-800"><ShieldCheck size={14} /> Private to TrainerSync</span></div>
-        <section className="grid gap-5 rounded-2xl bg-slate-50/80 p-4 sm:grid-cols-2 sm:p-5">
-          <label className="block text-sm font-semibold">Profile name<input required maxLength="120" value={form.profile_name} onChange={e => update('profile_name', e.target.value)} placeholder="Your professional name" className="mt-2 w-full rounded-xl border border-slate-300 p-3 font-normal" /></label>
-          <label className="block text-sm font-semibold">Years of experience<input required type="number" min="0" max="70" step="0.5" value={form.experience_years} onChange={e => update('experience_years', e.target.value)} placeholder="e.g. 8" className="mt-2 w-full rounded-xl border border-slate-300 p-3 font-normal" /></label>
-        </section>
-        <section className="rounded-2xl border border-slate-100 p-4 sm:p-5">
-          <h2 className="mb-3 flex items-center gap-2 font-semibold"><BriefcaseBusiness size={18} className="text-blue-700" /> Training domains</h2>
-          <div className="space-y-2">{form.domains.map((value, index) => <div key={index} className="flex gap-2"><input required value={value} onChange={e => update('domains', form.domains.map((item, i) => i === index ? e.target.value : item))} placeholder="e.g. Cloud computing" className="w-full rounded-xl border border-slate-300 p-3" />{form.domains.length > 1 && <button type="button" aria-label="Remove domain" onClick={() => update('domains', form.domains.filter((_, i) => i !== index))} className="rounded-lg px-3 text-slate-500 hover:bg-slate-100"><Trash2 size={17} /></button>}</div>)}</div>
-          <button type="button" onClick={() => update('domains', [...form.domains, ''])} className="mt-2 inline-flex items-center gap-1 text-sm font-medium text-blue-700"><Plus size={16} /> Add domain</button>
-        </section>
-        <section className="rounded-2xl border border-slate-100 p-4 sm:p-5">
-          <h2 className="mb-3 flex items-center gap-2 font-semibold"><UserRound size={18} className="text-blue-700" /> Skills and subskills</h2>
-          <div className="space-y-3">{form.skills.map((skill, index) => <div key={index} className="grid gap-2 rounded-xl bg-slate-50 p-3 sm:grid-cols-[1fr_1.5fr_auto]"><input required value={skill.name} onChange={e => update('skills', form.skills.map((item, i) => i === index ? { ...item, name: e.target.value } : item))} placeholder="Skill (e.g. AWS)" className="rounded-lg border border-slate-300 bg-white p-3" /><input value={skill.subskills} onChange={e => update('skills', form.skills.map((item, i) => i === index ? { ...item, subskills: e.target.value } : item))} placeholder="Subskills, separated by commas" className="rounded-lg border border-slate-300 bg-white p-3" />{form.skills.length > 1 && <button type="button" aria-label="Remove skill" onClick={() => update('skills', form.skills.filter((_, i) => i !== index))} className="px-2 text-slate-500"><Trash2 size={17} /></button>}</div>)}</div>
-          <button type="button" onClick={() => update('skills', [...form.skills, emptySkill()])} className="mt-2 inline-flex items-center gap-1 text-sm font-medium text-blue-700"><Plus size={16} /> Add skill</button>
-        </section>
-        <section className="rounded-2xl border border-slate-100 p-4 sm:p-5">
-          <h2 className="mb-3 flex items-center gap-2 font-semibold"><Award size={18} className="text-blue-700" /> Certifications <span className="font-normal text-slate-500">(optional)</span></h2>
-          <div className="space-y-2">{form.certifications.map((value, index) => <div key={index} className="flex gap-2"><input value={value} onChange={e => update('certifications', form.certifications.map((item, i) => i === index ? e.target.value : item))} placeholder="Certification name" className="w-full rounded-xl border border-slate-300 p-3" />{form.certifications.length > 1 && <button type="button" aria-label="Remove certification" onClick={() => update('certifications', form.certifications.filter((_, i) => i !== index))} className="px-2 text-slate-500"><Trash2 size={17} /></button>}</div>)}</div>
-          <button type="button" onClick={() => update('certifications', [...form.certifications, ''])} className="mt-2 inline-flex items-center gap-1 text-sm font-medium text-blue-700"><Plus size={16} /> Add certification</button>
-        </section>
-        <label className="block rounded-2xl border border-slate-100 p-4 text-sm font-semibold sm:p-5"><span className="mb-2 flex items-center gap-2"><Linkedin size={18} className="text-blue-700" /> LinkedIn profile URL <span className="font-normal text-slate-500">(optional)</span></span><input type="url" value={form.linkedin_url} onChange={e => update('linkedin_url', e.target.value)} placeholder="https://www.linkedin.com/in/your-profile" className="w-full rounded-xl border border-slate-300 p-3 font-normal transition focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10" /></label>
-        <label className="block rounded-2xl border border-slate-100 p-4 text-sm font-semibold sm:p-5">Professional summary <span className="font-normal text-slate-500">(optional)</span><textarea rows="3" maxLength="2000" value={form.summary} onChange={e => update('summary', e.target.value)} placeholder="Briefly describe your training experience" className="mt-2 w-full rounded-xl border border-slate-300 p-3 font-normal transition focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10" /></label>
-        <section className="grid gap-4 rounded-2xl border border-slate-100 p-4 sm:grid-cols-2 sm:p-5">
-          <label className="text-sm font-semibold">Availability <span className="font-normal text-slate-500">(optional)</span><input maxLength="500" value={form.availability} onChange={e => update('availability', e.target.value)} placeholder="e.g. Weekdays after 6 PM; available from January" className="mt-2 w-full rounded-xl border border-slate-300 p-3 font-normal" /></label>
-          <label className="text-sm font-semibold">Timezone<input maxLength="80" value={form.timezone} onChange={e => update('timezone', e.target.value)} placeholder="e.g. Asia/Kolkata" className="mt-2 w-full rounded-xl border border-slate-300 p-3 font-normal" /></label>
-          <label className="text-sm font-semibold">Preferred delivery modes<input value={form.preferred_delivery_modes.join(', ')} onChange={e => update('preferred_delivery_modes', split(e.target.value))} placeholder="Online, on-site, hybrid" className="mt-2 w-full rounded-xl border border-slate-300 p-3 font-normal" /></label>
-          <label className="text-sm font-semibold">Expected day rate (INR)<input type="number" min="0" max="10000000" step="100" value={form.expected_day_rate} onChange={e => update('expected_day_rate', e.target.value)} placeholder="Optional" className="mt-2 w-full rounded-xl border border-slate-300 p-3 font-normal" /></label>
-        </section>
-        <label className="block rounded-2xl border border-dashed border-blue-200 bg-blue-50/40 p-4 text-sm font-semibold sm:p-5">Resume / profile document<input type="file" required={!resumeName} accept=".pdf,.doc,.docx" onChange={e => setResume(e.target.files?.[0] || null)} className="mt-2 block w-full rounded-xl border border-dashed border-slate-300 bg-white p-4 font-normal" /><span className="mt-1 inline-flex items-center gap-1 text-xs font-normal text-slate-500"><UploadCloud size={14} /> PDF or DOCX, up to 10 MB {resumeName && `• Current: ${resumeName}`}</span></label>
-        <button disabled={saving} className="w-full rounded-xl bg-gradient-to-r from-blue-700 to-indigo-700 px-5 py-3.5 font-bold text-white shadow-lg shadow-blue-900/15 transition hover:-translate-y-0.5 hover:from-blue-800 hover:to-indigo-800 disabled:translate-y-0 disabled:opacity-60">{saving ? 'Saving profile…' : 'Save trainer profile'}</button>
-      </form>}
-      {membership?.active && <section id="trainer-opportunities" className="mt-10 scroll-mt-24" aria-labelledby="opportunities-heading">
-        <div className="mb-4">
-          <p className="text-xs font-bold uppercase tracking-[.15em] text-blue-700">Step 2 · Your next move</p>
-          <h2 id="opportunities-heading" className="mt-1 text-3xl font-bold tracking-tight">Training opportunities</h2>
-          <p className="mt-1 text-sm text-slate-600">Openings shared by TrainerSync partner companies that match your profile.</p>
-        </div>
-        {opportunitiesLoading ? <p className="rounded-xl bg-white p-5 text-sm text-slate-500">Loading opportunities…</p> : opportunities.length === 0 ? (
-          <div className="rounded-2xl border border-slate-200 bg-white p-6 text-sm text-slate-600 shadow-sm">No matching active opportunities yet. Keep your domains and skills up to date; new partner openings will appear here.</div>
-        ) : <div className="grid gap-4">{opportunities.map(item => <article key={item.opportunity_id} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div><p className="text-sm font-semibold text-blue-700">{item.company_name}</p><h3 className="mt-1 text-lg font-bold">{item.title}</h3><p className="mt-1 text-sm text-slate-600">{item.domain}{item.delivery_mode ? ` · ${item.delivery_mode}` : ''}</p></div>
-            <button type="button" disabled={item.interest_submitted || interestBusy === item.opportunity_id} onClick={() => expressInterest(item)} className="rounded-xl bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:bg-slate-300">{item.interest_submitted ? 'Interest sent' : interestBusy === item.opportunity_id ? 'Sending…' : "I'm interested"}</button>
-          </div>
-          {item.description && <p className="mt-3 whitespace-pre-wrap text-sm text-slate-700">{item.description}</p>}
-          <div className="mt-3 flex flex-wrap gap-x-5 gap-y-2 text-xs text-slate-500">
-            {item.location && <span className="inline-flex items-center gap-1"><MapPin size={14} />{item.location}</span>}
-            {item.start_date && <span className="inline-flex items-center gap-1"><CalendarDays size={14} />Starts {item.start_date}</span>}
-            {item.duration && <span>{item.duration}</span>}
-          </div>
-          {item.required_skills?.length > 0 && <p className="mt-3 text-xs text-slate-600"><span className="font-semibold">Skills:</span> {item.required_skills.join(', ')}</p>}
-        </article>)}</div>}
-      </section>}
+        <nav className="mt-6 flex flex-wrap gap-2 rounded-2xl border border-blue-100 bg-white p-2 shadow-sm">{[['overview','Course material',BookOpen],['learners','Learners',Users],['assessments','Assessments',ClipboardList],['results','Results & grading',BarChart3],['documents','Materials & records',FileText]].map(([key,label,Icon]) => <button key={key} onClick={() => setView(key)} className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold ${view === key ? 'bg-blue-700 text-white' : 'text-slate-600 hover:bg-blue-50 hover:text-blue-800'}`}><Icon size={16} />{label}</button>)}</nav>
+        {detailLoading ? <p className="mt-6 rounded-2xl bg-white p-6 text-slate-500">Loading course records…</p> : <div className="mt-5">
+          {view === 'overview' && <div className="space-y-4">{course.modules?.map((module,index) => <article key={module.module_id || index} className="rounded-2xl border border-blue-100 bg-white p-5 shadow-sm"><p className="text-xs font-bold uppercase tracking-wide text-blue-700">Module {index + 1}</p><h2 className="mt-1 text-xl font-bold">{module.title}</h2>{module.content && <p className="mt-3 whitespace-pre-wrap text-sm leading-6 text-slate-700">{module.content}</p>}{(module.materials || []).length > 0 && <div className="mt-4 grid gap-2 sm:grid-cols-2">{module.materials.map(material => <a key={material.material_id} href={material.url || '#'} target="_blank" rel="noreferrer" className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 p-3 text-sm font-semibold text-blue-800 hover:bg-blue-50"><span className="inline-flex items-center gap-2"><FileText size={16} />{material.title}</span><ExternalLink size={14} /></a>)}</div>}</article>)}{!course.modules?.length && <div className="rounded-2xl border border-dashed border-blue-200 bg-white p-8 text-center"><BookOpen size={28} className="mx-auto text-blue-500" /><h2 className="mt-3 font-bold">No study materials added</h2><p className="mt-1 text-sm text-slate-500">Add a module with lesson notes and links to course material.</p></div>}<button onClick={() => setShowLessonForm(value => !value)} className="inline-flex items-center gap-2 rounded-xl bg-blue-700 px-4 py-3 text-sm font-bold text-white"><Plus size={16} /> Add study module</button>{showLessonForm && <form onSubmit={addLesson} className="grid gap-3 rounded-2xl border border-blue-100 bg-white p-5 shadow-sm"><h2 className="font-bold">New study module</h2><input required placeholder="Module title" value={lessonForm.title} onChange={e => setLessonForm({ ...lessonForm, title: e.target.value })} className="rounded-xl border border-slate-300 p-3" /><textarea rows="4" placeholder="Lesson notes / learning content" value={lessonForm.content} onChange={e => setLessonForm({ ...lessonForm, content: e.target.value })} className="rounded-xl border border-slate-300 p-3" /><textarea rows="3" placeholder={'Materials, one per line: PDF notes | https://...'} value={lessonForm.materials} onChange={e => setLessonForm({ ...lessonForm, materials: e.target.value })} className="rounded-xl border border-slate-300 p-3" /><button disabled={busy} className="rounded-xl bg-blue-700 px-4 py-3 font-bold text-white disabled:opacity-50">{busy ? 'Saving…' : 'Save module'}</button></form>}<p className="rounded-xl bg-blue-50 p-3 text-xs text-blue-900">Materials are currently added as secure external links. Direct file upload and learner self-service access are not enabled in this version.</p></div>}
+          {view === 'learners' && <section className="overflow-hidden rounded-2xl border border-blue-100 bg-white shadow-sm"><div className="border-b border-slate-100 p-5"><h2 className="font-bold">Course roster <span className="text-slate-400">({learners.length})</span></h2><p className="mt-1 text-sm text-slate-500">The LMS team manages student records and assessment uploads.</p></div>{learners.length ? <div className="divide-y divide-slate-100">{learners.map(item => <div key={item.learner_id} className="flex flex-wrap items-center justify-between gap-3 p-4"><div><p className="font-semibold">{item.name}</p><p className="text-sm text-slate-500">{item.email}</p></div><span className="rounded-full bg-blue-50 px-3 py-1 text-xs font-bold text-blue-700">{item.attempt_count} attempts</span></div>)}</div> : <p className="p-6 text-sm text-slate-500">No students have been added by the LMS team yet.</p>}</section>}
+          {view === 'assessments' && <div className="grid gap-5 lg:grid-cols-[1.05fr_.95fr]"><form onSubmit={createAssessment} className="space-y-4 rounded-2xl border border-blue-100 bg-white p-5 shadow-sm"><div><h2 className="font-bold">Create assessment</h2><p className="mt-1 text-sm text-slate-500">Multiple choice is auto-scored. Each coding question has separate deterministic checks; coding assessments support up to 5 tasks in one ZIP project. Keep coding and written questions in separate assessments. Written answers receive AI suggestions for trainer review.</p></div><input required placeholder="Assessment title" value={assessmentTitle} onChange={e => setAssessmentTitle(e.target.value)} className="w-full rounded-xl border border-slate-300 p-3" /><select value={assessmentProfile} onChange={e => setAssessmentProfile(e.target.value)} className="w-full rounded-xl border border-slate-300 bg-white p-3"><option value="">Standard assessment</option><option value="project-capstone-v1">Project capstone with live deployment verification</option></select>{assessmentProfile === "project-capstone-v1" && <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">Each learner gets an independent project attempt. Artifact rules and the configured public HTTPS application/acceptance checks run separately. Final grading remains pending until infrastructure, security, observability, recovery and reproducibility evidence is supplied by a trusted verifier; this deployment does not yet query a cloud provider for those facts. Add the task-specific live checks to the DevOps question.</p>}<textarea placeholder="Instructions for the learner" rows="2" value={assessmentInstructions} onChange={e => setAssessmentInstructions(e.target.value)} className="w-full rounded-xl border border-slate-300 p-3" /><button type="button" onClick={loadUnitConverterPack} disabled={busy} className="inline-flex items-center rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm font-bold text-blue-800 disabled:opacity-50">Load Python unit-converter pack</button><div className="rounded-xl bg-slate-50 p-4"><div className="flex items-center justify-between gap-3"><h3 className="font-semibold">Question builder</h3><select value={question.kind} onChange={e => setQuestion({ ...blankQuestion, kind: e.target.value })} className="rounded-lg border border-slate-300 bg-white p-2 text-sm"><option value="multiple_choice">Multiple choice</option><option value="short_answer">Written answer</option><option value="coding">Coding task</option></select></div><textarea placeholder="Question" rows="2" value={question.prompt} onChange={e => setQuestion({ ...question, prompt: e.target.value })} className="mt-3 w-full rounded-lg border border-slate-300 p-3" />{question.kind === 'multiple_choice' && <div className="mt-2 space-y-2">{question.options.map((option,index) => <div key={index} className="flex items-center gap-2"><input type="radio" name="correct-answer" checked={Number(question.correct_index) === index} onChange={() => setQuestion({ ...question, correct_index: index })} aria-label={`Option ${index + 1} is correct`} /><input placeholder={`Option ${index + 1}`} value={option} onChange={e => setQuestion({ ...question, options: question.options.map((value,i) => i === index ? e.target.value : value) })} className="min-w-0 flex-1 rounded-lg border border-slate-300 p-2.5" /></div>)}<button type="button" onClick={() => setQuestion({ ...question, options: [...question.options, ''] })} className="text-sm font-semibold text-blue-700">+ Add option</button></div>}{question.kind === 'coding' && <CodingChecksEditor question={question} setQuestion={setQuestion} onGenerate={question.coding_spec?.project_type === "devops_project" ? generateDevopsPlan : generateCodingPlan} generating={generatingPlan} capstoneEnabled={assessmentProfile === "project-capstone-v1"} />}{question.kind !== 'coding' && <><textarea placeholder="Grading rubric (what earns full/partial credit)" rows="2" value={question.rubric} onChange={e => setQuestion({ ...question, rubric: e.target.value })} className="mt-3 w-full rounded-lg border border-slate-300 p-3" /><textarea placeholder="Reference answer (optional; helps AI evaluate consistently)" rows="2" value={question.reference_answer} onChange={e => setQuestion({ ...question, reference_answer: e.target.value })} className="mt-2 w-full rounded-lg border border-slate-300 p-3" /><div className="mt-3 flex items-center gap-2"><label className="text-sm text-slate-600">Points</label><input type="number" min="1" max="1000" value={question.points} onChange={e => setQuestion({ ...question, points: e.target.value })} className="w-24 rounded-lg border border-slate-300 p-2" /></div></>}<div className="mt-3 flex items-center gap-2"><button type="button" onClick={addQuestion} disabled={generatingPlan} className="ml-auto rounded-lg border border-blue-200 bg-white px-3 py-2 text-sm font-bold text-blue-700 disabled:opacity-50">{generatingPlan ? 'Generating checks…' : 'Add question'}</button></div></div>{questionList.length > 0 && <ol className="space-y-2">{questionList.map((item,index) => <li key={index} className="rounded-lg border border-slate-100 p-3 text-sm"><b>{index + 1}. {item.prompt}</b><span className="ml-2 text-xs text-slate-500">{item.kind.replace('_',' ')} · {item.points} pts</span></li>)}</ol>}<button disabled={busy} className="w-full rounded-xl bg-blue-700 px-4 py-3 font-bold text-white disabled:opacity-50">{busy ? 'Publishing…' : 'Publish assessment'}</button></form><div className="space-y-3">{assessments.map(item => <article key={item.assessment_id} className="rounded-2xl border border-blue-100 bg-white p-5 shadow-sm"><div className="flex items-start justify-between gap-3"><div><h3 className="font-bold">{item.title}</h3><p className="mt-1 text-xs text-slate-500">{item.questions?.length || 0} questions · {item.max_score} points</p></div><span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-bold text-emerald-700">{item.status}</span></div><p className="mt-3 text-sm text-slate-600">{item.attempt_count} attempts recorded</p></article>)}{!assessments.length && <p className="rounded-2xl border border-dashed border-blue-200 bg-white p-7 text-sm text-slate-500">No assessments created yet.</p>}</div></div>}
+          {view === 'documents' && <div className="space-y-5"><form onSubmit={uploadCourseDocument} className="rounded-2xl border border-blue-100 bg-white p-5 shadow-sm"><div><h2 className="font-bold">Upload study material or course record</h2><p className="mt-1 text-sm text-slate-500">Add trainer-owned materials and records. Link student or assessment files when they belong to a specific learner or test.</p></div><div className="mt-4 grid gap-3 sm:grid-cols-2"><select aria-label="Course document category" value={courseDocument.category} onChange={event => setCourseDocument({ ...courseDocument, category: event.target.value })} className="rounded-xl border border-slate-300 p-3">{COURSE_DOCUMENT_CATEGORIES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select><input aria-label="Document title" maxLength="180" placeholder="Document title" value={courseDocument.title} onChange={event => setCourseDocument({ ...courseDocument, title: event.target.value })} className="rounded-xl border border-slate-300 p-3" /><select aria-label="Link document to a student" value={courseDocument.learner_id} onChange={event => setCourseDocument({ ...courseDocument, learner_id: event.target.value })} className="rounded-xl border border-slate-300 p-3"><option value="">Course-level file</option>{learners.map(item => <option key={item.learner_id} value={item.learner_id}>{item.name} · {item.email}</option>)}</select><select aria-label="Link document to an assessment" value={courseDocument.assessment_id} onChange={event => setCourseDocument({ ...courseDocument, assessment_id: event.target.value })} className="rounded-xl border border-slate-300 p-3"><option value="">No assessment linked</option>{assessments.map(item => <option key={item.assessment_id} value={item.assessment_id}>{item.title}</option>)}</select><input required type="file" accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.csv,.txt,.zip,.md" onChange={event => setCourseDocument({ ...courseDocument, file: event.target.files?.[0] || null })} className="rounded-xl border border-slate-300 p-3 text-sm sm:col-span-2" /></div><div className="mt-3 flex flex-wrap items-center justify-between gap-3"><span className="text-xs text-slate-500">PDF, Word, PowerPoint, Excel, CSV, TXT or ZIP · up to 20 MB</span><button disabled={busy} className="rounded-xl bg-blue-700 px-4 py-3 text-sm font-bold text-white disabled:opacity-50">{busy ? 'Uploading…' : 'Upload file'}</button></div></form><section className="overflow-hidden rounded-2xl border border-blue-100 bg-white shadow-sm"><div className="border-b border-slate-100 p-5"><h2 className="font-bold">Course study materials and records</h2><p className="mt-1 text-sm text-slate-500">Trainer and LMS team documents linked to this course.</p></div>{documents.length ? <div className="divide-y divide-slate-100">{documents.map(item => <article key={item.document_id} className="flex flex-wrap items-center justify-between gap-3 p-4"><div><p className="font-semibold">{item.title}</p><p className="mt-1 text-xs text-slate-500">{item.category.replaceAll('_',' ')} · {item.filename} · {Math.ceil(item.size_bytes / 1024)} KB</p></div><button onClick={() => downloadCourseDocument(item)} className="rounded-lg border border-blue-200 px-3 py-2 text-xs font-bold text-blue-800">Download file</button></article>)}</div> : <p className="p-6 text-sm text-slate-500">No study materials or course records have been uploaded yet.</p>}</section></div>}
+          {view === 'results' && <div className="space-y-5"><form onSubmit={recordAttempt} className="rounded-2xl border border-blue-100 bg-white p-5 shadow-sm"><h2 className="font-bold">Record learner attempt</h2><p className="mt-1 text-sm text-slate-500">Trainer-entered assessment responses. Multiple choice is scored automatically.</p><div className="mt-4 grid gap-3 sm:grid-cols-2"><select required value={attemptLearnerId} onChange={e => setAttemptLearnerId(e.target.value)} className="rounded-xl border border-slate-300 p-3"><option value="">Select learner</option>{learners.map(item => <option key={item.learner_id} value={item.learner_id}>{item.name}</option>)}</select><select required value={attemptAssessmentId} onChange={e => { setAttemptAssessmentId(e.target.value); setAnswers({}) }} className="rounded-xl border border-slate-300 p-3"><option value="">Select assessment</option>{assessments.map(item => <option key={item.assessment_id} value={item.assessment_id}>{item.title}</option>)}</select></div>{activeAssessment?.questions?.map((item,index) => <label key={item.question_id} className="mt-4 block rounded-xl bg-slate-50 p-4 text-sm font-semibold">{index + 1}. {item.prompt}<span className="ml-2 text-xs font-normal text-slate-500">{item.points} pts</span>{item.kind === 'multiple_choice' ? <select required value={answers[item.question_id] ?? ''} onChange={e => setAnswers({ ...answers, [item.question_id]: Number(e.target.value) })} className="mt-2 w-full rounded-lg border border-slate-300 bg-white p-3"><option value="">Choose response</option>{(item.options || []).map((option,i) => <option key={i} value={i}>{option}</option>)}</select> : <textarea required rows="2" value={answers[item.question_id] || ''} onChange={e => setAnswers({ ...answers, [item.question_id]: e.target.value })} className="mt-2 w-full rounded-lg border border-slate-300 bg-white p-3" />}</label>)}{activeAssessment && <button disabled={busy || !attemptLearnerId} className="mt-4 rounded-xl bg-blue-700 px-5 py-3 font-bold text-white disabled:opacity-50">{busy ? 'Recording…' : 'Record attempt'}</button>}</form>
+            {attemptStatuses.length > 0 && <div className="overflow-hidden rounded-2xl border border-blue-100 bg-white shadow-sm"><div className="border-b border-slate-100 p-5"><h2 className="font-bold">In-progress and non-submitted records</h2><p className="text-sm text-slate-500">Imported LMS states that do not represent a completed submission.</p></div><div className="overflow-x-auto"><table className="min-w-[900px] w-full text-left text-sm"><thead className="bg-slate-50 text-xs uppercase text-slate-500"><tr><th className="px-4 py-3">Student</th><th className="px-4 py-3">Assessment</th><th className="px-4 py-3">State</th><th className="px-4 py-3">Started</th><th className="px-4 py-3">Completed</th><th className="px-4 py-3">Time (sec)</th><th className="px-4 py-3">Images</th></tr></thead><tbody className="divide-y divide-slate-100">{attemptStatuses.map(item => <tr key={`${item.assessment_id}-${item.learner_id}`}><td className="px-4 py-3 font-semibold">{item.learner_name}<span className="block text-xs font-normal text-slate-500">{item.learner_email}</span></td><td className="px-4 py-3">{assessments.find(value => value.assessment_id === item.assessment_id)?.title || 'Assessment'}</td><td className="px-4 py-3">{item.source_state}</td><td className="px-4 py-3 text-xs">{dateLabel(item.started_at)}</td><td className="px-4 py-3 text-xs">{dateLabel(item.completed_at)}</td><td className="px-4 py-3">{item.time_taken_seconds ?? '—'}</td><td className="px-4 py-3">{item.images_captured ?? '—'}</td></tr>)}</tbody></table></div></div>}<div className="overflow-hidden rounded-2xl border border-blue-100 bg-white shadow-sm"><div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 p-5"><div><h2 className="font-bold">Assessment report</h2><p className="text-sm text-slate-500">Attempt history and grading status</p></div><div className="flex items-center gap-2"><span className="rounded-full bg-amber-50 px-3 py-1 text-xs font-bold text-amber-800">{attempts.filter(item => item.grading_status !== 'graded').length} needs grading</span><button type="button" disabled={!attempts.length} onClick={exportReport} className="rounded-lg border border-blue-200 px-3 py-2 text-xs font-bold text-blue-800 disabled:opacity-40">Export CSV</button></div></div>{attempts.length ? <div className="divide-y divide-slate-100">{attempts.map(attempt => <article key={attempt.submission_id} className="p-5"><div className="flex flex-wrap items-start justify-between gap-3"><div><p className="font-semibold">{attempt.learner_name} <span className="font-normal text-slate-500">· Attempt {attempt.attempt_number}</span></p><p className="mt-1 text-xs text-slate-500">{attempt.learner_email} · {dateLabel(attempt.submitted_at)}</p><p className="mt-2 text-sm text-slate-700">{attempt.validation_scope === 'artifact_only' ? 'Provisional artifact score:' : attempt.grading_method === 'sandbox' ? attempt.grading_status === 'graded' ? 'Automatic score:' : 'Automatic grade:' : attempt.grading_status === 'graded' ? 'Final score:' : attempt.imported_score !== undefined && attempt.imported_score !== null ? 'Imported score to validate:' : attempt.ai_grading_status === 'suggested' ? 'AI suggested score (review before final):' : 'Score:'} <b>{attempt.validation_scope === 'artifact_only' ? `${attempt.score}/${attempt.max_score}` : attempt.grading_method === 'sandbox' && attempt.grading_status !== 'graded' ? 'Not scored — runner unavailable' : attempt.grading_status === 'graded' ? `${attempt.score}/${attempt.max_score}` : attempt.imported_score !== undefined && attempt.imported_score !== null ? `${attempt.imported_score}/${attempt.imported_max_score}` : `${attempt.score}/${attempt.max_score}`}</b></p>{attempt.ai_grading_note && <p className="mt-1 text-xs text-amber-800">{attempt.ai_grading_note}</p>}{attempt.ai_overall_feedback && <p className="mt-2 rounded-lg bg-blue-50 p-3 text-sm text-blue-950"><b>{attempt.grading_method === 'sandbox' ? 'AI code/project review (advisory):' : 'AI summary:'}</b> {attempt.ai_overall_feedback}</p>}</div><div className="flex flex-wrap items-center gap-2"><span className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-bold ${attempt.grading_status === 'graded' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-800'}`}>{attempt.grading_status === 'graded' ? <CheckCircle2 size={13} /> : <Clock3 size={13} />}{attempt.validation_scope === 'artifact_only' ? 'Artifacts checked · live environment pending' : attempt.grading_method === 'sandbox' ? attempt.grading_status === 'graded' ? 'Auto-graded' : 'Sandbox unavailable' : ['ai_auto', 'ai_code_document'].includes(attempt.grading_method) && attempt.grading_status === 'graded' ? 'AI graded' : attempt.grading_status === 'graded' ? 'Trainer approved' : attempt.grading_status === 'grading_error' ? 'Automatic grading failed' : 'Needs trainer review'}</span>{attempt.uploaded_file_id && <button onClick={() => downloadAttemptFile(attempt)} className="rounded-lg border border-blue-200 px-3 py-2 text-xs font-bold text-blue-800">Download submitted file</button>}</div></div>{attempt.submission_text || attempt.uploaded_file_id ? <div className="mt-3 rounded-xl border border-slate-200 p-3"><button onClick={() => loadSubmissionContent(attempt)} className="text-sm font-semibold text-blue-800">{submissionContent[attempt.submission_id] === undefined ? 'View extracted submission text' : 'Refresh extracted text'}</button>{submissionContent[attempt.submission_id] !== undefined && <pre className="mt-3 max-h-96 overflow-auto whitespace-pre-wrap break-words text-xs text-slate-700">{submissionContent[attempt.submission_id] || 'No readable text was extracted.'}</pre>}</div> : null}<div className="mt-4 space-y-3">{attempt.answers?.map((answer,index) => <div key={answer.question_id} className="rounded-xl bg-slate-50 p-3 text-sm"><p className="font-semibold">Q{index + 1}: {answer.answer || '(no answer)'}</p>{answer.ai_evidence && <p className="mt-1 text-xs text-slate-600"><b>{['sandbox', 'ai_code_document'].includes(attempt.grading_method) ? 'AI code/project evidence:' : 'AI evidence:'}</b> {answer.ai_evidence} <span className="text-slate-400">({Math.round((answer.ai_confidence || 0) * 100)}% confidence)</span></p>}{answer.auto_correct !== null && answer.auto_correct !== undefined ? <p className={`mt-1 text-xs font-semibold ${answer.auto_correct ? 'text-emerald-700' : 'text-rose-700'}`}>{answer.auto_correct ? 'Correct' : 'Incorrect'} · {answer.points_awarded} points</p> : attempt.grading_method === "sandbox" || attempt.grading_status === 'graded' ? <p className="mt-1 text-xs text-slate-600">{attempt.grading_method === "sandbox" ? "Scored automatically from the task checks." : `AI scored ${answer.points_awarded ?? 0} points.`}</p> : <div className="mt-2 grid gap-2 sm:grid-cols-[100px_1fr]"><input type="number" step="any" min="0" max="1000" aria-label={`Trainer approved points for answer ${index + 1}`} placeholder="Trainer score" value={gradeDraft[`${attempt.submission_id}:${answer.question_id}`]?.points ?? answer.points_awarded ?? answer.imported_points ?? ''} onChange={e => setGradeDraft({ ...gradeDraft, [`${attempt.submission_id}:${answer.question_id}`]: { ...gradeDraft[`${attempt.submission_id}:${answer.question_id}`], points: e.target.value } })} className="rounded-lg border border-slate-300 bg-white p-2" /><input aria-label={`Trainer feedback for answer ${index + 1}`} placeholder="Trainer feedback" value={gradeDraft[`${attempt.submission_id}:${answer.question_id}`]?.feedback ?? answer.trainer_feedback ?? ''} onChange={e => setGradeDraft({ ...gradeDraft, [`${attempt.submission_id}:${answer.question_id}`]: { ...gradeDraft[`${attempt.submission_id}:${answer.question_id}`], feedback: e.target.value } })} className="rounded-lg border border-slate-300 bg-white p-2" /></div>}</div>)}</div>{attempt.grading_method === 'sandbox' && attempt.runner_results?.length > 0 && <div className="mt-4 rounded-xl border border-slate-200 p-3"><h3 className="text-sm font-bold">Automated test results</h3><div className="mt-2 space-y-2">{attempt.runner_results.map(item => <div key={`${item.question_id || 'Q'}-${item.case_id}`} className="flex flex-wrap items-start justify-between gap-2 border-t border-slate-100 pt-2 text-xs"><div><b>{item.question_prompt ? `${item.question_prompt} · ` : ''}{item.title}</b><pre className="mt-1 max-h-24 overflow-auto whitespace-pre-wrap text-slate-600">{item.stdout || item.stderr || '(no output)'}</pre></div><span className={item.status === "passed" ? "font-bold text-emerald-700" : "font-bold text-rose-700"}>{item.status} · {item.awarded}/{item.points}</span></div>)}</div></div>}{attempt.grading_status !== 'graded' && attempt.grading_method !== 'sandbox' && <button onClick={() => gradeAttempt(attempt)} className="mt-3 rounded-lg bg-blue-700 px-4 py-2 text-sm font-bold text-white">Approve scores and save final grade</button>}</article>)}</div> : <p className="p-7 text-sm text-slate-500">No attempts are recorded yet.</p>}</div>
+          </div>}
+        </div>}
+      </>}
     </div>
   </main>
 }

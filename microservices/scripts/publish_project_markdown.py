@@ -73,9 +73,9 @@ if __name__ == "__main__":
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--delete-local", action="store_true",
                         help="After uploading and verifying every Markdown file, delete unchanged local copies")
-    parser.add_argument("--bucket", default=os.getenv("MARKDOWN_S3_BUCKET") or "trainersync-toc-datasets-856114195130-eu-north-1")
+    parser.add_argument("--bucket", default=os.getenv("MARKDOWN_S3_BUCKET") or "trainersync-prod-storage-356794254063-ap-southeast-2-an")
     parser.add_argument("--prefix", default=os.getenv("MARKDOWN_S3_PREFIX") or "markdown")
-    parser.add_argument("--region", default=os.getenv("S3_REGION") or "eu-north-1")
+    parser.add_argument("--region", default=os.getenv("S3_REGION") or "ap-southeast-2")
     args = parser.parse_args()
     if not args.prefix.strip("/") or not args.bucket.strip():
         parser.error("Provide a nonempty bucket and prefix.")

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { isClientHandoffDelivered, pipelineStepComplete } from './handoffStatus.js'
+import { enforceHandoffBeforeInterview, isClientHandoffDelivered, pipelineStepComplete } from './handoffStatus.js'
 
 const delivered = { client_slots_sent: true, client_slots_email_id: 'EML-1', slot_status: 'sent_to_client' }
 
@@ -34,4 +34,10 @@ test('later selection and interview delivery do not reopen a delivered package',
     assert.equal(isClientHandoffDelivered({ ...delivered, slot_status }), true)
     assert.equal(isClientHandoffDelivered({ slot_status }), false)
   }
+})
+
+test('interview progress cannot pass an unverified client handoff', () => {
+  assert.equal(enforceHandoffBeforeInterview('interview_scheduled', {}), 'slot_booked')
+  assert.equal(enforceHandoffBeforeInterview('interview_completed', { interview_completed: true }), 'slot_booked')
+  assert.equal(enforceHandoffBeforeInterview('interview_completed', delivered), 'interview_completed')
 })

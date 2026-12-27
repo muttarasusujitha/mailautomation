@@ -57,6 +57,7 @@ const NAV_GROUPS = [
     label: 'Operations',
     items: [
       { to: '/admin-dashboard', label: 'Analytics',  icon: BarChart3, keywords: ['admin dashboard','analytics'] },
+      { to: '/lms-team',       label: 'LMS Team Uploads', icon: BookOpen, keywords: ['lms','student assessments','course records','grading uploads','learning management'] },
       { to: '/emails',          label: 'Email Logs', icon: Mail,      keywords: ['email','logs','mail'] },
       { to: '/admin',           label: 'Settings',   icon: Settings,  keywords: ['admin','settings','gmail','whatsapp'] },
     ],

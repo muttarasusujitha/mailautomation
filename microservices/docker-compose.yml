@@ -14,18 +14,19 @@ x-default-logging: &default-logging
 
 x-common-env: &common-env
   ENVIRONMENT: ${ENVIRONMENT:-development}
+  MONGODB_URL: ${MONGODB_ATLAS_URL:?Set MONGODB_ATLAS_URL to the MongoDB Atlas SRV URI}
   REDIS_URL: redis://redis:6379
-  AWS_REGION: ${AWS_REGION:-eu-north-1}
-  S3_REGION: ${S3_REGION:-eu-north-1}
+  AWS_REGION: ${AWS_REGION:-ap-southeast-2}
+  S3_REGION: ${S3_REGION:-ap-southeast-2}
   BEDROCK_REGION: ${BEDROCK_REGION:-eu-north-1}
   BEDROCK_MODEL_ID: ${BEDROCK_MODEL_ID:-global.openai.gpt-6-luna}
-  CURRICULUM_S3_BUCKET: ${CURRICULUM_S3_BUCKET:-trainersync-toc-datasets-856114195130-eu-north-1}
+  CURRICULUM_S3_BUCKET: ${CURRICULUM_S3_BUCKET:-trainersync-prod-storage-356794254063-ap-southeast-2-an}
   CURRICULUM_S3_KEY: ${CURRICULUM_S3_KEY:-toc-datasets/current.zip}
-  RESUME_S3_BUCKET: ${RESUME_S3_BUCKET:-trainersync-toc-datasets-856114195130-eu-north-1}
+  RESUME_S3_BUCKET: ${RESUME_S3_BUCKET:-trainersync-prod-storage-356794254063-ap-southeast-2-an}
   RESUME_S3_PREFIX: ${RESUME_S3_PREFIX:-resumes}
-  REQUIREMENT_S3_BUCKET: ${REQUIREMENT_S3_BUCKET:-trainersync-toc-datasets-856114195130-eu-north-1}
+  REQUIREMENT_S3_BUCKET: ${REQUIREMENT_S3_BUCKET:-trainersync-prod-storage-356794254063-ap-southeast-2-an}
   REQUIREMENT_S3_PREFIX: ${REQUIREMENT_S3_PREFIX:-client-requirements}
-  MARKDOWN_S3_BUCKET: ${MARKDOWN_S3_BUCKET:-trainersync-toc-datasets-856114195130-eu-north-1}
+  MARKDOWN_S3_BUCKET: ${MARKDOWN_S3_BUCKET:-trainersync-prod-storage-356794254063-ap-southeast-2-an}
   MARKDOWN_S3_PREFIX: ${MARKDOWN_S3_PREFIX:-markdown}
 
 x-service-defaults: &service-defaults
@@ -35,8 +36,6 @@ x-service-defaults: &service-defaults
   networks:
     - trainersync
   depends_on:
-    mongo:
-      condition: service_healthy
     redis:
       condition: service_healthy
 
@@ -51,8 +50,6 @@ x-agent-worker: &agent-worker
   networks:
     - trainersync
   depends_on:
-    mongo:
-      condition: service_healthy
     redis:
       condition: service_healthy
     core-api:
@@ -73,7 +70,6 @@ x-agent-worker: &agent-worker
 x-agent-worker-environment: &agent-worker-environment
   <<: *common-env
   PORT: "8010"
-  MONGODB_URL: ${AGENT_WORKER_MONGODB_URL:-${AWS_MONGODB_URL:-${MONGODB_URL:-mongodb://mongo:27017}}}
   MONGODB_DB_NAME: ${AGENT_WORKER_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}
   INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
   INTELLIGENCE_SERVICE_URL: http://intelligence-service:8005
@@ -81,28 +77,47 @@ x-agent-worker-environment: &agent-worker-environment
   CORE_API_URL: http://core-api:8001
 
 services:
-  mongo:
-    image: mongo:7.0
-    container_name: ts-mongo
+  ollama:
+    image: ollama/ollama:latest
+    container_name: ts-ollama
     restart: unless-stopped
     init: true
-    # Keep WiredTiger from consuming most of the EC2 host's RAM. The named
-    # volume stays intact; this only bounds MongoDB's cache and container use.
-    command: ["mongod", "--wiredTigerCacheSizeGB", "1"]
-    mem_limit: 2g
     logging: *default-logging
+    environment:
+      OLLAMA_HOST: 0.0.0.0:11434
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      OLLAMA_CONTEXT_LENGTH: ${OLLAMA_CONTEXT_LENGTH:-8192}
+      OLLAMA_KEEP_ALIVE: ${OLLAMA_KEEP_ALIVE:-5m}
     networks:
       - trainersync
     volumes:
-      - mongo_data:/data/db
-    environment:
-      MONGO_INITDB_DATABASE: trainersync
+      - ollama_data:/root/.ollama
     healthcheck:
-      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
-      interval: 15s
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
       timeout: 5s
-      retries: 5
+      retries: 30
       start_period: 20s
+
+  ollama-model-init:
+    image: ollama/ollama:latest
+    restart: "no"
+    networks:
+      - trainersync
+    depends_on:
+      ollama:
+        condition: service_healthy
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:4b}
+      OLLAMA_VISION_MODEL: ${OLLAMA_VISION_MODEL:-}
+    entrypoint: ["/bin/sh", "-ec"]
+    command: |
+      ollama pull "$$OLLAMA_MODEL"
+      if [ -n "$$OLLAMA_VISION_MODEL" ] && [ "$$OLLAMA_VISION_MODEL" != "$$OLLAMA_MODEL" ]; then
+          ollama pull "$$OLLAMA_VISION_MODEL" || echo "WARNING: optional vision model could not be pulled; screenshot review will be unavailable" >&2
+      fi
 
   redis:
     image: redis:7.2-alpine
@@ -130,9 +145,8 @@ services:
       <<: *common-env
       SERVICE_NAME: auth-service
       PORT: "8008"
-      MONGODB_URL: ${AWS_MONGODB_URL:-${MONGODB_URL:-mongodb://mongo:27017}}
       MONGODB_DB_NAME: ${MONGODB_DB_NAME:-trainersync}
-      AUTH_MONGODB_URL: ${AUTH_MONGODB_URL:-${AWS_MONGODB_URL:-${MONGODB_URL:-mongodb://mongo:27017}}}
+      AUTH_MONGODB_URL: ${MONGODB_ATLAS_URL:?Set MONGODB_ATLAS_URL to the MongoDB Atlas SRV URI}
       AUTH_MONGODB_DB_NAME: ${AUTH_MONGODB_DB_NAME:-trainersync_auth}
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
       SECRET_KEY: ${SECRET_KEY:-}
@@ -164,19 +178,67 @@ services:
       <<: *common-env
       SERVICE_NAME: core-api
       PORT: "8001"
-      MONGODB_URL: ${CORE_API_MONGODB_URL:-${AWS_MONGODB_URL:-${MONGODB_URL:-mongodb://mongo:27017}}}
       MONGODB_DB_NAME: ${CORE_API_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
       AUTH_SERVICE_URL: http://auth-service:8008
+      LEARNING_SERVICE_URL: http://learning-service:8015
       SECRET_KEY: ${SECRET_KEY:-}
       SCHEDULER_SERVICE_URL: ${SCHEDULER_SERVICE_URL:-http://scheduler-service:8007}
+      PURCHASE_ORDER_SERVICE_URL: http://purchase-order-service:8013
+      INVOICE_SERVICE_URL: http://invoice-service:8014
       RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:-}
       RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-}
       RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET:-}
+    depends_on:
+      learning-service:
+        condition: service_healthy
+      purchase-order-service:
+        condition: service_healthy
+      invoice-service:
+        condition: service_healthy
     expose:
       - "8001"
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8001/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  client-requirements-service:
+    container_name: ts-client-requirements-service
+    image: ghcr.io/muttarasusujitha/trainersync/client-requirements-service:latest
+    build:
+      context: ..
+      dockerfile: microservices/services/core-api/Dockerfile
+    <<: *service-defaults
+    command: ["uvicorn", "app.domain_runtime:app", "--host", "0.0.0.0", "--port", "8018"]
+    environment:
+      <<: *common-env
+      SERVICE_NAME: client-requirements-service
+      PORT: "8018"
+      MONGODB_DB_NAME: ${CORE_API_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
+      AUTH_SERVICE_URL: http://auth-service:8008
+      SCHEDULER_SERVICE_URL: http://scheduler-service:8007
+      EMAIL_SERVICE_URL: http://email-service:8002
+      NOTIFICATION_SERVICE_URL: http://notification-service:8003
+      PURCHASE_ORDER_SERVICE_URL: http://purchase-order-service:8013
+      INVOICE_SERVICE_URL: http://invoice-service:8014
+      SECRET_KEY: ${SECRET_KEY:-}
+      RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:-}
+      RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-}
+      RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET:-}
+    depends_on:
+      auth-service:
+        condition: service_healthy
+      purchase-order-service:
+        condition: service_healthy
+      invoice-service:
+        condition: service_healthy
+    expose: ["8018"]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8018/health"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -193,7 +255,6 @@ services:
       <<: *common-env
       SERVICE_NAME: email-service
       PORT: "8002"
-      MONGODB_URL: ${EMAIL_SERVICE_MONGODB_URL:-${AWS_MONGODB_URL:-${MONGODB_URL:-mongodb://mongo:27017}}}
       MONGODB_DB_NAME: ${EMAIL_SERVICE_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}
       GMAIL_USER: ${GMAIL_USER:-}
       GMAIL_APP_PASSWORD: ${GMAIL_APP_PASSWORD:-}
@@ -216,6 +277,10 @@ services:
       FRONTEND_URL: ${FRONTEND_URL:-https://meetclahan.shop}
       CORE_API_URL: ${CORE_API_URL:-http://core-api:8001}
       TRAINER_SERVICE_URL: ${TRAINER_SERVICE_URL:-http://trainer-service:8004}
+      CURRICULUM_SERVICE_URL: http://curriculum-service:8011
+      LAB_COST_SERVICE_URL: http://lab-cost-service:8012
+      PURCHASE_ORDER_SERVICE_URL: http://purchase-order-service:8013
+      INVOICE_SERVICE_URL: http://invoice-service:8014
       NOTIFICATION_SERVICE_URL: ${NOTIFICATION_SERVICE_URL:-http://notification-service:8003}
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
       SMTP_HOST: ${SMTP_HOST:-smtp.gmail.com}
@@ -246,8 +311,8 @@ services:
       CLOUDFLARE_MAX_OUTPUT_TOKENS: ${CLOUDFLARE_MAX_OUTPUT_TOKENS:-1000}
       BEDROCK_MODEL_ID: ${BEDROCK_MODEL_ID:-global.openai.gpt-6-luna}
       AI_PROVIDER: ${EMAIL_SERVICE_AI_PROVIDER:-ollama}
-      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434/api/generate}
-      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:8b}
+      OLLAMA_URL: ${OLLAMA_URL:-http://ollama:11434/api/generate}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:4b}
       OLLAMA_EMAIL_TIMEOUT_SECONDS: ${OLLAMA_EMAIL_TIMEOUT_SECONDS:-300}
       USE_OPENAI_FOR_EMAILS: ${USE_OPENAI_FOR_EMAILS:-false}
       USE_LLM_FOR_EMAILS: ${USE_LLM_FOR_EMAILS:-false}
@@ -258,6 +323,11 @@ services:
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-https://meetclahan.shop}
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    depends_on:
+      redis:
+        condition: service_healthy
+      ollama-model-init:
+        condition: service_completed_successfully
     expose:
       - "8002"
     volumes:
@@ -277,8 +347,8 @@ services:
       <<: *common-env
       SERVICE_NAME: notification-service
       PORT: "8003"
-      MONGODB_URL: ${NOTIFICATION_SERVICE_MONGODB_URL:-${AWS_MONGODB_URL:-${MONGODB_URL:-mongodb://mongo:27017}}}
       MONGODB_DB_NAME: ${NOTIFICATION_SERVICE_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}
+      CORE_API_URL: http://client-requirements-service:8018
       TWILIO_ACCOUNT_SID: ${TWILIO_ACCOUNT_SID:-}
       TWILIO_AUTH_TOKEN: ${TWILIO_AUTH_TOKEN:-}
       TWILIO_WEBHOOK_BASE_URL: ${TWILIO_WEBHOOK_BASE_URL:-}
@@ -322,14 +392,23 @@ services:
       <<: *common-env
       SERVICE_NAME: trainer-service
       PORT: "8004"
-      MONGODB_URL: ${TRAINER_SERVICE_MONGODB_URL:-${AWS_MONGODB_URL:-${MONGODB_URL:-mongodb://mongo:27017}}}
       MONGODB_DB_NAME: ${TRAINER_SERVICE_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}
       DOCUMENT_SERVICE_URL: ${DOCUMENT_SERVICE_URL:-http://document-service:8006}
       EMAIL_SERVICE_URL: ${EMAIL_SERVICE_URL:-http://email-service:8002}
       NOTIFICATION_SERVICE_URL: ${NOTIFICATION_SERVICE_URL:-http://notification-service:8003}
       CORE_API_URL: ${CORE_API_URL:-http://core-api:8001}
+      PURCHASE_ORDER_SERVICE_URL: http://purchase-order-service:8013
+      INVOICE_SERVICE_URL: http://invoice-service:8014
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
       AUTH_SERVICE_URL: http://auth-service:8008
+      ASSESSMENT_RUNNER_URL: ${ASSESSMENT_RUNNER_URL:-}
+      ASSESSMENT_RUNNER_TOKEN: ${ASSESSMENT_RUNNER_TOKEN:-}
+      ASSESSMENT_CAPSTONE_VERIFIER_TOKEN: ${ASSESSMENT_CAPSTONE_VERIFIER_TOKEN:-}
+      ASSESSMENT_CAPSTONE_WORKERS: ${ASSESSMENT_CAPSTONE_WORKERS:-2}
+      KUBERNETES_VERIFIER_URL: ${KUBERNETES_VERIFIER_URL:-}
+      KUBERNETES_VERIFIER_TOKEN: ${KUBERNETES_VERIFIER_TOKEN:-}
+      CLOUD_VERIFIER_URL: ${CLOUD_VERIFIER_URL:-http://cloud-verifier:8131}
+      CLOUD_VERIFIER_TOKEN: ${CLOUD_VERIFIER_TOKEN:-}
       AMADEUS_CLIENT_ID: ${AMADEUS_CLIENT_ID:-}
       AMADEUS_CLIENT_SECRET: ${AMADEUS_CLIENT_SECRET:-}
       AMADEUS_API_BASE_URL: ${AMADEUS_API_BASE_URL:-https://test.api.amadeus.com}
@@ -351,15 +430,368 @@ services:
       AIMLAPI_MODEL: ${AIMLAPI_MODEL:-}
       TOC_EMBEDDING_MODEL: ${TOC_EMBEDDING_MODEL:-text-embedding-3-small}
       AI_PROVIDER: ${TRAINER_SERVICE_AI_PROVIDER:-ollama}
-      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434/api/generate}
-      OLLAMA_MODEL: ${TRAINER_SERVICE_OLLAMA_MODEL:-${OLLAMA_MODEL:-qwen3:8b}}
+      OLLAMA_URL: ${OLLAMA_URL:-http://ollama:11434/api/generate}
+      OLLAMA_MODEL: ${TRAINER_SERVICE_OLLAMA_MODEL:-${OLLAMA_MODEL:-qwen3:4b}}
+      OLLAMA_VISION_MODEL: ${OLLAMA_VISION_MODEL:-}
       OLLAMA_TOC_TIMEOUT_SECONDS: ${OLLAMA_TOC_TIMEOUT_SECONDS:-300}
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    depends_on:
+      redis:
+        condition: service_healthy
+      ollama-model-init:
+        condition: service_completed_successfully
+      purchase-order-service:
+        condition: service_healthy
+      invoice-service:
+        condition: service_healthy
     expose:
       - "8004"
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8004/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  # Domain containers publish distinct images and each starts only its own
+  # router set behind a dedicated gateway upstream. Their Dockerfiles still
+  # package the shared trainer-service source tree; data ownership is shared.
+  curriculum-service:
+    container_name: ts-curriculum-service
+    image: ghcr.io/muttarasusujitha/trainersync/curriculum-service:latest
+    build:
+      context: ..
+      dockerfile: microservices/services/trainer-service/Dockerfile
+    <<: *service-defaults
+    command: ["uvicorn", "app.domain_runtime:app", "--host", "0.0.0.0", "--port", "8011"]
+    environment:
+      <<: *common-env
+      SERVICE_NAME: curriculum-service
+      DOMAIN_SERVICE_KIND: curriculum
+      PORT: "8011"
+      MONGODB_DB_NAME: ${TRAINER_SERVICE_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}
+      DOCUMENT_SERVICE_URL: http://document-service:8006
+      EMAIL_SERVICE_URL: http://email-service:8002
+      AUTH_SERVICE_URL: http://auth-service:8008
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
+      AI_PROVIDER: ${TRAINER_SERVICE_AI_PROVIDER:-ollama}
+      OLLAMA_URL: ${OLLAMA_URL:-http://ollama:11434/api/generate}
+      OLLAMA_MODEL: ${TRAINER_SERVICE_OLLAMA_MODEL:-${OLLAMA_MODEL:-qwen3:4b}}
+      OLLAMA_TOC_TIMEOUT_SECONDS: ${OLLAMA_TOC_TIMEOUT_SECONDS:-300}
+      TOC_EMBEDDING_MODEL: ${TOC_EMBEDDING_MODEL:-text-embedding-3-small}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-}
+      XAI_API_KEY: ${XAI_API_KEY:-}
+      XAI_MODEL: ${XAI_MODEL:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      AIMLAPI_API_KEY: ${AIMLAPI_API_KEY:-}
+      AIMLAPI_BASE_URL: ${AIMLAPI_BASE_URL:-https://api.aimlapi.com/v1}
+      AIMLAPI_MODEL: ${AIMLAPI_MODEL:-}
+      CLOUDFLARE_ACCOUNT_ID: ${CLOUDFLARE_ACCOUNT_ID:-}
+      CLOUDFLARE_API_TOKEN: ${CLOUDFLARE_API_TOKEN:-}
+      CLOUDFLARE_MODEL: ${CLOUDFLARE_MODEL:-@cf/meta/llama-3.1-8b-instruct-fp8-fast}
+      BEDROCK_REGION: ${BEDROCK_REGION:-eu-north-1}
+      BEDROCK_MODEL_ID: ${BEDROCK_MODEL_ID:-global.openai.gpt-6-luna}
+    depends_on:
+      redis:
+        condition: service_healthy
+      ollama-model-init:
+        condition: service_completed_successfully
+      document-service:
+        condition: service_healthy
+      email-service:
+        condition: service_healthy
+    expose: ["8011"]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8011/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  lab-cost-service:
+    container_name: ts-lab-cost-service
+    image: ghcr.io/muttarasusujitha/trainersync/lab-cost-service:latest
+    build:
+      context: ..
+      dockerfile: microservices/services/trainer-service/Dockerfile
+    <<: *service-defaults
+    command: ["uvicorn", "app.domain_runtime:app", "--host", "0.0.0.0", "--port", "8012"]
+    environment:
+      <<: *common-env
+      SERVICE_NAME: lab-cost-service
+      DOMAIN_SERVICE_KIND: lab-cost
+      PORT: "8012"
+      MONGODB_DB_NAME: ${TRAINER_SERVICE_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}
+      DOCUMENT_SERVICE_URL: http://document-service:8006
+      EMAIL_SERVICE_URL: http://email-service:8002
+      AUTH_SERVICE_URL: http://auth-service:8008
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
+    depends_on:
+      document-service:
+        condition: service_healthy
+    expose: ["8012"]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8012/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  purchase-order-service:
+    container_name: ts-purchase-order-service
+    image: ghcr.io/muttarasusujitha/trainersync/purchase-order-service:latest
+    build:
+      context: ..
+      dockerfile: microservices/services/trainer-service/Dockerfile
+    <<: *service-defaults
+    command: ["uvicorn", "app.domain_runtime:app", "--host", "0.0.0.0", "--port", "8013"]
+    environment:
+      <<: *common-env
+      SERVICE_NAME: purchase-order-service
+      DOMAIN_SERVICE_KIND: purchase-order
+      PORT: "8013"
+      MONGODB_DB_NAME: ${TRAINER_SERVICE_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}
+      DOCUMENT_SERVICE_URL: http://document-service:8006
+      EMAIL_SERVICE_URL: http://email-service:8002
+      CORE_API_URL: http://client-requirements-service:8018
+      TRAINER_SERVICE_URL: http://trainer-service:8004
+      AUTH_SERVICE_URL: http://auth-service:8008
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
+    depends_on:
+      document-service:
+        condition: service_healthy
+      email-service:
+        condition: service_healthy
+    expose: ["8013"]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8013/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  invoice-service:
+    container_name: ts-invoice-service
+    image: ghcr.io/muttarasusujitha/trainersync/invoice-service:latest
+    build:
+      context: ..
+      dockerfile: microservices/services/trainer-service/Dockerfile
+    <<: *service-defaults
+    command: ["uvicorn", "app.domain_runtime:app", "--host", "0.0.0.0", "--port", "8014"]
+    environment:
+      <<: *common-env
+      SERVICE_NAME: invoice-service
+      DOMAIN_SERVICE_KIND: invoice
+      PORT: "8014"
+      MONGODB_DB_NAME: ${TRAINER_SERVICE_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}
+      DOCUMENT_SERVICE_URL: http://document-service:8006
+      EMAIL_SERVICE_URL: http://email-service:8002
+      CORE_API_URL: http://client-requirements-service:8018
+      LAB_COST_SERVICE_URL: http://lab-cost-service:8012
+      AUTH_SERVICE_URL: http://auth-service:8008
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
+    depends_on:
+      document-service:
+        condition: service_healthy
+      email-service:
+        condition: service_healthy
+    expose: ["8014"]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8014/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  learning-service:
+    container_name: ts-learning-service
+    image: ghcr.io/muttarasusujitha/trainersync/learning-service:latest
+    build:
+      context: ..
+      dockerfile: microservices/services/trainer-service/Dockerfile
+    <<: *service-defaults
+    command: ["uvicorn", "app.domain_runtime:app", "--host", "0.0.0.0", "--port", "8015"]
+    environment:
+      <<: *common-env
+      SERVICE_NAME: learning-service
+      DOMAIN_SERVICE_KIND: learning
+      PORT: "8015"
+      MONGODB_DB_NAME: ${LEARNING_SERVICE_MONGODB_DB_NAME:-${TRAINER_SERVICE_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}}
+      LEARNING_SERVICE_MONGODB_DB_NAME: ${LEARNING_SERVICE_MONGODB_DB_NAME:-${TRAINER_SERVICE_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}}
+      LEARNING_SOURCE_DB: ${LEARNING_SOURCE_DB:-${TRAINER_SERVICE_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}}
+      AUTH_SERVICE_URL: http://auth-service:8008
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
+      ASSESSMENT_RUNNER_URL: ${ASSESSMENT_RUNNER_URL:-}
+      ASSESSMENT_RUNNER_TOKEN: ${ASSESSMENT_RUNNER_TOKEN:-}
+      ASSESSMENT_CAPSTONE_VERIFIER_TOKEN: ${ASSESSMENT_CAPSTONE_VERIFIER_TOKEN:-}
+      ASSESSMENT_CODING_WORKERS: ${ASSESSMENT_CODING_WORKERS:-2}
+      KUBERNETES_VERIFIER_URL: ${KUBERNETES_VERIFIER_URL:-}
+      KUBERNETES_VERIFIER_TOKEN: ${KUBERNETES_VERIFIER_TOKEN:-}
+      CLOUD_VERIFIER_URL: ${CLOUD_VERIFIER_URL:-http://cloud-verifier:8131}
+      CLOUD_VERIFIER_TOKEN: ${CLOUD_VERIFIER_TOKEN:-}
+      DOCUMENT_SERVICE_URL: http://document-service:8006
+      EMAIL_SERVICE_URL: http://email-service:8002
+      CORE_API_URL: http://core-api:8001
+      OLLAMA_URL: ${OLLAMA_URL:-http://ollama:11434/api/generate}
+      OLLAMA_MODEL: ${TRAINER_SERVICE_OLLAMA_MODEL:-${OLLAMA_MODEL:-qwen3:4b}}
+    depends_on:
+      redis:
+        condition: service_healthy
+      auth-service:
+        condition: service_healthy
+      document-service:
+        condition: service_healthy
+    expose: ["8015"]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8015/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  interview-service:
+    container_name: ts-interview-service
+    image: ghcr.io/muttarasusujitha/trainersync/interview-service:latest
+    build:
+      context: ..
+      dockerfile: microservices/services/trainer-service/Dockerfile
+    <<: *service-defaults
+    command: ["uvicorn", "app.domain_runtime:app", "--host", "0.0.0.0", "--port", "8016"]
+    environment:
+      <<: *common-env
+      SERVICE_NAME: interview-service
+      DOMAIN_SERVICE_KIND: interview
+      PORT: "8016"
+      MONGODB_DB_NAME: ${TRAINER_SERVICE_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}
+      DOCUMENT_SERVICE_URL: http://document-service:8006
+      EMAIL_SERVICE_URL: http://email-service:8002
+      NOTIFICATION_SERVICE_URL: http://notification-service:8003
+      AUTH_SERVICE_URL: http://auth-service:8008
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
+      CORE_API_URL: http://core-api:8001
+    depends_on:
+      auth-service:
+        condition: service_healthy
+      email-service:
+        condition: service_healthy
+    expose: ["8016"]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8016/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  travel-service:
+    container_name: ts-travel-service
+    image: ghcr.io/muttarasusujitha/trainersync/travel-service:latest
+    build:
+      context: ..
+      dockerfile: microservices/services/trainer-service/Dockerfile
+    <<: *service-defaults
+    command: ["uvicorn", "app.domain_runtime:app", "--host", "0.0.0.0", "--port", "8017"]
+    environment:
+      <<: *common-env
+      SERVICE_NAME: travel-service
+      DOMAIN_SERVICE_KIND: travel
+      PORT: "8017"
+      MONGODB_DB_NAME: ${TRAINER_SERVICE_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}
+      AMADEUS_CLIENT_ID: ${AMADEUS_CLIENT_ID:-}
+      AMADEUS_CLIENT_SECRET: ${AMADEUS_CLIENT_SECRET:-}
+      AMADEUS_API_BASE_URL: ${AMADEUS_API_BASE_URL:-https://test.api.amadeus.com}
+      EMAIL_SERVICE_URL: http://email-service:8002
+      AUTH_SERVICE_URL: http://auth-service:8008
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
+    depends_on:
+      auth-service:
+        condition: service_healthy
+    expose: ["8017"]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8017/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  cloud-verifier:
+    container_name: ts-cloud-verifier
+    image: ghcr.io/muttarasusujitha/trainersync/cloud-verifier:latest
+    build:
+      context: ..
+      dockerfile: microservices/services/cloud-verifier/Dockerfile
+    <<: *service-defaults
+    environment:
+      CLOUD_VERIFIER_TOKEN: ${CLOUD_VERIFIER_TOKEN:-}
+      AWS_VERIFIER_ALLOWED_ACCOUNT_IDS: ${AWS_VERIFIER_ALLOWED_ACCOUNT_IDS:-}
+      AWS_COST_ALLOCATION_TAGS_ACTIVE: ${AWS_COST_ALLOCATION_TAGS_ACTIVE:-false}
+      AZURE_VERIFIER_ALLOWED_SUBSCRIPTION_IDS: ${AZURE_VERIFIER_ALLOWED_SUBSCRIPTION_IDS:-}
+      AZURE_VERIFIER_ALLOWED_TENANT_IDS: ${AZURE_VERIFIER_ALLOWED_TENANT_IDS:-}
+      AZURE_TENANT_ID: ${AZURE_TENANT_ID:-}
+      AZURE_CLIENT_ID: ${AZURE_CLIENT_ID:-}
+      AZURE_CLIENT_SECRET: ${AZURE_CLIENT_SECRET:-}
+    expose:
+      - "8131"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8131/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  workflow-orchestrator-service:
+    container_name: ts-workflow-orchestrator
+    image: trainersync-workflow-orchestrator-service:local
+    build:
+      context: ..
+      dockerfile: microservices/services/workflow-orchestrator-service/Dockerfile
+    <<: *service-defaults
+    environment:
+      <<: *common-env
+      SERVICE_NAME: workflow-orchestrator-service
+      PORT: "8020"
+      MONGODB_DB_NAME: ${WORKFLOW_ORCHESTRATOR_MONGODB_DB_NAME:-workflow_orchestrator}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
+      WORKFLOW_APPROVER_TOKEN: ${WORKFLOW_APPROVER_TOKEN:-}
+      AGENT_CLIENT_REQUIREMENT_URL: http://client-requirement-agent:8010
+      AGENT_TRAINER_MATCHING_URL: http://trainer-matching-agent:8010
+      AGENT_OUTREACH_URL: http://outreach-agent:8010
+      AGENT_COMMERCIAL_URL: http://commercial-agent:8010
+      AGENT_INTERVIEW_SCHEDULING_URL: http://interview-scheduling-agent:8010
+      AGENT_EXCEPTION_REVIEW_URL: http://exception-review-agent:8010
+      AGENT_CURRICULUM_TOC_URL: http://curriculum-toc-agent:8010
+      AGENT_RESUME_EVIDENCE_URL: http://resume-evidence-agent:8010
+      AGENT_TRAVEL_LOGISTICS_URL: http://travel-logistics-agent:8010
+      AGENT_PAYMENT_CONTROL_URL: http://payment-control-agent:8010
+    expose: ["8020"]
+    depends_on:
+      redis:
+        condition: service_healthy
+      client-requirement-agent:
+        condition: service_healthy
+      trainer-matching-agent:
+        condition: service_healthy
+      outreach-agent:
+        condition: service_healthy
+      commercial-agent:
+        condition: service_healthy
+      interview-scheduling-agent:
+        condition: service_healthy
+      exception-review-agent:
+        condition: service_healthy
+      curriculum-toc-agent:
+        condition: service_healthy
+      resume-evidence-agent:
+        condition: service_healthy
+      travel-logistics-agent:
+        condition: service_healthy
+      payment-control-agent:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8020/health"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -376,7 +808,6 @@ services:
       <<: *common-env
       SERVICE_NAME: intelligence-service
       PORT: "8005"
-      MONGODB_URL: ${INTELLIGENCE_SERVICE_MONGODB_URL:-${AWS_MONGODB_URL:-${MONGODB_URL:-mongodb://mongo:27017}}}
       MONGODB_DB_NAME: ${INTELLIGENCE_SERVICE_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}
       # Key for the PC search agent token (app/lead_agent_token.py); empty disables the agent endpoints.
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
@@ -391,8 +822,8 @@ services:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENAI_MODEL: ${OPENAI_MODEL:-}
       OPENAI_API_BASE: ${OPENAI_API_BASE:-}
-      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434/api/generate}
-      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:8b}
+      OLLAMA_URL: ${OLLAMA_URL:-http://ollama:11434/api/generate}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:4b}
       OLLAMA_BINARY: ${OLLAMA_BINARY:-ollama}
       OLLAMA_SONNET_MODEL: ${OLLAMA_SONNET_MODEL:-}
       PROXYCURL_API_KEY: ${PROXYCURL_API_KEY:-}
@@ -400,7 +831,7 @@ services:
       TAVILY_API_KEY: ${TAVILY_API_KEY:-}
       TAVILY_API_URL: ${TAVILY_API_URL:-https://api.tavily.dev}
       TAVILY_SEARCH_DEPTH: ${TAVILY_SEARCH_DEPTH:-basic}
-      LINKEDIN_BOT_ENABLED: ${LINKEDIN_BOT_ENABLED:-false}
+      LINKEDIN_BOT_ENABLED: "false"
       LINKEDIN_RATE_LIMIT_PAUSE_HOURS: ${LINKEDIN_RATE_LIMIT_PAUSE_HOURS:-24}
       LINKEDIN_PAGE_DELAY_SECONDS: ${LINKEDIN_PAGE_DELAY_SECONDS:-5}
       TRAINER_FINDER_ENABLED: ${TRAINER_FINDER_ENABLED:-true}
@@ -408,14 +839,57 @@ services:
       TRAINER_FINDER_ENGINES: ${TRAINER_FINDER_ENGINES:-}
       TRAINER_FINDER_BROWSER: ${TRAINER_FINDER_BROWSER:-true}
       CLIENT_POST_MAX_AGE: ${CLIENT_POST_MAX_AGE:-month}
-      LINKEDIN_BOT_PROFILE_PATH: /data/linkedin-bot-profile
     extra_hosts:
       - "host.docker.internal:host-gateway"
-    volumes:
-      - linkedin_bot_profile:/data/linkedin-bot-profile
+    depends_on:
+      redis:
+        condition: service_healthy
+      ollama-model-init:
+        condition: service_completed_successfully
     shm_size: "1gb"
     expose:
       - "8005"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8005/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  linkedin-service:
+    container_name: ts-linkedin-service
+    image: ghcr.io/muttarasusujitha/trainersync/linkedin-service:latest
+    build:
+      context: ..
+      dockerfile: microservices/services/intelligence-service/Dockerfile
+    <<: *service-defaults
+    command: ["uvicorn", "app.linkedin_runtime:app", "--host", "0.0.0.0", "--port", "8005"]
+    environment:
+      <<: *common-env
+      SERVICE_NAME: linkedin-service
+      PORT: "8005"
+      MONGODB_DB_NAME: ${INTELLIGENCE_SERVICE_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
+      LINKEDIN_BOT_ENABLED: ${LINKEDIN_BOT_ENABLED:-false}
+      LINKEDIN_RATE_LIMIT_PAUSE_HOURS: ${LINKEDIN_RATE_LIMIT_PAUSE_HOURS:-24}
+      LINKEDIN_PAGE_DELAY_SECONDS: ${LINKEDIN_PAGE_DELAY_SECONDS:-5}
+      LINKEDIN_BOT_PROFILE_PATH: /data/linkedin-bot-profile
+      PROXYCURL_API_KEY: ${PROXYCURL_API_KEY:-}
+      SERPER_API_KEY: ${SERPER_API_KEY:-}
+      TAVILY_API_KEY: ${TAVILY_API_KEY:-}
+      TAVILY_API_URL: ${TAVILY_API_URL:-https://api.tavily.dev}
+      TAVILY_SEARCH_DEPTH: ${TAVILY_SEARCH_DEPTH:-basic}
+      OLLAMA_URL: ${OLLAMA_URL:-http://ollama:11434/api/generate}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:4b}
+    depends_on:
+      redis:
+        condition: service_healthy
+      ollama-model-init:
+        condition: service_completed_successfully
+    volumes:
+      - linkedin_bot_profile:/data/linkedin-bot-profile
+    shm_size: "1gb"
+    expose: ["8005"]
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8005/health"]
       interval: 30s
@@ -431,7 +905,6 @@ services:
       <<: *common-env
       SERVICE_NAME: document-service
       PORT: "8006"
-      MONGODB_URL: ${DOCUMENT_SERVICE_MONGODB_URL:-${AWS_MONGODB_URL:-${MONGODB_URL:-mongodb://mongo:27017}}}
       MONGODB_DB_NAME: ${DOCUMENT_SERVICE_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_MODEL: ${GEMINI_MODEL:-}
@@ -461,7 +934,6 @@ services:
       <<: *common-env
       SERVICE_NAME: scheduler-service
       PORT: "8007"
-      MONGODB_URL: ${SCHEDULER_SERVICE_MONGODB_URL:-${AWS_MONGODB_URL:-${MONGODB_URL:-mongodb://mongo:27017}}}
       MONGODB_DB_NAME: ${SCHEDULER_SERVICE_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}
       CELERY_BROKER_URL: redis://redis:6379/0
       CELERY_RESULT_BACKEND: redis://redis:6379/1
@@ -470,6 +942,7 @@ services:
       NOTIFICATION_SERVICE_URL: http://notification-service:8003
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
       CORE_API_URL: ${CORE_API_URL:-http://core-api:8001}
+      WORKFLOW_ORCHESTRATOR_URL: http://workflow-orchestrator-service:8020
       CLAHAN_NOTIFICATION_EMAIL: ${CLAHAN_NOTIFICATION_EMAIL:-sujithaofficial784@gmail.com}
       INTERVIEW_NO_SHOW_MINUTES_AFTER: ${INTERVIEW_NO_SHOW_MINUTES_AFTER:-10}
       INTERVIEW_REMINDER_HOURS_BEFORE: ${INTERVIEW_REMINDER_HOURS_BEFORE:-1}
@@ -569,7 +1042,6 @@ services:
     <<: *service-defaults
     environment:
       <<: *common-env
-      MONGODB_URL: ${SCHEDULER_SERVICE_MONGODB_URL:-${AWS_MONGODB_URL:-${MONGODB_URL:-mongodb://mongo:27017}}}
       MONGODB_DB_NAME: ${SCHEDULER_SERVICE_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}
       CELERY_BROKER_URL: redis://redis:6379/0
       CELERY_RESULT_BACKEND: redis://redis:6379/1
@@ -599,8 +1071,6 @@ services:
       start_period: 20s
     depends_on:
       redis:
-        condition: service_healthy
-      mongo:
         condition: service_healthy
       email-service:
         condition: service_healthy
@@ -636,7 +1106,6 @@ services:
     <<: *service-defaults
     environment:
       <<: *common-env
-      MONGODB_URL: ${SCHEDULER_SERVICE_MONGODB_URL:-${AWS_MONGODB_URL:-${MONGODB_URL:-mongodb://mongo:27017}}}
       MONGODB_DB_NAME: ${SCHEDULER_SERVICE_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}
       CELERY_BROKER_URL: redis://redis:6379/0
       CELERY_RESULT_BACKEND: redis://redis:6379/1
@@ -677,7 +1146,6 @@ services:
       - trainersync
     environment:
       <<: *common-env
-      MONGODB_URL: ${MEET_BOT_SERVICE_MONGODB_URL:-${AWS_MONGODB_URL:-${MONGODB_URL:-mongodb://mongo:27017}}}
       MONGODB_DB_NAME: ${MEET_BOT_SERVICE_MONGODB_DB_NAME:-${MONGODB_DB_NAME:-trainersync}}
       MEET_BOT_PROFILE_PATH: /data/chrome-profile
       MEET_BOT_ENABLED: ${MEET_BOT_ENABLED:-false}
@@ -699,9 +1167,6 @@ services:
     volumes:
       - meet_bot_profile:/data/chrome-profile
     shm_size: "1gb"
-    depends_on:
-      mongo:
-        condition: service_healthy
 
   gateway:
     container_name: ts-gateway
@@ -726,13 +1191,31 @@ services:
         condition: service_healthy
       core-api:
         condition: service_healthy
+      client-requirements-service:
+        condition: service_healthy
       email-service:
         condition: service_healthy
       notification-service:
         condition: service_healthy
       trainer-service:
         condition: service_healthy
+      curriculum-service:
+        condition: service_healthy
+      lab-cost-service:
+        condition: service_healthy
+      purchase-order-service:
+        condition: service_healthy
+      invoice-service:
+        condition: service_healthy
+      learning-service:
+        condition: service_healthy
+      interview-service:
+        condition: service_healthy
+      travel-service:
+        condition: service_healthy
       intelligence-service:
+        condition: service_healthy
+      linkedin-service:
         condition: service_healthy
       document-service:
         condition: service_healthy
@@ -744,7 +1227,7 @@ services:
       start_period: 5s
 
 volumes:
-  mongo_data:
+  ollama_data:
   redis_data:
   celery_beat_data:
   meet_bot_profile:

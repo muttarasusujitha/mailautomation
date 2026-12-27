@@ -25,6 +25,9 @@ from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
 from app.config import get_settings
+from app.clients.finance import get_invoice_by_finance, upsert_invoice, upsert_purchase_order
+from app.clients.lab_cost import get_by_thread, upsert_by_source, update_by_source
+from app.clients.workflow_context import get_requirement
 from app.agents.email_classifier import SAFETY_SCENARIOS, classify_email
 from app.agents.po_document import extract_purchase_order_attachments
 from app.agents.natural_voice import ANNAPURNA, MURALI, apply_voice, greeting_line, signature_for
@@ -37,6 +40,7 @@ from app.calendar_client import (
 from shared.database.service import get_db
 from shared.trainer_identity import linkedin_profile_url
 from shared.trainer_certifications import extract_certification_requirements
+from shared.trainer_availability import sync_trainer_date_reservations
 from app.gmail_client import check_gmail_api_replies, check_imap_replies, generate_message_id, send_email_async
 from app.routes.templates import (
     GenericSimpleRequest,
@@ -56,6 +60,7 @@ class OfflineCoordinationCompleteRequest(BaseModel):
 
 CORE_API_URL = settings.CORE_API_URL.rstrip("/")
 TRAINER_SERVICE_URL = settings.TRAINER_SERVICE_URL.rstrip("/")
+CURRICULUM_SERVICE_URL = settings.CURRICULUM_SERVICE_URL.rstrip("/")
 DOCUMENT_SERVICE_URL = "http://document-service:8006"
 LOCAL_TZ = timezone(timedelta(hours=5, minutes=30))
 
@@ -3139,7 +3144,7 @@ async def _merge_requirement_record_context(
     if not requirement_id:
         return extracted
 
-    requirement = await db["requirements"].find_one({"requirement_id": requirement_id}, {"_id": 0})
+    requirement = await get_requirement(requirement_id)
     if not requirement:
         return extracted
 
@@ -8711,11 +8716,43 @@ async def _relay_client_logistics_answer(db: AsyncIOMotorDatabase, email_doc: Di
         smtp_config=settings_doc.get("emailCfg") or None,
         message_id_header=generate_message_id(), attachments=forwarded_attachments or None,
     )
+    whatsapp_result = {"success": False, "status": "not_attempted", "error": ""}
+    if ok:
+        shortlist = await db["shortlists"].find_one({"requirement_id": query.get("requirement_id")}, {"_id": 0}) or {}
+        trainer = next((
+            item for item in shortlist.get("top_trainers") or []
+            if _clean(item.get("trainer_id")) == _clean(query.get("trainer_id"))
+        ), {})
+        trainer_phone = _clean(
+            trainer.get("phone") or trainer.get("mobile") or trainer.get("contact_number")
+            or trainer.get("trainer_phone")
+        )
+        whatsapp_body = (
+            f"Offline training travel details for {_clean(req.get('technology_needed') or req.get('technology') or 'training')} "
+            f"[{query.get('requirement_id')}]\n"
+            f"Confirmed venue: {confirmed_venue or 'Not provided'}\n"
+            f"Google Maps pin: {client_map_url or 'Not provided'}\n"
+            f"Training dates: {_clean(req.get('training_dates') or req.get('timeline_start')) or 'To be confirmed'}\n"
+            f"Client-confirmed travel/stay terms: {client_travel_terms or 'Not provided'}\n"
+            f"Accommodation: {accommodation_value or 'Not provided'}\n"
+            f"Food/meals: {food_value or 'Not provided'}\n"
+            f"Booking documents shared by email: {', '.join(forwarded_names) or 'None'}"
+        )
+        whatsapp_result = await _send_offline_logistics_whatsapp(
+            phone=trainer_phone,
+            body=whatsapp_body,
+            requirement_id=_clean(query.get("requirement_id")),
+            trainer_id=_clean(query.get("trainer_id")),
+            email_id=_clean(email_doc.get("email_id") or email_doc.get("gmail_message_id")),
+        )
     now = _now()
     await db["trainer_logistics_queries"].update_one({"query_id": query["query_id"]}, {"$set": {
         "status": "trainer_answer_sent" if ok else "trainer_answer_failed",
         "client_answer": text,
         "forwarded_attachment_names": forwarded_names,
+        "trainer_whatsapp_status": whatsapp_result.get("status") or ("sent" if whatsapp_result.get("success") else "failed"),
+        "trainer_whatsapp_id": whatsapp_result.get("whatsapp_id") or "",
+        "trainer_whatsapp_error": whatsapp_result.get("error") or "",
         "generation_source": source,
         "updated_at": now,
     }})
@@ -8740,6 +8777,9 @@ async def _relay_client_logistics_answer(db: AsyncIOMotorDatabase, email_doc: Di
         "top_trainers.$.post_interview_logistics.map_pin_confirmed": bool(client_map_url),
         "top_trainers.$.post_interview_logistics.travel_budget_confirmed": bool(client_travel_terms),
         "top_trainers.$.post_interview_logistics.final_package_ready": bool(ok),
+        "top_trainers.$.post_interview_logistics.trainer_whatsapp_status": whatsapp_result.get("status") or ("sent" if whatsapp_result.get("success") else "failed"),
+        "top_trainers.$.post_interview_logistics.trainer_whatsapp_id": whatsapp_result.get("whatsapp_id") or "",
+        "top_trainers.$.post_interview_logistics.trainer_whatsapp_error": whatsapp_result.get("error") or "",
         "top_trainers.$.post_interview_logistics.missing_client_confirmations": [],
         "top_trainers.$.updated_at": now,
     }
@@ -8754,7 +8794,43 @@ async def _relay_client_logistics_answer(db: AsyncIOMotorDatabase, email_doc: Di
             {"query_id": query["query_id"]},
             {"$set": {"pending_booking_documents": []}},
         )
-    return {"attempted": True, "success": bool(ok), "error": error or "", "forwarded_attachment_names": forwarded_names, "venue_address": confirmed_venue, "venue_maps_url": trainer_map_url, "map_pin_confirmed": bool(client_map_url)}
+    return {
+        "attempted": True, "success": bool(ok), "error": error or "",
+        "whatsapp": whatsapp_result, "forwarded_attachment_names": forwarded_names,
+        "venue_address": confirmed_venue, "venue_maps_url": trainer_map_url,
+        "map_pin_confirmed": bool(client_map_url),
+    }
+
+
+async def _send_offline_logistics_whatsapp(
+    *, phone: str, body: str, requirement_id: str, trainer_id: str, email_id: str = "",
+) -> Dict[str, Any]:
+    """Send confirmed offline logistics and preserve provider delivery status."""
+    number = _clean(phone)
+    if not number:
+        return {"success": False, "status": "missing_phone", "error": "Selected trainer has no saved WhatsApp phone number."}
+    settings = get_settings()
+    notification_url = str(getattr(settings, "NOTIFICATION_SERVICE_URL", "http://notification-service:8003")).rstrip("/")
+    try:
+        async with httpx.AsyncClient(timeout=15) as client:
+            response = await client.post(
+                f"{notification_url}/api/v1/notifications/whatsapp/send",
+                json={
+                    "to_number": number,
+                    "recipient_type": "trainer",
+                    "event_type": "offline_logistics_client_details",
+                    "body": body,
+                    "context": {"requirement_id": requirement_id, "trainer_id": trainer_id, "email_id": email_id},
+                },
+            )
+        response.raise_for_status()
+        result = response.json() or {"success": False, "status": "unknown"}
+        if result.get("success") is not True:
+            result.setdefault("error", "WhatsApp provider did not confirm delivery.")
+        return result
+    except Exception as exc:
+        logger.warning("Offline logistics WhatsApp relay failed for %s/%s: %s", requirement_id, trainer_id, exc)
+        return {"success": False, "status": "failed", "error": str(exc)[:500]}
 
 
 def _client_confirmed_google_maps_url(text: Any) -> str:
@@ -10862,6 +10938,29 @@ async def _handle_client_selection_reply(
     if not requirement_id or not trainer_id:
         return {"attempted": True, "success": False, "reason": "missing_requirement_or_trainer_link"}
 
+    requirements_collection = db["requirements"]
+    requirement_reader = getattr(requirements_collection, "find_one", None)
+    requirement = await requirement_reader(
+        {"requirement_id": requirement_id}, {"_id": 0},
+    ) if requirement_reader else {}
+    requirement = requirement or {}
+    # Lightweight workflow fixtures can omit persistence collections. Production
+    # Mongo databases always expose the reservation collection through db[name].
+    reservation_store_available = not isinstance(db, dict) or "trainer_date_reservations" in db
+    if reservation_store_available and requirement_reader:
+        acquired, reservation_status, reserved_dates = await sync_trainer_date_reservations(
+            db, requirement_id, trainer_id, requirement,
+        )
+        if not acquired:
+            return {
+                "attempted": True,
+                "success": False,
+                "reason": "trainer_date_conflict",
+                "error": reservation_status,
+            }
+    else:
+        reservation_status, reserved_dates = "dates_unconfirmed", []
+
     now = _now()
     update = {
         "top_trainers.$.pipeline_status": "selected",
@@ -10891,6 +10990,8 @@ async def _handle_client_selection_reply(
             "selected_trainer_name": trainer_doc.get("name") or trainer_doc.get("trainer_name") or email_doc.get("trainer_name") or "Trainer",
             "selection_status": "selected",
             "status": "active",
+            "availability_reservation_status": reservation_status,
+            "availability_reserved_dates": reserved_dates,
             "updated_at": now,
         }},
     )
@@ -10902,9 +11003,7 @@ async def _handle_client_selection_reply(
         or email_doc.get("domain")
         or "training"
     )
-    requirements_collection = db["requirements"]
-    requirement_reader = getattr(requirements_collection, "find_one", None)
-    requirement = await requirement_reader({"requirement_id": requirement_id}, {"_id": 0}) if requirement_reader else {}
+    requirement = await requirement_reader({"requirement_id": requirement_id}, {"_id": 0}) if requirement_reader else requirement
     requirement = requirement or {}
     offline = _is_offline_requirement(requirement)
     if offline:
@@ -12674,6 +12773,13 @@ async def _update_existing_requirement_from_extracted(
             "training_status": 1,
             "pipeline_target": 1,
             "pipeline_page": 1,
+            "selected_trainer_id": 1,
+            "training_dates": 1,
+            "preferred_dates": 1,
+            "timeline_start": 1,
+            "timeline_end": 1,
+            "company_id": 1,
+            "client_email": 1,
         },
     ) or {}
     existing_flow = " ".join(
@@ -12795,6 +12901,29 @@ async def _update_existing_requirement_from_extracted(
     budget = extracted.get("budget_total") or extracted.get("budget_per_day")
     if budget not in (None, "", []):
         update["budget"] = budget
+
+    schedule_fields = ("training_dates", "preferred_dates", "timeline_start", "timeline_end")
+    selected_trainer_id = _clean(existing_requirement.get("selected_trainer_id"))
+    if selected_trainer_id and any(field in update for field in schedule_fields):
+        reservation_store_available = not isinstance(db, dict) or "trainer_date_reservations" in db
+        if reservation_store_available:
+            schedule_requirement = {**existing_requirement, **update, "requirement_id": requirement_id}
+            acquired, reservation_status, reserved_dates = await sync_trainer_date_reservations(
+                db, requirement_id, selected_trainer_id, schedule_requirement,
+            )
+            if acquired:
+                update["availability_reservation_status"] = reservation_status
+                update["availability_reserved_dates"] = reserved_dates
+                update.pop("pending_training_schedule", None)
+                update.pop("availability_conflict_detail", None)
+            else:
+                update["pending_training_schedule"] = {
+                    field: update[field] for field in schedule_fields if field in update
+                }
+                for field in schedule_fields:
+                    update.pop(field, None)
+                update["availability_reservation_status"] = "conflict"
+                update["availability_conflict_detail"] = reservation_status
 
     if len(update) > 1:
         await db["requirements"].update_one(
@@ -13254,7 +13383,7 @@ async def _create_revised_lab_cost_attachment(
         async with httpx.AsyncClient(timeout=90) as client:
             if toc is None:
                 toc_response = await _post_with_local_fallback(
-                    client, f"{TRAINER_SERVICE_URL}/api/v1/toc/generate", json=toc_payload,
+                    client, f"{CURRICULUM_SERVICE_URL}/api/v1/toc/generate", json=toc_payload,
                 )
                 if toc_response.status_code >= 400:
                     logger.error("Lab-cost TOC generation failed: %s", toc_response.text[:300])
@@ -13361,7 +13490,7 @@ async def _create_standalone_toc_attachments(
             if toc_data is None:
                 toc_response = await _post_with_local_fallback(
                     client,
-                    f"{TRAINER_SERVICE_URL}/api/v1/toc/generate",
+                    f"{CURRICULUM_SERVICE_URL}/api/v1/toc/generate",
                     json={
                         "domain": technology,
                         "duration_days": max(1, days),
@@ -13389,7 +13518,7 @@ async def _create_standalone_toc_attachments(
             try:
                 pdf_response = await _post_with_local_fallback(
                     client,
-                    f"{TRAINER_SERVICE_URL}/api/v1/toc/generate-pdf",
+                    f"{CURRICULUM_SERVICE_URL}/api/v1/toc/generate-pdf",
                     json={"toc": toc_data},
                 )
                 if pdf_response.status_code == 200 and pdf_response.content.startswith(b"%PDF"):
@@ -13940,12 +14069,7 @@ async def _process_client_requirement_email(
         # client's reply so answering one missing question can complete the
         # quote instead of starting the discovery again.
         lab_thread_id = _clean(email_doc.get("gmail_thread_id") or email_doc.get("thread_id"))
-        previous_lab_query: Dict[str, Any] = {"client_email": sender_email}
-        if lab_thread_id:
-            previous_lab_query["gmail_thread_id"] = lab_thread_id
-        previous_lab_request = await db["lab_cost_requests"].find_one(
-            previous_lab_query, {"_id": 0}, sort=[("updated_at", -1)],
-        )
+        previous_lab_request = await get_by_thread(sender_email, lab_thread_id)
         if previous_lab_request:
             for field in (
                 "technology_needed", "technology", "domain", "duration_days",
@@ -14079,9 +14203,8 @@ async def _process_client_requirement_email(
                 "client_name": email_doc.get("from_name") or "",
                 "toc_requested": asks_toc,
             }
-            await db["lab_cost_requests"].update_one(
-                {"source_email_id": email_doc.get("email_id") or lab_request_id},
-                {"$set": {
+            source_request_id = email_doc.get("email_id") or lab_request_id
+            await upsert_by_source(source_request_id, {
                     **standalone_requirement,
                     "source_email_id": email_doc.get("email_id") or "",
                     "gmail_thread_id": _clean(email_doc.get("gmail_thread_id") or email_doc.get("thread_id")),
@@ -14091,9 +14214,7 @@ async def _process_client_requirement_email(
                     "lab_context": lab_context,
                     "status": "generating_workbook",
                     "updated_at": _now(),
-                }, "$setOnInsert": {"created_at": _now()}},
-                upsert=True,
-            )
+                })
             source_agenda = {}
             attachment = await _create_revised_lab_cost_attachment(
                 db,
@@ -14131,9 +14252,7 @@ async def _process_client_requirement_email(
                 reply = await _humanize_verified_client_reply(db, email_doc, lab_classification, standalone_requirement, subject, body, reply)
                 if attachment.get("pricing_review_required"):
                     now = _now()
-                    await db["lab_cost_requests"].update_one(
-                        {"source_email_id": email_doc.get("email_id") or lab_request_id},
-                        {"$set": {
+                    await update_by_source(source_request_id, {
                             "status": "auto_repriced",
                             "pricing_review_required": False,
                             "auto_accepted_rate_change": True,
@@ -14141,8 +14260,7 @@ async def _process_client_requirement_email(
                             "workbook_filename": attachment.get("filename"),
                             "quote_toc": source_agenda["toc"],
                             "updated_at": now,
-                        }},
-                    )
+                        })
                 send_result = await _send_client_auto_reply(
                     db, {**email_doc, "from_email": sender_email, "email_classification": lab_classification,
                          "office_mail_category": scenario}, reply,
@@ -14150,24 +14268,20 @@ async def _process_client_requirement_email(
                     mail_type_override="client_toc_and_lab_cost" if asks_toc else "client_lab_cost_estimate",
                 )
                 success = bool(send_result.get("success"))
-                await db["lab_cost_requests"].update_one(
-                    {"source_email_id": email_doc.get("email_id") or lab_request_id},
-                    {"$set": {
+                await update_by_source(source_request_id, {
                         "status": "reviewed_no_reply" if send_result.get("suppressed") else (("toc_and_lab_sent" if asks_toc else "estimate_sent") if success else "estimate_send_failed"),
                         "workbook_filename": attachment["filename"],
                         "lab_client_price": float(attachment.get("client_lab_amount") or 0),
                         "updated_at": _now(),
-                    }},
-                )
+                    })
                 await db["client_emails"].update_one({"email_id": email_doc.get("email_id")}, {"$set": {"processed": True, "status": "reviewed_no_reply" if send_result.get("suppressed") else ("auto_sent" if success else "reply_failed"), "reply_status": "not_sent" if send_result.get("suppressed") else ("sent" if success else "failed"), "classification_reason": "toc_and_lab_sent" if asks_toc else "standalone_lab_cost_estimate_sent", "reply_template_key": reply.get("template_key") or "", "lab_cost_context": lab_context, "lab_cost_attachments": [item["filename"] for item in delivery_files], "updated_at": _now()}})
                 return {"processed": True, "email_id": email_doc.get("email_id"), "status": "reviewed_no_reply" if send_result.get("suppressed") else ("auto_sent" if success else "reply_failed"), "reason": "toc_and_lab_sent" if asks_toc else "standalone_lab_cost_estimate_sent", "auto_reply": send_result}
         # Persist incomplete standalone enquiries too.  The next reply in
         # this client thread will merge these fields and generate the workbook
         # as soon as the final required input is supplied.
         lab_request_id = f"LAB-{uuid.uuid4().hex[:10].upper()}"
-        await db["lab_cost_requests"].update_one(
-            {"source_email_id": email_doc.get("email_id") or lab_request_id},
-            {"$set": {
+        source_request_id = email_doc.get("email_id") or lab_request_id
+        await upsert_by_source(source_request_id, {
                 **extracted,
                 "requirement_id": lab_request_id,
                 "client_email": sender_email,
@@ -14178,9 +14292,7 @@ async def _process_client_requirement_email(
                 "lab_context": lab_context,
                 "status": "awaiting_inputs",
                 "updated_at": _now(),
-            }, "$setOnInsert": {"created_at": _now()}},
-            upsert=True,
-        )
+            })
         lab_scenario = "client_asks_toc_and_lab_cost" if asks_toc else "client_asks_lab_cost"
         lab_classification = {
             "person_type": "corporate_client",
@@ -15332,10 +15444,7 @@ async def _process_client_requirement_email(
         ):
             # The training invoice only; the PO's separate lab invoice also
             # carries source_finance_id and must not be overwritten here.
-            training_invoice_query = {"source_finance_id": finance_id, "invoice_kind": {"$ne": "lab"}, "status": {"$ne": "superseded"}}
-            existing_invoice = await db["invoices"].find_one(
-                training_invoice_query, {"_id": 0, "invoice_id": 1, "po_id": 1},
-            ) or {}
+            existing_invoice = await get_invoice_by_finance(finance_id)
             po_id = existing_invoice.get("po_id") or f"PO-{uuid.uuid4().hex[:10].upper()}"
             invoice_id = existing_invoice.get("invoice_id") or f"INV-{uuid.uuid4().hex[:10].upper()}"
             # A combined client PO is still fulfilled by two client invoices.
@@ -15369,8 +15478,8 @@ async def _process_client_requirement_email(
                 "balance_due": round(amount + gst_amount, 2), "status": "draft", "source_finance_id": finance_id,
                 "requirement_id": email_doc.get("requirement_id") or "", "updated_at": now,
             }
-            await db["purchase_orders"].update_one({"source_finance_id": finance_id}, {"$set": draft_po, "$setOnInsert": {"created_at": now}}, upsert=True)
-            await db["invoices"].update_one(training_invoice_query, {"$set": draft_invoice, "$setOnInsert": {"created_at": now}}, upsert=True)
+            await upsert_purchase_order(draft_po)
+            await upsert_invoice(draft_invoice)
             await db["finance_approvals"].update_one(
                 {"finance_id": finance_id},
                 {"$set": {"po_id": po_id, "invoice_id": invoice_id, "invoice_status": "draft", "status": "pending_human_approval", "updated_at": now}},

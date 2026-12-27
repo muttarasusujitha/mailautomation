@@ -10,6 +10,7 @@ from pymongo.errors import DuplicateKeyError
 from app.celery_app import celery_app
 from app.config import get_settings
 from shared.markdown_archive import markdown_revision
+from shared.database.connection import _require_atlas_uri
 
 logger = logging.getLogger(__name__)
 
@@ -142,6 +143,7 @@ def sync_requirements():
     if not bucket or not prefix:
         raise ValueError("Configure REQUIREMENT_S3_BUCKET and REQUIREMENT_S3_PREFIX")
     s3 = boto3.client("s3", region_name=settings.S3_REGION)
+    _require_atlas_uri(settings.MONGODB_URL)
     with MongoClient(settings.MONGODB_URL) as client:
         return archive_batch(client[settings.MONGODB_DB_NAME], s3, bucket, prefix)
 
@@ -154,6 +156,7 @@ def sync_markdown():
     prefix = settings.MARKDOWN_S3_PREFIX.strip("/")
     if not prefix or not settings.MARKDOWN_S3_BUCKET.strip():
         raise ValueError("Configure MARKDOWN_S3_BUCKET and MARKDOWN_S3_PREFIX")
+    _require_atlas_uri(settings.MONGODB_URL)
     with MongoClient(settings.MONGODB_URL) as client:
         return archive_batch(client[settings.MONGODB_DB_NAME], boto3.client("s3", region_name=settings.S3_REGION),
                              settings.MARKDOWN_S3_BUCKET, prefix, markdown=True)

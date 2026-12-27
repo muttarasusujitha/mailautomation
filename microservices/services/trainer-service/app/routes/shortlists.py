@@ -1,6 +1,7 @@
 """Shortlist management — send mail, send interview link, send client slots."""
 import asyncio
 import base64
+import hmac
 from html import escape
 import logging
 import math
@@ -12,11 +13,16 @@ from typing import Any, Dict, List, Optional
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from motor.motor_asyncio import AsyncIOMotorDatabase
 from pydantic import BaseModel
 
 from shared.database.service import get_db
+from shared.trainer_availability import (
+    TERMINAL_REQUIREMENT_STATES,
+    trainer_has_date_conflict as shared_trainer_has_date_conflict,
+    training_date_keys,
+)
 from shared.object_storage import download_bytes
 from shared.generation_mode import application_ai_enabled
 from shared.trainer_identity import linkedin_profile_url
@@ -28,6 +34,146 @@ router = APIRouter()
 logger = logging.getLogger(__name__)
 settings = get_settings()
 LOCAL_TZ = timezone(timedelta(hours=5, minutes=30))
+
+
+@router.get("/internal/by-requirement/{requirement_id}")
+async def internal_shortlist_by_requirement(
+    requirement_id: str,
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    if not settings.INTERNAL_SERVICE_TOKEN or not x_internal_service_token or not hmac.compare_digest(
+        settings.INTERNAL_SERVICE_TOKEN, x_internal_service_token
+    ):
+        raise HTTPException(401, "Valid internal service token required")
+    document = await db["shortlists"].find_one({"requirement_id": requirement_id}, {"_id": 0})
+    return {"shortlist": document or {}}
+
+
+def _mail1_retry_eligibility(retry_before: datetime, stale_claim_before: datetime) -> Dict[str, Any]:
+    return {"$and": [
+        {"$or": [
+            {"last_mail_error": {"$exists": True, "$nin": [None, ""]},
+             "last_mail_type_attempted": {"$in": ["mail1", "first"]},
+             "last_mail_attempted_at": {"$lte": retry_before}},
+            {"pipeline_status": {"$in": ["shortlisted", "pending"]},
+             "last_mail_attempted_at": {"$exists": False},
+             "last_mail_type_attempted": {"$exists": False}},
+        ]},
+        {"$or": [
+            {"mail1_retry_claimed_at": {"$exists": False}},
+            {"mail1_retry_claimed_at": None},
+            {"mail1_retry_claimed_at": {"$lte": stale_claim_before}},
+        ]},
+    ]}
+
+
+@router.get("/internal/mail1-retry-candidates")
+async def internal_mail1_retry_candidates(
+    retry_before: datetime,
+    stale_claim_before: datetime,
+    limit: int = Query(default=100, ge=1, le=500),
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    if not settings.INTERNAL_SERVICE_TOKEN or not x_internal_service_token or not hmac.compare_digest(
+        settings.INTERNAL_SERVICE_TOKEN, x_internal_service_token
+    ):
+        raise HTTPException(401, "Valid internal service token required")
+    eligible = _mail1_retry_eligibility(retry_before, stale_claim_before)
+    cursor = db["shortlists"].find(
+        {"top_trainers": {"$elemMatch": eligible}},
+        {"_id": 0, "requirement_id": 1, "client_email": 1, "client_contact_email": 1, "top_trainers": 1},
+    ).limit(limit)
+    return {"items": [document async for document in cursor]}
+
+
+@router.post("/internal/mail1-retry/claim")
+async def internal_claim_mail1_retry(
+    payload: Dict[str, Any],
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    if not settings.INTERNAL_SERVICE_TOKEN or not x_internal_service_token or not hmac.compare_digest(
+        settings.INTERNAL_SERVICE_TOKEN, x_internal_service_token
+    ):
+        raise HTTPException(401, "Valid internal service token required")
+    try:
+        requirement_id = str(payload["requirement_id"])
+        trainer_id = str(payload["trainer_id"])
+        claim_id = str(payload["claim_id"]).strip()
+        now = datetime.fromisoformat(str(payload["now"]).replace("Z", "+00:00")).replace(tzinfo=None)
+        retry_before = datetime.fromisoformat(str(payload["retry_before"]).replace("Z", "+00:00")).replace(tzinfo=None)
+        stale_claim_before = datetime.fromisoformat(str(payload["stale_claim_before"]).replace("Z", "+00:00")).replace(tzinfo=None)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise HTTPException(422, "Mail 1 retry claim is invalid") from exc
+    if not requirement_id.strip() or not trainer_id.strip() or not claim_id:
+        raise HTTPException(422, "Mail 1 retry claim is invalid")
+    eligible = _mail1_retry_eligibility(retry_before, stale_claim_before)
+    claim = await db["shortlists"].find_one_and_update(
+        {"requirement_id": requirement_id, "top_trainers": {"$elemMatch": {"trainer_id": trainer_id, **eligible}}},
+        {"$set": {
+            "top_trainers.$.mail1_retry_claimed_at": now,
+            "top_trainers.$.mail1_retry_claim_id": claim_id,
+        }},
+        projection={"_id": 0, "requirement_id": 1},
+    )
+    return {"claimed": bool(claim)}
+
+
+@router.post("/internal/mail1-retry/release")
+async def internal_release_mail1_retry(
+    payload: Dict[str, str],
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    if not settings.INTERNAL_SERVICE_TOKEN or not x_internal_service_token or not hmac.compare_digest(
+        settings.INTERNAL_SERVICE_TOKEN, x_internal_service_token
+    ):
+        raise HTTPException(401, "Valid internal service token required")
+    requirement_id = str(payload.get("requirement_id") or "").strip()
+    trainer_id = str(payload.get("trainer_id") or "").strip()
+    claim_id = str(payload.get("claim_id") or "").strip()
+    if not requirement_id or not trainer_id or not claim_id:
+        raise HTTPException(422, "Requirement and trainer IDs are required")
+    await db["shortlists"].update_one(
+        {
+            "requirement_id": requirement_id,
+            "top_trainers": {"$elemMatch": {"trainer_id": trainer_id, "mail1_retry_claim_id": claim_id}},
+        },
+        {"$unset": {
+            "top_trainers.$.mail1_retry_claimed_at": "",
+            "top_trainers.$.mail1_retry_claim_id": "",
+        }},
+    )
+    return {"released": True}
+
+
+@router.post("/internal/interview-no-show")
+async def internal_mark_interview_no_show(
+    payload: Dict[str, str],
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    if not settings.INTERNAL_SERVICE_TOKEN or not x_internal_service_token or not hmac.compare_digest(
+        settings.INTERNAL_SERVICE_TOKEN, x_internal_service_token
+    ):
+        raise HTTPException(401, "Valid internal service token required")
+    requirement_id = str(payload.get("requirement_id") or "").strip()
+    trainer_id = str(payload.get("trainer_id") or "").strip()
+    if not requirement_id or not trainer_id:
+        raise HTTPException(422, "Requirement and trainer IDs are required")
+    now = datetime.utcnow()
+    result = await db["shortlists"].update_one(
+        {"requirement_id": requirement_id, "top_trainers.trainer_id": trainer_id},
+        {"$set": {
+            "top_trainers.$.slot_status": "interview_no_show_awaiting_reply",
+            "top_trainers.$.no_show_notice_sent_at": now,
+            "top_trainers.$.updated_at": now,
+            "updated_at": now,
+        }},
+    )
+    return {"updated": bool(result.modified_count), "matched": bool(result.matched_count)}
 
 
 def _sample_availability_slots() -> str:
@@ -1076,6 +1222,14 @@ def _has_explicit_proposal_intent(requirement: Dict[str, Any]) -> bool:
 
 
 def _is_proposal_requirement(requirement: Dict[str, Any]) -> bool:
+    # A present pipeline_page is the list membership source. When it is
+    # absent, preserve explicit batch flow and client intent before using the
+    # legacy pipeline_target fallback.
+    page = _clean(requirement.get("pipeline_page")).lower().strip("/")
+    if page in {"shortlist", "shortlist1"}:
+        return page == "shortlist"
+    if page in {"linkedin-pipeline", "linkedin_pipeline"}:
+        return False
     if _has_explicit_proposal_intent(requirement):
         return True
     flow_value = _clean(
@@ -1087,7 +1241,7 @@ def _is_proposal_requirement(requirement: Dict[str, Any]) -> bool:
         return True
     if "confirmed" in flow_value:
         return False
-    target = _clean(requirement.get("pipeline_target") or requirement.get("pipeline_page")).lower().strip("/")
+    target = _clean(requirement.get("pipeline_target")).lower().strip("/")
     if target in {"shortlist", "shortlist1"}:
         return target == "shortlist"
     # Explicit workflow classification is authoritative.  Client prose such
@@ -1719,6 +1873,7 @@ def _technology_tokens(value: Any) -> List[str]:
 def _date_tokens(value: Any) -> set[str]:
     text = _clean(value).lower()
     tokens: set[str] = set()
+    tokens.update(re.findall(r"\b\d{4}-\d{2}-\d{2}\b", text))
     for match in re.finditer(r"\b\d{1,2}\s*[/-]\s*\d{1,2}(?:\s*[/-]\s*\d{2,4})?\b", text):
         tokens.add(re.sub(r"\s+", "", match.group(0)))
     for match in re.finditer(
@@ -1737,10 +1892,14 @@ def _requirement_date_tokens(requirement: Dict[str, Any]) -> set[str]:
 
 
 async def _trainer_has_date_conflict(db: AsyncIOMotorDatabase, trainer_id: str, requirement: Dict[str, Any]) -> bool:
-    required_tokens = _requirement_date_tokens(requirement)
-    if not trainer_id or not required_tokens:
+    if not trainer_id:
         return False
-    active_stages = {"slot_booked", "interview_scheduled", "selected", "toc_requested", "toc_received_pending", "training_confirmed"}
+    if await shared_trainer_has_date_conflict(db, trainer_id, requirement):
+        return True
+    required_tokens = _requirement_date_tokens(requirement)
+    if not required_tokens:
+        return False
+    active_stages = {"selected", "toc_requested", "toc_received_pending", "training_confirmed", "po_requested", "client_po_received", "invoice_generated", "invoice_draft_sent_for_review", "invoice_sent"}
     cursor = db["shortlists"].find(
         {"top_trainers.trainer_id": trainer_id},
         {"_id": 0, "requirement_id": 1, "training_dates": 1, "timeline_start": 1, "timeline_end": 1, "top_trainers": 1},
@@ -1749,6 +1908,9 @@ async def _trainer_has_date_conflict(db: AsyncIOMotorDatabase, trainer_id: str, 
         if shortlist.get("requirement_id") == requirement.get("requirement_id"):
             continue
         linked_req = await db["requirements"].find_one({"requirement_id": shortlist.get("requirement_id")}, {"_id": 0}) or {}
+        linked_selection = linked_req.get("selected_trainer_id")
+        if linked_selection == "" or (linked_selection is not None and str(linked_selection) != str(trainer_id)):
+            continue
         for trainer in shortlist.get("top_trainers") or []:
             if _clean(trainer.get("trainer_id")) != _clean(trainer_id):
                 continue
@@ -1773,6 +1935,10 @@ async def _already_selected_trainer_ids(
     requirement: Dict[str, Any],
 ) -> set[str]:
     """Find trainers already selected for another requirement."""
+    # With explicit dates, the date-conflict filter below decides availability.
+    # Keep the older global hold only while this requirement has no usable dates.
+    if training_date_keys(requirement):
+        return set()
     requirement_id = _clean(requirement.get("requirement_id"))
     selected_stages = {
         "selected",
@@ -1792,9 +1958,11 @@ async def _already_selected_trainer_ids(
             "requirement_id": {"$ne": requirement_id},
             "selected_trainer_id": {"$exists": True, "$nin": [None, ""]},
         },
-        {"_id": 0, "selected_trainer_id": 1},
+        {"_id": 0, "selected_trainer_id": 1, "status": 1},
     )
     async for item in requirements:
+        if _clean(item.get("status")).lower() in TERMINAL_REQUIREMENT_STATES:
+            continue
         selected_id = _clean(item.get("selected_trainer_id"))
         if selected_id:
             selected_ids.add(selected_id)
@@ -1812,6 +1980,15 @@ async def _already_selected_trainer_ids(
         {"_id": 0, "requirement_id": 1, "top_trainers": 1},
     )
     async for shortlist in shortlists:
+        linked_requirement = await db["requirements"].find_one(
+            {"requirement_id": shortlist.get("requirement_id")},
+            {"_id": 0, "selected_trainer_id": 1, "status": 1},
+        ) or {}
+        if _clean(linked_requirement.get("status")).lower() in TERMINAL_REQUIREMENT_STATES:
+            continue
+        linked_selection = linked_requirement.get("selected_trainer_id")
+        if linked_selection == "":
+            continue
         for trainer in shortlist.get("top_trainers") or []:
             stage = _clean(trainer.get("pipeline_status") or trainer.get("status")).lower()
             if (
@@ -1820,7 +1997,7 @@ async def _already_selected_trainer_ids(
                 or stage in selected_stages
             ):
                 trainer_id = _clean(trainer.get("trainer_id"))
-                if trainer_id:
+                if trainer_id and (linked_selection in (None, "") or str(linked_selection) == trainer_id):
                     selected_ids.add(trainer_id)
     return selected_ids
 
@@ -2942,6 +3119,19 @@ async def _build_toc(requirement: Dict[str, Any], trainer: Dict[str, Any], db: A
         if not toc_data:
             return None
         toc_data = dict(toc_data)
+        pipeline_page = _clean(requirement.get("pipeline_page")).lower()
+        pipeline_target = _clean(requirement.get("pipeline_target")).lower()
+        batch_flow = _clean(
+            requirement.get("batch_flow") or requirement.get("batch_type") or requirement.get("requirement_type")
+        ).lower()
+        if pipeline_page == "shortlist1" or (
+            pipeline_page not in {"shortlist", "linkedin-pipeline", "linkedin_pipeline"}
+            and not _is_proposal_requirement(requirement)
+            and ("confirmed" in batch_flow or (not batch_flow and pipeline_target == "shortlist1"))
+        ):
+            # Override older saved ToCs as well as newly generated ones at the
+            # confirmed client handoff boundary.
+            toc_data["excel_layout"] = "confirmed_batch"
         quality = toc_data.get("quality") or {}
         evaluation = quality.get("content_evaluation") or {}
         if (
@@ -3445,7 +3635,7 @@ async def _sync_shortlist_with_trainers(
         for trainer in available_trainers
         if (scored_trainer := _score_trainer(trainer, requirement)) is not None
     ]
-    if _requirement_date_tokens(requirement):
+    if _requirement_date_tokens(requirement) or training_date_keys(requirement):
         scored = [
             trainer for trainer in scored
             if not await _trainer_has_date_conflict(db, _clean(trainer.get("trainer_id")), requirement)
@@ -3529,6 +3719,10 @@ async def _sync_shortlist_with_trainers(
     doc = {
         "shortlist_id": existing.get("shortlist_id") or f"SL-{uuid.uuid4().hex[:8].upper()}",
         "requirement_id": req_id,
+        "company_id": requirement.get("company_id", ""),
+        "client_company": requirement.get("client_company", ""),
+        "client_contact_name": requirement.get("client_contact_name") or requirement.get("client_name", ""),
+        "client_contact_email": requirement.get("client_contact_email") or requirement.get("client_email", ""),
         "technology_needed": requirement.get("technology_needed", ""),
         "top_trainers": top_trainers,
         "total_matched": len(scored),
@@ -3635,7 +3829,12 @@ def _workflow_summary(doc: Dict[str, Any]) -> Dict[str, Any]:
         for t in trainers
     ):
         status, current_stage = "in_progress", "trainer_selected"
-    elif "interview_scheduled" in stages:
+    elif any(
+        _clean(trainer.get("pipeline_status") or trainer.get("status")).lower()
+        in {"interview_scheduled", "interview_completed"}
+        and trainer in delivered
+        for trainer in trainers
+    ):
         status, current_stage = "in_progress", "interview_link_sent"
     elif delivered:
         status, current_stage = "in_progress", "client_handoff_sent"

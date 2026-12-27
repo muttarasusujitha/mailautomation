@@ -5,7 +5,7 @@ from pydantic import Field
 
 
 class Settings(BaseSettings):
-    MONGODB_URL: str = "mongodb://mongo:27017"
+    MONGODB_URL: str = ""
     MONGODB_DB_NAME: str = "trainersync"
     MEET_BOT_ENABLED: bool = False
     MEET_BOT_PROFILE_PATH: str = "/data/chrome-profile"

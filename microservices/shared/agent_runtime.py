@@ -198,7 +198,12 @@ def _select_agent_candidates(
     return [candidate for candidate in candidates if candidate and candidate.agent_role == agent_role]
 
 
-async def _log_decision(db: AsyncIOMotorDatabase, payload: AgentDecisionCreate, deduplicate: bool = False) -> Optional[Dict[str, Any]]:
+async def _log_decision(
+    db: AsyncIOMotorDatabase,
+    payload: AgentDecisionCreate,
+    deduplicate: bool = False,
+    orchestration_id: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
     if payload.agent_role not in AGENT_ROLES:
         raise HTTPException(400, f"Unknown agent_role: {payload.agent_role}")
     now = _now()
@@ -222,6 +227,8 @@ async def _log_decision(db: AsyncIOMotorDatabase, payload: AgentDecisionCreate, 
             "updated_at": now,
         }
     )
+    if orchestration_id:
+        doc["orchestration_id"] = orchestration_id
     try:
         await db["agent_decisions"].insert_one(doc)
     except DuplicateKeyError:
@@ -1107,6 +1114,7 @@ async def list_agent_decisions(
     entity_type: Optional[str] = Query(None),
     entity_id: Optional[str] = Query(None),
     agent_role: Optional[str] = Query(None),
+    orchestration_id: Optional[str] = Query(None),
     requires_human: Optional[bool] = Query(None),
     limit: int = Query(50, ge=1, le=200),
     db: AsyncIOMotorDatabase = Depends(get_db),
@@ -1118,6 +1126,10 @@ async def list_agent_decisions(
         query["entity_id"] = entity_id
     if agent_role:
         query["agent_role"] = agent_role
+    if orchestration_id:
+        if not re.fullmatch(r"ORC-[A-F0-9]{12}", orchestration_id):
+            raise HTTPException(400, "Invalid orchestration ID")
+        query["orchestration_id"] = orchestration_id
     if requires_human is not None:
         query["requires_human"] = requires_human
     items = await db["agent_decisions"].find(query, {"_id": 0}).sort("created_at", -1).limit(limit).to_list(limit)
@@ -1129,10 +1141,13 @@ async def list_agent_decisions(
 async def run_agent_orchestrator(
     limit: int = Query(25, ge=1, le=100),
     dry_run: bool = Query(False),
+    orchestration_id: Optional[str] = Query(None),
     agent_role: Optional[str] = None,
     internal_token: Optional[str] = Header(None, alias="X-Internal-Service-Token"),
     db: AsyncIOMotorDatabase = Depends(get_db),
 ):
+    if orchestration_id and not re.fullmatch(r"ORC-[A-F0-9]{12}", orchestration_id):
+        raise HTTPException(400, "Invalid orchestration ID")
     configured_role = settings.AGENT_ROLE
     if configured_role:
         expected_token = settings.INTERNAL_SERVICE_TOKEN
@@ -1220,14 +1235,21 @@ async def run_agent_orchestrator(
             continue
         if dry_run:
             decision = candidate.model_dump()
+            decision["orchestration_id"] = orchestration_id
             decision["requires_human"] = _requires_human(candidate.action, candidate.confidence, candidate.requires_human)
             decision["status"] = "planned"
             decision["action_execution"] = await _execute_agent_action(db, candidate, decision, dry_run=True)
             decisions.append(decision)
             continue
-        decision = await _log_decision(db, candidate, deduplicate=True)
+        decision = await _log_decision(db, candidate, deduplicate=True, orchestration_id=orchestration_id)
         if decision:
             decision["action_execution"] = await _execute_agent_action(db, candidate, decision)
+            if orchestration_id:
+                decision["orchestration_id"] = orchestration_id
+                await db["agent_decisions"].update_one(
+                    {"decision_id": decision["decision_id"]},
+                    {"$set": {"orchestration_id": orchestration_id}},
+                )
             decision["status"] = (
                 "pending_payment_approval" if decision["action_execution"].get("approval_required")
                 else "completed" if decision["action_execution"].get("success")
@@ -1239,6 +1261,7 @@ async def run_agent_orchestrator(
 
     return {
         "success": True,
+        "orchestration_id": orchestration_id,
         "dry_run": dry_run,
         "agent_role": agent_role or "all",
         "generation_mode": await _generation_mode(db),

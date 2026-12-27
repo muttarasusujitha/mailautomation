@@ -1,17 +1,25 @@
 import re
+import hmac
 import uuid
 import logging
 import httpx
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, HTTPException, Depends, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from motor.motor_asyncio import AsyncIOMotorDatabase
 from bson import ObjectId
 from datetime import datetime
 
 from shared.database.service import get_db
 from shared.generation_mode import application_ai_enabled
+from shared.trainer_availability import (
+    company_identity,
+    sync_trainer_date_reservations,
+    trainer_has_date_conflict as shared_trainer_has_date_conflict,
+    training_date_keys,
+)
 from app.config import get_settings
+from app.clients.finance import purchase_order_for_requirement, update_purchase_order
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -21,6 +29,81 @@ EXCLUDED_TRAINER_STATUSES = {"interested", "confirmed", "declined"}
 PIPELINE_VERSION = "trainer-match-microservice-v1"
 
 
+@router.get("/internal/by-id/{requirement_id}")
+async def internal_requirement_by_id(
+    requirement_id: str,
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    settings = get_settings()
+    if not settings.INTERNAL_SERVICE_TOKEN or not x_internal_service_token or not hmac.compare_digest(
+        settings.INTERNAL_SERVICE_TOKEN, x_internal_service_token
+    ):
+        raise HTTPException(401, "Valid internal service token required")
+    document = await db.requirements.find_one(_requirement_query(requirement_id), {"_id": 0})
+    return {"requirement": document or {}}
+
+
+@router.patch("/internal/by-id/{requirement_id}/finance-status")
+async def internal_update_requirement_finance_status(
+    requirement_id: str,
+    updates: Dict[str, Any],
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    settings = get_settings()
+    if not settings.INTERNAL_SERVICE_TOKEN or not x_internal_service_token or not hmac.compare_digest(
+        settings.INTERNAL_SERVICE_TOKEN, x_internal_service_token
+    ):
+        raise HTTPException(401, "Valid internal service token required")
+    allowed = {
+        "invoice_status", "invoice_id", "invoice_number", "client_po_status", "po_id",
+        "lab_invoice_status", "trainer_po_approval_status", "trainer_po_id", "updated_at",
+    }
+    if not updates or set(updates) - allowed:
+        raise HTTPException(422, "Requirement finance update contains unsupported fields")
+    updates = dict(updates)
+    updates["updated_at"] = datetime.utcnow()
+    result = await db.requirements.update_one(_requirement_query(requirement_id), {"$set": updates})
+    if not result.matched_count:
+        raise HTTPException(404, "Requirement not found")
+    return {"updated": True, "requirement_id": requirement_id}
+
+
+@router.patch("/internal/by-id/{requirement_id}/whatsapp-group")
+async def internal_update_requirement_whatsapp_group(
+    requirement_id: str,
+    payload: Dict[str, Any],
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    settings = get_settings()
+    if not settings.INTERNAL_SERVICE_TOKEN or not x_internal_service_token or not hmac.compare_digest(
+        settings.INTERNAL_SERVICE_TOKEN, x_internal_service_token
+    ):
+        raise HTTPException(401, "Valid internal service token required")
+    scope = payload.get("scope")
+    if scope not in {"offline_logistics", "training"} or set(payload) - {"scope", "status", "group_id", "invite_link"}:
+        raise HTTPException(422, "WhatsApp group update contains unsupported fields")
+    prefix = "offline_logistics.whatsapp_group" if scope == "offline_logistics" else "whatsapp_training_group"
+    updates = {f"{prefix}_status" if scope == "offline_logistics" else f"{prefix}.status": payload.get("status", "")}
+    if scope == "offline_logistics":
+        updates = {"offline_logistics.whatsapp_group_status": payload.get("status", "")}
+        if "invite_link" in payload:
+            updates["offline_logistics.whatsapp_group_invite_link"] = payload["invite_link"]
+    else:
+        if "group_id" in payload:
+            updates["whatsapp_training_group.group_id"] = payload["group_id"]
+        if "invite_link" in payload:
+            updates["whatsapp_training_group.invite_link"] = payload["invite_link"]
+        updates["whatsapp_training_group.updated_at"] = datetime.utcnow()
+    updates["updated_at"] = datetime.utcnow()
+    result = await db.requirements.update_one(_requirement_query(requirement_id), {"$set": updates})
+    if not result.matched_count:
+        raise HTTPException(404, "Requirement not found")
+    return {"updated": True, "requirement_id": requirement_id}
+
+
 def _public_doc(doc: Optional[dict]) -> Optional[dict]:
     if not doc:
         return None
@@ -28,13 +111,9 @@ def _public_doc(doc: Optional[dict]) -> Optional[dict]:
     if "_id" in public:
         public["_id"] = str(public["_id"])
         public.setdefault("id", public["_id"])
-    if _has_explicit_proposal_intent(public):
-        public["batch_flow"] = "proposal"
-        public["batch_type"] = "proposal"
-        public["requirement_type"] = "proposal_batch"
-        public["pipeline_target"] = "shortlist"
-        public["pipeline_page"] = "shortlist"
-        return public
+    # The classifier/manual form sets batch_flow explicitly.  Treat that as
+    # authoritative; pipeline_page is a routing cache and may be stale on
+    # records created before the two fields were kept in sync.
     flow_value = _clean(
         public.get("batch_flow") or public.get("batch_type") or public.get("requirement_type")
     ).lower()
@@ -50,16 +129,26 @@ def _public_doc(doc: Optional[dict]) -> Optional[dict]:
         public["requirement_type"] = "confirmed_batch"
         public["pipeline_target"] = "shortlist1"
         public["pipeline_page"] = "shortlist1"
+    elif _has_explicit_proposal_intent(public):
+        public["batch_flow"] = "proposal"
+        public["batch_type"] = "proposal"
+        public["requirement_type"] = "proposal_batch"
+        public["pipeline_target"] = "shortlist"
+        public["pipeline_page"] = "shortlist"
     else:
         pipeline_page = _clean(public.get("pipeline_page") or public.get("pipeline_target")).lower()
         if pipeline_page == "shortlist":
             public["batch_flow"] = "proposal"
             public["batch_type"] = "proposal"
             public["requirement_type"] = "proposal_batch"
+            public["pipeline_target"] = "shortlist"
+            public["pipeline_page"] = "shortlist"
         elif pipeline_page == "shortlist1":
             public["batch_flow"] = "confirmed"
             public["batch_type"] = "confirmed"
             public["requirement_type"] = "confirmed_batch"
+            public["pipeline_target"] = "shortlist1"
+            public["pipeline_page"] = "shortlist1"
     return public
 
 
@@ -87,9 +176,14 @@ def _has_explicit_proposal_intent(data: Dict[str, Any]) -> bool:
         "purchase order", "purchase order no", "po no", "po number",
     )):
         return False
+    # Avoid treating ordinary confirmed-batch requests for a proposed ToC or
+    # trainer CV as proposal enquiries. Only explicit commercial/proposal
+    # language is strong enough to classify a batch without a flow value.
     return any(signal in intent for signal in (
-        "proposal", "trainer options", "suitable trainer", "share profiles",
-        "trainer profile", "trainer profiles", "quotation", "quote",
+        "proposal batch", "proposal requirement", "request for proposal",
+        "prepare a proposal", "share a proposal", "send a proposal",
+        "quotation", "request a quote", "share a quote", "send a quote",
+        "trainer options", "suitable trainer",
     ))
 
 
@@ -474,6 +568,7 @@ def _tokens(value: Any) -> set[str]:
 def _date_tokens(value: Any) -> set[str]:
     text = _clean(value).lower()
     tokens: set[str] = set()
+    tokens.update(re.findall(r"\b\d{4}-\d{2}-\d{2}\b", text))
     for match in re.finditer(r"\b\d{1,2}\s*[/-]\s*\d{1,2}(?:\s*[/-]\s*\d{2,4})?\b", text):
         tokens.add(re.sub(r"\s+", "", match.group(0)))
     for match in re.finditer(
@@ -492,10 +587,14 @@ def _requirement_date_tokens(requirement: Dict[str, Any]) -> set[str]:
 
 
 async def _trainer_has_date_conflict(db: AsyncIOMotorDatabase, trainer_id: str, requirement: Dict[str, Any]) -> bool:
-    required_tokens = _requirement_date_tokens(requirement)
-    if not trainer_id or not required_tokens:
+    if not trainer_id:
         return False
-    active_stages = {"slot_booked", "interview_scheduled", "selected", "toc_requested", "toc_received_pending", "training_confirmed"}
+    if await shared_trainer_has_date_conflict(db, trainer_id, requirement):
+        return True
+    required_tokens = _requirement_date_tokens(requirement)
+    if not required_tokens:
+        return False
+    active_stages = {"selected", "toc_requested", "toc_received_pending", "training_confirmed", "po_requested", "client_po_received", "invoice_generated", "invoice_draft_sent_for_review", "invoice_sent"}
     cursor = db["shortlists"].find(
         {"top_trainers.trainer_id": trainer_id},
         {"_id": 0, "requirement_id": 1, "training_dates": 1, "timeline_start": 1, "timeline_end": 1, "top_trainers": 1},
@@ -504,6 +603,9 @@ async def _trainer_has_date_conflict(db: AsyncIOMotorDatabase, trainer_id: str, 
         if shortlist.get("requirement_id") == requirement.get("requirement_id"):
             continue
         linked_req = await db["requirements"].find_one({"requirement_id": shortlist.get("requirement_id")}, {"_id": 0}) or {}
+        linked_selection = linked_req.get("selected_trainer_id")
+        if linked_selection == "" or (linked_selection is not None and str(linked_selection) != str(trainer_id)):
+            continue
         for trainer in shortlist.get("top_trainers") or []:
             if _clean(trainer.get("trainer_id")) != _clean(trainer_id):
                 continue
@@ -755,9 +857,14 @@ def _normalise_requirement_payload(payload: Dict[str, Any], existing: Optional[D
     data["required_certifications"] = _as_list(data.get("required_certifications"))
     data["preferred_certifications"] = _as_list(data.get("preferred_certifications"))
     data["certification_required"] = bool(data.get("certification_required", False))
+    client_contact_name = _clean(data.get("client_contact_name") or data.get("client_name"))
     data["client_name"] = _clean(data.get("client_name") or data.get("client_company"))
     data["client_company"] = _clean(data.get("client_company") or data.get("client_name"))
     data["client_email"] = _clean(data.get("client_email"))
+    supplied_company_id = _clean(payload.get("company_id")) if "company_id" in payload else ""
+    data["company_id"] = company_identity(data["client_company"], data["client_email"], supplied_company_id)
+    data["client_contact_name"] = client_contact_name
+    data["client_contact_email"] = _clean(data.get("client_contact_email") or data["client_email"]).lower()
     data["client_phone"] = _clean(data.get("client_phone"))
     data["client_whatsapp"] = _clean(data.get("client_whatsapp"))
     data["timeline_start"] = _clean(data.get("timeline_start"))
@@ -801,11 +908,10 @@ def _normalise_requirement_payload(payload: Dict[str, Any], existing: Optional[D
         data["pipeline_target"] = "linkedin_pipeline"
         data["pipeline_page"] = "linkedin-pipeline"
     else:
-        batch_raw = " ".join(
-            _clean(data.get(field)).lower()
-            for field in ("batch_flow", "batch_type", "requirement_type", "training_status")
-            if _clean(data.get(field))
-        )
+        batch_raw = _clean(
+            data.get("batch_flow") or data.get("batch_type")
+            or data.get("requirement_type") or data.get("training_status")
+        ).lower()
         pipeline_raw = " ".join(
             _clean(data.get(field)).lower()
             for field in ("pipeline_target", "pipeline_page")
@@ -822,12 +928,17 @@ def _normalise_requirement_payload(payload: Dict[str, Any], existing: Optional[D
                 "budget_min", "budget_max", "budget_range", "commercial", "commercials",
             )
         )
-        if _has_explicit_proposal_intent(data):
-            batch_flow = "proposal"
+        # An explicit flow is supplied by either the client email classifier or
+        # the manual batch-flow selector. Preserve it over stale routing fields
+        # and incidental words such as "proposed ToC" in a confirmed request.
+        if "linkedin" in batch_raw:
+            batch_flow = "linkedin"
         elif "proposal" in batch_raw:
             batch_flow = "proposal"
         elif "confirmed" in batch_raw:
             batch_flow = "confirmed"
+        elif _has_explicit_proposal_intent(data):
+            batch_flow = "proposal"
         elif "shortlist1" in pipeline_raw:
             batch_flow = "confirmed"
         elif "shortlist" in pipeline_raw:
@@ -907,7 +1018,7 @@ async def _build_shortlist_for_requirement(
         for trainer in available_trainers
         if (scored_trainer := _score_trainer(trainer, requirement)) is not None
     ]
-    if _requirement_date_tokens(requirement):
+    if _requirement_date_tokens(requirement) or training_date_keys(requirement):
         scored = [
             trainer for trainer in scored
             if not await _trainer_has_date_conflict(db, _clean(trainer.get("trainer_id")), requirement)
@@ -947,6 +1058,10 @@ async def _build_shortlist_for_requirement(
     shortlist_doc = {
         "shortlist_id": existing.get("shortlist_id") or f"SL-{uuid.uuid4().hex[:8].upper()}",
         "requirement_id": req_id,
+        "company_id": requirement.get("company_id", ""),
+        "client_company": requirement.get("client_company", ""),
+        "client_contact_name": requirement.get("client_contact_name") or requirement.get("client_name", ""),
+        "client_contact_email": requirement.get("client_contact_email") or requirement.get("client_email", ""),
         "technology_needed": requirement.get("technology_needed", ""),
         "batch_flow": requirement.get("batch_flow", ""),
         "batch_type": requirement.get("batch_type", ""),
@@ -1032,6 +1147,7 @@ async def list_requirements(
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     customer_id: Optional[str] = None,
+    company_id: Optional[str] = None,
     status: Optional[str] = None,
     pipeline: Optional[str] = None,
     batch_type: Optional[str] = None,
@@ -1040,6 +1156,8 @@ async def list_requirements(
     query: dict = {}
     if customer_id:
         query["customer_id"] = customer_id
+    if company_id:
+        query["company_id"] = company_id
     if status:
         query["status"] = status
     pipeline_filter = _clean(pipeline or batch_type).lower()
@@ -1357,8 +1475,32 @@ async def update_requirement(
         data["top_n"] = 5
     if any(key in data for key in ("technology_needed", "domain", "title", "job_title")):
         data = _normalise_requirement_payload(data, current)
+    elif any(key in data for key in ("client_company", "client_email", "company_id", "client_name")):
+        data = _normalise_requirement_payload(data, current)
     data.pop("_id", None)
     data["updated_at"] = datetime.utcnow()
+    requirement_id = current.get("requirement_id") or req_id
+    selection_changed = "selected_trainer_id" in data
+    selected_trainer_id = str(data.get("selected_trainer_id") or "") if selection_changed else str(current.get("selected_trainer_id") or "")
+    schedule_changed = any(key in data for key in ("timeline_start", "timeline_end", "training_dates", "preferred_dates", "dates"))
+    terminal_status = _clean(data.get("status")).lower() in {"cancelled", "canceled", "closed", "stopped", "role_filled", "filled"}
+    if terminal_status:
+        await sync_trainer_date_reservations(db, requirement_id, "", {**current, **data, "requirement_id": requirement_id})
+        data["availability_reservation_status"] = "trainer_unselected"
+        data["availability_reserved_dates"] = []
+    elif selection_changed or (schedule_changed and selected_trainer_id):
+        schedule_requirement = {**current, **data, "requirement_id": requirement_id}
+        if selected_trainer_id and training_date_keys(schedule_requirement) and await _trainer_has_date_conflict(
+            db, selected_trainer_id, schedule_requirement,
+        ):
+            raise HTTPException(409, "Trainer already has an active requirement on one or more of these dates")
+        acquired, reservation_status, reserved_dates = await sync_trainer_date_reservations(
+            db, requirement_id, selected_trainer_id, schedule_requirement,
+        )
+        if not acquired:
+            raise HTTPException(409, reservation_status)
+        data["availability_reservation_status"] = reservation_status
+        data["availability_reserved_dates"] = reserved_dates
     result = await db.requirements.update_one(_requirement_query(req_id), {"$set": data})
     if result.matched_count == 0:
         raise HTTPException(404, "Requirement not found")
@@ -1504,6 +1646,7 @@ async def delete_requirement(
     requirement_id = (doc or {}).get("requirement_id") or req_id
     now = datetime.utcnow()
     await db["shortlists"].delete_many({"requirement_id": requirement_id})
+    await db["trainer_date_reservations"].delete_many({"requirement_id": requirement_id})
     await db["deleted_requirements"].update_one(
         {"requirement_id": requirement_id},
         {
@@ -1833,9 +1976,10 @@ async def generate_invoice_from_requirement_po(
     doc = await db.requirements.find_one({"requirement_id": req_id}, {"_id": 0})
     if not doc:
         raise HTTPException(404, "Requirement not found")
+    settings = get_settings()
 
     # Find linked PO
-    po = await db["purchase_orders"].find_one({"requirement_id": req_id, "po_id": {"$not": {"$regex": "^TPO-"}}}, {"_id": 0})
+    po = await purchase_order_for_requirement(req_id)
     if not po:
         trainer_id = payload.trainer_id or doc.get("selected_trainer_id") or f"MANUAL-{req_id}"
 
@@ -1895,11 +2039,11 @@ async def generate_invoice_from_requirement_po(
         try:
             async with _httpx.AsyncClient(timeout=30) as client:
                 po_resp = await client.post(
-                    "http://trainer-service:8004/api/v1/purchase-orders/generate",
+                    f"{settings.PURCHASE_ORDER_SERVICE_URL.rstrip('/')}/api/v1/purchase-orders/generate",
                     json=po_payload,
                 )
             if po_resp.status_code >= 400:
-                raise HTTPException(502, f"Trainer service PO creation error: {po_resp.text[:200]}")
+                raise HTTPException(502, f"Purchase order service error: {po_resp.text[:200]}")
             po = po_resp.json().get("purchase_order") or {}
         except HTTPException:
             raise
@@ -1938,13 +2082,12 @@ async def generate_invoice_from_requirement_po(
         "bank_ifsc": payload.bank_ifsc or po.get("bank_ifsc", ""),
         "place_of_supply": payload.place_of_supply or po.get("place_of_supply", ""),
         "signatory_name": payload.signatory_name or po.get("signatory_name", ""),
-        "updated_at": datetime.utcnow(),
     }
-    await db["purchase_orders"].update_one({"po_id": po_id}, {"$set": po_update})
+    await update_purchase_order(po_id, po_update)
     try:
         async with _httpx.AsyncClient(timeout=30) as client:
             r = await client.post(
-                f"http://trainer-service:8004/api/v1/purchase-orders/{po_id}/generate-invoice",
+                f"{settings.INVOICE_SERVICE_URL.rstrip('/')}/api/v1/purchase-orders/{po_id}/generate-invoice",
                 json={
                     "invoice_number": payload.invoice_number,
                     "gst_number": payload.gst_number,

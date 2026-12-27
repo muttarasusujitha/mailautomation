@@ -2,6 +2,8 @@
 import re
 from email.utils import parseaddr
 
+from app.clients.workflow_context import get_requirement, get_shortlist
+
 
 async def recipient_error(db, recipient, requirement_id, trainer_id, mail_type):
     kind = re.sub(r"[^a-z0-9]", "", str(mail_type or "").lower())
@@ -11,8 +13,7 @@ async def recipient_error(db, recipient, requirement_id, trainer_id, mail_type):
     client_mail = kind.startswith("client") or "toclient" in kind
     if not (trainer_mail or client_mail) or not requirement_id:
         return ""
-    requirement = await db["requirements"].find_one({"requirement_id": requirement_id}) or {}
-    shortlist = await db["shortlists"].find_one({"requirement_id": requirement_id}) or {}
+    requirement, shortlist = await get_requirement(requirement_id), await get_shortlist(requirement_id)
     address = lambda value: parseaddr(str(value or ""))[1].strip().lower()
     actual = address(recipient)
     client = address(requirement.get("client_email") or shortlist.get("client_email"))

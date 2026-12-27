@@ -157,7 +157,7 @@ def test_ollama_transport_uses_native_schema_only_when_requested(monkeypatch):
         text={"format": {"type": "json_schema", "schema": schema}}))
     asyncio.run(client.responses.create(model="test", input="mail"))
     assert sent[0]["format"] == schema and sent[0]["think"] is False
-    assert "format" not in sent[1] and "think" not in sent[1]
+    assert "format" not in sent[1] and sent[1]["think"] is False
     assert json.dumps(schema) in sent[0]['system']
     assert sent[0]['options']['temperature'] == 0
     assert sent[1]['options']['temperature'] == 0.7

@@ -7,3 +7,11 @@ export function isClientHandoffDelivered(trainer) {
 export function pipelineStepComplete(step, currentStep, trainer) {
   return step === 3 ? isClientHandoffDelivered(trainer) : step < currentStep
 }
+
+export function enforceHandoffBeforeInterview(stage, trainer) {
+  const normalizedStage = String(stage || '').trim().toLowerCase()
+  if (['interview_scheduled', 'interview_completed'].includes(normalizedStage) && !isClientHandoffDelivered(trainer)) {
+    return 'slot_booked'
+  }
+  return normalizedStage
+}

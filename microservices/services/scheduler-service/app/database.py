@@ -3,12 +3,14 @@ import asyncio
 from functools import lru_cache
 from motor.motor_asyncio import AsyncIOMotorClient, AsyncIOMotorDatabase
 from app.config import get_settings
+from shared.database.connection import _require_atlas_uri
 
 settings = get_settings()
 
 
 @lru_cache(maxsize=1)
 def _get_client() -> AsyncIOMotorClient:
+    _require_atlas_uri(settings.MONGODB_URL)
     return AsyncIOMotorClient(settings.MONGODB_URL)
 
 

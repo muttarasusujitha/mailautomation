@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import get_settings
 from shared.database.service import init_db as connect_service_db, shutdown_db
+from shared.trainer_availability import company_identity
 from app.routes import (
     customers,
     requirements,
@@ -38,6 +39,7 @@ async def _ensure_indexes(db) -> None:
         ("requirements", [("requirement_id", 1)], {}),
         ("requirements", [("status", 1), ("created_at", -1)], {}),
         ("requirements", [("customer_id", 1), ("status", 1), ("created_at", -1)], {}),
+        ("requirements", [("company_id", 1), ("created_at", -1)], {}),
         ("requirements", [("client_email", 1), ("status", 1), ("created_at", -1)], {}),
         ("requirements", [("technology_needed", 1), ("status", 1)], {}),
         ("requirements", [("domain", 1), ("status", 1)], {}),
@@ -49,22 +51,38 @@ async def _ensure_indexes(db) -> None:
         ("trainer_memberships", [("trainer_user_id", 1), ("created_at", -1)], {}),
         ("shortlists", [("requirement_id", 1)], {}),
         ("shortlists", [("updated_at", -1)], {}),
+        ("trainer_date_reservations", [("trainer_id", 1), ("date", 1)], {}),
         ("email_logs", [("requirement_id", 1), ("created_at", -1)], {}),
         ("email_logs", [("direction", 1), ("status", 1), ("created_at", -1)], {}),
         ("client_emails", [("status", 1), ("created_at", -1)], {}),
         ("client_emails", [("requirement_id", 1), ("updated_at", -1)], {}),
         ("trainers", [("trainer_id", 1)], {}),
         ("trainers", [("created_at", -1)], {}),
-        ("purchase_orders", [("requirement_id", 1), ("created_at", -1)], {}),
-        ("invoices", [("requirement_id", 1), ("created_at", -1)], {}),
         ("whatsapp_logs", [("status", 1), ("created_at", -1)], {}),
         ("agent_decisions", [("created_at", -1)], {}),
         ("agent_decisions", [("agent_role", 1), ("created_at", -1)], {}),
+        ("agent_decisions", [("orchestration_id", 1), ("created_at", -1)], {"sparse": True}),
         ("agent_decisions", [("entity_type", 1), ("entity_id", 1)], {}),
         ("agent_decisions", [("requires_human", 1), ("created_at", -1)], {}),
     ]
     for collection, keys, options in indexes:
         await _create_index(db, collection, keys, **options)
+
+    cursor = db["requirements"].find(
+        {"company_id": {"$exists": False}},
+        {"_id": 1, "client_company": 1, "client_name": 1, "client_email": 1},
+    ).batch_size(500)
+    async for requirement in cursor:
+        email = str(requirement.get("client_email") or "").strip()
+        company = str(requirement.get("client_company") or "").strip()
+        await db["requirements"].update_one(
+            {"_id": requirement["_id"], "company_id": {"$exists": False}},
+            {"$set": {
+                "company_id": company_identity(company, email),
+                "client_contact_name": str(requirement.get("client_name") or "").strip(),
+                "client_contact_email": email.lower(),
+            }},
+        )
 
 
 @asynccontextmanager

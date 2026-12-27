@@ -11,6 +11,7 @@ from typing import Optional
 
 import httpx
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from pymongo.errors import DuplicateKeyError
 from shared.database.service import get_db
@@ -46,6 +47,52 @@ def _subscription_is_active(user):
 
 def _requirement_query(user, req_id):
     return {'requirement_id': req_id, 'client_portal_user_id': user['user_id']}
+
+
+async def _learning_service_request(path: str):
+    settings = get_settings()
+    if not settings.INTERNAL_SERVICE_TOKEN:
+        raise HTTPException(503, 'Learning service contract is not configured')
+    try:
+        async with httpx.AsyncClient(timeout=30) as client:
+            response = await client.get(
+                f"{settings.LEARNING_SERVICE_URL.rstrip('/')}{path}",
+                headers={'X-Internal-Service-Token': settings.INTERNAL_SERVICE_TOKEN},
+            )
+            if response.status_code == 404:
+                raise HTTPException(404, 'Learning record not found')
+            response.raise_for_status()
+            return response.json()
+    except HTTPException:
+        raise
+    except httpx.HTTPError as exc:
+        logger.exception('Learning service request failed')
+        raise HTTPException(503, 'Learning service is unavailable') from exc
+
+
+async def _learning_service_file(path: str):
+    settings = get_settings()
+    if not settings.INTERNAL_SERVICE_TOKEN:
+        raise HTTPException(503, 'Learning service contract is not configured')
+    try:
+        async with httpx.AsyncClient(timeout=60) as client:
+            response = await client.get(
+                f"{settings.LEARNING_SERVICE_URL.rstrip('/')}{path}",
+                headers={'X-Internal-Service-Token': settings.INTERNAL_SERVICE_TOKEN},
+            )
+            if response.status_code == 404:
+                raise HTTPException(404, 'Learning file not found')
+            response.raise_for_status()
+            return Response(
+                content=response.content,
+                media_type=response.headers.get('content-type', 'application/octet-stream'),
+                headers={'Content-Disposition': response.headers.get('content-disposition', 'attachment')},
+            )
+    except HTTPException:
+        raise
+    except httpx.HTTPError as exc:
+        logger.exception('Learning service file request failed')
+        raise HTTPException(503, 'Learning service is unavailable') from exc
 
 
 class ClientRequestText(BaseModel):
@@ -377,6 +424,31 @@ async def list_client_requests(x_authenticated_user_id: str = Header(default='')
             'tracking_updated_at': item.get('client_portal_stage_updated_at'),
         })
     return {'items': items}
+
+
+@router.get('/learning')
+async def client_learning_records(x_authenticated_user_id: str = Header(default=''), db=Depends(get_db)):
+    """Return this client's read-only course gradebook and shared course files."""
+    user = await _client(x_authenticated_user_id, db)
+    return await _learning_service_request(
+        f"/api/v1/trainers/internal/client-portal/{user['user_id']}",
+    )
+
+
+@router.get('/learning/submissions/{submission_id}/file')
+async def client_download_assessment(submission_id: str, x_authenticated_user_id: str = Header(default=''), db=Depends(get_db)):
+    user = await _client(x_authenticated_user_id, db)
+    return await _learning_service_file(
+        f"/api/v1/trainers/internal/client-portal/{user['user_id']}/submissions/{submission_id}/file",
+    )
+
+
+@router.get('/learning/documents/{document_id}/file')
+async def client_download_learning_document(document_id: str, x_authenticated_user_id: str = Header(default=''), db=Depends(get_db)):
+    user = await _client(x_authenticated_user_id, db)
+    return await _learning_service_file(
+        f"/api/v1/trainers/internal/client-portal/{user['user_id']}/documents/{document_id}/file",
+    )
 
 
 @router.patch('/requests/{requirement_id}/stage')

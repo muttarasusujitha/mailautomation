@@ -5,6 +5,7 @@ from typing import Any, Dict, Optional
 
 from shared.database.service import get_db
 from app.whatsapp import send_whatsapp, stage_label
+from app.clients.requirements import get_requirement, update_whatsapp_group
 
 router = APIRouter()
 
@@ -186,7 +187,7 @@ async def create_offline_training_group(
         latest = await db["offline_coordination_tasks"].find_one({"_id": task.get("task_id")}, {"_id": 0}) or task
         return {"success": bool(latest.get("whatsapp_group_id")), "status": latest.get("whatsapp_group_status", "creating"), "group_id": latest.get("whatsapp_group_id", ""), "invite_link": latest.get("whatsapp_group_invite_link", "")}
 
-    requirement = await db["requirements"].find_one({"requirement_id": requirement_id}, {"_id": 0}) or {}
+    requirement = await get_requirement(requirement_id)
     description = f"Offline training coordination for {requirement_id}. Selected trainer: {task.get('trainer_name') or 'Trainer'}."
     url = f"{META_GRAPH_API_BASE}/{version}/{phone_id}/groups"
     try:
@@ -211,7 +212,7 @@ async def create_offline_training_group(
             "whatsapp_group_api_response": {key: value for key, value in result.items() if key not in {"access_token"}},
             "updated_at": datetime.utcnow(),
         }})
-        await db["requirements"].update_one({"requirement_id": requirement_id}, {"$set": {"offline_logistics.whatsapp_group_status": "awaiting_invite_webhook", "updated_at": datetime.utcnow()}})
+        await update_whatsapp_group(requirement_id, scope="offline_logistics", status="awaiting_invite_webhook")
         return {"success": True, "status": "awaiting_invite_webhook", "group_id": group_id, "request_id": request_id}
     except Exception as exc:
         await db["offline_coordination_tasks"].update_one({"_id": task.get("task_id")}, {"$set": {"whatsapp_group_status": "staff_action_required", "whatsapp_group_error": str(exc)[:500], "updated_at": datetime.utcnow()}})

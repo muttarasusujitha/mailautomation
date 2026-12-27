@@ -37,6 +37,7 @@ export function linkedInSearchPayload(mode, domainText) {
     search_provider: 'auto',
     source: 'linkedin',
     mode: trainerSearch ? 'trainer' : 'client',
+    allow_public_fallback_on_auth: true,
     domains: linkedInSearchDomains(domainText),
     max_results: trainerSearch ? 100 : 50,
     save: true,

@@ -1,0 +1,82 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Learner-account read-only role for TrainerSync capstone infrastructure evidence.
+Parameters:
+  TrainerSyncVerifierRoleArn:
+    Type: String
+    Description: Exact IAM role ARN used by the TrainerSync cloud-verifier EC2/task identity.
+    AllowedPattern: '^arn:aws:iam::[0-9]{12}:role/.+'
+  ExternalId:
+    Type: String
+    MinLength: 2
+    MaxLength: 1224
+    NoEcho: true
+    Description: ExternalId entered in this learner's LMS cloud-scope mapping.
+  RoleName:
+    Type: String
+    Default: TrainerSyncAssessmentReadOnly
+    MinLength: 1
+    MaxLength: 64
+    AllowedPattern: '^[A-Za-z0-9+=,.@_-]+$'
+  EnableCostChecks:
+    Type: String
+    AllowedValues: ['true', 'false']
+    Default: 'false'
+Conditions:
+  IncludeCostExplorer: !Equals [!Ref EnableCostChecks, 'true']
+Resources:
+  TrainerSyncAssessmentReadOnlyRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Ref RoleName
+      Description: Temporary read-only access for learner-scoped TrainerSync assessment checks.
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: OnlyTrainerSyncVerifierWithExternalId
+            Effect: Allow
+            Principal:
+              AWS: !Ref TrainerSyncVerifierRoleArn
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                sts:ExternalId: !Ref ExternalId
+      Policies:
+        - PolicyName: TrainerSyncReadOnlyInfrastructureEvidence
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: DescribeComputeAndKubernetes
+                Effect: Allow
+                Action:
+                  - ec2:DescribeInstances
+                  - eks:ListClusters
+                  - eks:DescribeCluster
+                Resource: '*'
+              - Sid: DescribeDatabaseInstances
+                Effect: Allow
+                Action:
+                  - rds:DescribeDBInstances
+                  - rds:ListTagsForResource
+                Resource: '*'
+      Tags:
+        - Key: ManagedBy
+          Value: TrainerSync
+        - Key: Purpose
+          Value: ReadOnlyAssessmentVerification
+  TrainerSyncAssessmentCostReadOnlyPolicy:
+    Type: AWS::IAM::Policy
+    Condition: IncludeCostExplorer
+    Properties:
+      PolicyName: TrainerSyncAssessmentCostReadOnly
+      Roles: [!Ref TrainerSyncAssessmentReadOnlyRole]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action: ce:GetCostAndUsage
+            Resource: '*'
+Outputs:
+  RoleArn:
+    Description: Save this ARN in the learner's LMS cloud scope.
+    Value: !GetAtt TrainerSyncAssessmentReadOnlyRole.Arn

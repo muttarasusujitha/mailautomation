@@ -32,7 +32,7 @@ travel-logistics-agent:
   environment:
     SERVICE_NAME: travel-logistics-agent
     AGENT_ROLE: travel_logistics_agent
-    MONGODB_URL: mongodb://mongo:27017
+    MONGODB_URL: ${MONGODB_ATLAS_URL:?Set MONGODB_ATLAS_URL in microservices/.env}
     MONGODB_DB_NAME: trainersync
     # ... other settings
 ```

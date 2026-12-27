@@ -8,19 +8,20 @@ from app.tasks import agent_orchestrator
 
 def test_agent_dispatch_targets_role_worker_and_requires_internal_token(monkeypatch):
     response = Mock()
-    response.json.return_value = {"created": 1}
+    response.json.return_value = {"created": 1, "orchestration_id": "ORC-1234567890AB"}
     post = Mock(return_value=response)
     monkeypatch.setattr(agent_orchestrator, "settings", SimpleNamespace(INTERNAL_SERVICE_TOKEN="secret"))
     monkeypatch.setattr(agent_orchestrator.httpx, "post", post)
 
-    result = agent_orchestrator._run_agent("client_requirement_agent", "http://client-agent", 25, True)
+    orchestration_id = "ORC-1234567890AB"
+    result = agent_orchestrator._run_agent("client_requirement_agent", "http://client-agent", 25, True, orchestration_id)
 
     assert post.call_args.args[0].endswith("/agents/client_requirement_agent/run")
-    assert post.call_args.kwargs["params"] == {"limit": 25, "dry_run": True}
+    assert post.call_args.kwargs["params"] == {"limit": 25, "dry_run": True, "orchestration_id": orchestration_id}
     assert post.call_args.kwargs["headers"] == {"X-Internal-Service-Token": "secret"}
     assert post.call_args.kwargs["timeout"].read == 90
     response.raise_for_status.assert_called_once_with()
-    assert result == {"created": 1}
+    assert result == {"created": 1, "orchestration_id": orchestration_id}
 
 
 @pytest.fixture
@@ -33,13 +34,19 @@ def run_lock(monkeypatch):
 def test_scheduled_orchestrator_runs_each_configured_worker(monkeypatch, run_lock):
     services = {"client_requirement_agent": "http://client-agent", "payment_control_agent": "http://payment-agent"}
     monkeypatch.setattr(agent_orchestrator, "settings", SimpleNamespace(agent_services=services))
-    monkeypatch.setattr(agent_orchestrator, "_run_agent", lambda *args: {"created": 1, "executed": 1})
+    monkeypatch.setattr(
+        agent_orchestrator,
+        "_run_agent",
+        lambda *args: {"created": 1, "executed": 1, "orchestration_id": args[-1]},
+    )
 
     result = agent_orchestrator.run_agent_orchestrator.run(dry_run=False)
 
     assert result["roles_run"] == 2
     assert result["created"] == 2
     assert result["executed"] == 2
+    assert result["orchestration_id"].startswith("ORC-")
+    assert len(result["orchestration_id"]) == 16
     run_lock.release.assert_called_once_with()
 
 
@@ -51,7 +58,7 @@ def test_one_failed_role_does_not_rerun_the_roles_that_succeeded(monkeypatch, ru
         calls.append(role)
         if role == "payment_control_agent":
             raise RuntimeError("worker down")
-        return {"created": 1}
+        return {"created": 1, "orchestration_id": args[-1]}
 
     monkeypatch.setattr(agent_orchestrator, "settings", SimpleNamespace(agent_services=services))
     monkeypatch.setattr(agent_orchestrator, "_run_agent", run_agent)

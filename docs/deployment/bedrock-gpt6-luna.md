@@ -8,7 +8,7 @@ inference profile, so prompts may be routed outside the EU.
 ## Runtime IAM policy
 
 Attach this narrowly scoped policy to the EC2 runtime role
-`TrainerSyncEC2S3RuntimeRole` in account `856114195130`. Global cross-Region
+`TrainerSyncRunnerRuntimeRole` in account `356794254063`. Global cross-Region
 invocation requires permission for the regional profile, the model in the
 requesting Region, and the global model ARN. The default Bedrock project is also
 included per the GPT-6 Luna model-card requirements.
@@ -21,7 +21,7 @@ included per the GPT-6 Luna model-card requirements.
       "Sid": "InvokeGpt6LunaGlobalProfile",
       "Effect": "Allow",
       "Action": "bedrock:InvokeModel",
-      "Resource": "arn:aws:bedrock:eu-north-1:856114195130:inference-profile/global.openai.gpt-6-luna",
+      "Resource": "arn:aws:bedrock:eu-north-1:356794254063:inference-profile/global.openai.gpt-6-luna",
       "Condition": {
         "StringEquals": {
           "aws:RequestedRegion": "eu-north-1"
@@ -36,7 +36,7 @@ included per the GPT-6 Luna model-card requirements.
       "Condition": {
         "StringEquals": {
           "aws:RequestedRegion": "eu-north-1",
-          "bedrock:InferenceProfileArn": "arn:aws:bedrock:eu-north-1:856114195130:inference-profile/global.openai.gpt-6-luna"
+          "bedrock:InferenceProfileArn": "arn:aws:bedrock:eu-north-1:356794254063:inference-profile/global.openai.gpt-6-luna"
         }
       }
     },
@@ -48,7 +48,7 @@ included per the GPT-6 Luna model-card requirements.
       "Condition": {
         "StringEquals": {
           "aws:RequestedRegion": "unspecified",
-          "bedrock:InferenceProfileArn": "arn:aws:bedrock:eu-north-1:856114195130:inference-profile/global.openai.gpt-6-luna"
+          "bedrock:InferenceProfileArn": "arn:aws:bedrock:eu-north-1:356794254063:inference-profile/global.openai.gpt-6-luna"
         }
       }
     },
@@ -56,7 +56,7 @@ included per the GPT-6 Luna model-card requirements.
       "Sid": "InvokeGpt6LunaDefaultProject",
       "Effect": "Allow",
       "Action": "bedrock:InvokeModel",
-      "Resource": "arn:aws:bedrock:eu-north-1:856114195130:project/default",
+      "Resource": "arn:aws:bedrock:eu-north-1:356794254063:project/default",
       "Condition": {
         "StringEquals": {
           "aws:RequestedRegion": "eu-north-1"

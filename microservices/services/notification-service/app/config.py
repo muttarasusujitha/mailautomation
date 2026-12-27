@@ -21,10 +21,11 @@ class Settings(BaseSettings):
                 return True
         return value
 
-    MONGODB_URL: str = "mongodb://127.0.0.1:27017"
+    MONGODB_URL: str = ""
     MONGODB_DB_NAME: str = "trainersync"
     REDIS_URL: str = "redis://127.0.0.1:6379"
     INTERNAL_SERVICE_TOKEN: str = ""
+    CORE_API_URL: str = "http://client-requirements-service:8018"
 
     # Twilio
     TWILIO_ACCOUNT_SID: str = ""

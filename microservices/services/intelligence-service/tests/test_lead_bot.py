@@ -59,16 +59,16 @@ def test_expired_cooldown_does_not_delay_collection():
         assert _cooldown_state() is None
 
 
-def test_client_settings_use_ten_minutes_and_status_lists_whole_catalog():
+def test_client_settings_use_hourly_scan_and_status_lists_whole_catalog():
     from app.routes.lead_bot import BotSettings, configure
     table = AsyncMock()
     table.find_one.return_value = {'enabled': False, 'domain_source': 'it_catalog', 'domain_cursor': 4}
     with patch('app.routes.lead_bot.it_course_domains', return_value=tuple('ABCDE')):
         result = asyncio.run(configure('client', BotSettings(domain_source='it_catalog'), {'lead_bots': table}))
     settings = table.update_one.await_args.args[1]['$set']
-    assert settings['interval_minutes'] == 10 and settings['enabled'] is False
+    assert settings['interval_minutes'] == 60 and settings['enabled'] is False
     assert result['next_domains'] == list('ABCDE')
-    assert result['scan_strategy'] == 'posts_all_domains'
+    assert result['scan_strategy'] == 'current_urgent_linkedin_posts'
 
 
 def test_trainer_defaults_remain_hourly():
@@ -109,7 +109,7 @@ def test_collection_records_counts_and_uses_connected_account_fallback():
     assert update['$set']['status'] == 'completed'
     assert 'lease_token' in table.update_one.await_args.args[0]
     started = table.find_one_and_update.await_args.args[1]['$set']['last_started']
-    assert (update['$set']['next_run'] - started).total_seconds() == 600
+    assert abs((update['$set']['next_run'] - started).total_seconds() - 3600) < 1
 
 
 def test_search_failure_is_visible_and_releases_lease():

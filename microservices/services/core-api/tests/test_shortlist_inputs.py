@@ -71,7 +71,7 @@ def test_client_proposal_wording_beats_tentative_schedule_details():
     assert result['pipeline_target'] == 'shortlist'
 
 
-def test_client_proposal_intent_overrides_conflicting_confirmed_routing_fields():
+def test_explicit_confirmed_flow_beats_incidental_proposal_language_and_stale_route():
     fields = {
         'technology_needed': 'DevOps',
         'batch_flow': 'confirmed',
@@ -84,10 +84,13 @@ def test_client_proposal_intent_overrides_conflicting_confirmed_routing_fields()
     normalized = _normalise_requirement_payload(fields)
     public = _public_doc({'requirement_id': 'REQ-proposal', **fields})
 
-    for result in (normalized, public):
-        assert result['batch_flow'] == 'proposal'
-        assert result['requirement_type'] == 'proposal_batch'
-        assert result['pipeline_target'] == 'shortlist'
+    assert normalized['batch_flow'] == 'confirmed'
+    assert normalized['requirement_type'] == 'confirmed_batch'
+    assert normalized['pipeline_page'] == 'shortlist1'
+    # Public documents normalize stale routing metadata to the explicit flow.
+    assert public['batch_flow'] == 'confirmed'
+    assert public['requirement_type'] == 'confirmed_batch'
+    assert public['pipeline_target'] == 'shortlist1'
 
 
 def test_purchase_order_confirmation_does_not_get_downgraded_by_proposal_wording():
@@ -100,7 +103,7 @@ def test_purchase_order_confirmation_does_not_get_downgraded_by_proposal_wording
     assert result['batch_flow'] == 'confirmed'
 
 
-def test_public_requirement_preserves_proposal_flow_over_stale_confirmed_page():
+def test_public_requirement_normalizes_stale_route_to_explicit_batch_flow():
     result = _public_doc({
         'requirement_id': 'REQ-test',
         'batch_flow': 'proposal',
@@ -112,6 +115,17 @@ def test_public_requirement_preserves_proposal_flow_over_stale_confirmed_page():
     assert result['requirement_type'] == 'proposal_batch'
     assert result['pipeline_target'] == 'shortlist'
     assert result['pipeline_page'] == 'shortlist'
+
+
+def test_confirmed_batch_request_for_proposed_toc_is_not_proposal_flow():
+    result = _normalise_requirement_payload({
+        'technology_needed': 'DevOps',
+        'batch_flow': 'confirmed',
+        'client_requirement_text': 'We confirmed all dates and details. Please share the trainer profile and proposed ToC.',
+        'training_dates': '10 to 14 January 2027',
+    })
+    assert result['batch_flow'] == 'confirmed'
+    assert result['pipeline_page'] == 'shortlist1'
 
 
 def test_placeholder_schedule_and_commercial_do_not_turn_request_into_confirmed_batch():

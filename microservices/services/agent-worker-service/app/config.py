@@ -23,7 +23,7 @@ class Settings(BaseSettings):
     HOST: str = "0.0.0.0"
     PORT: int = 8010
     AGENT_ROLE: str = ""
-    MONGODB_URL: str = "mongodb://127.0.0.1:27017"
+    MONGODB_URL: str = ""
     MONGODB_DB_NAME: str = "trainersync"
     INTERNAL_SERVICE_TOKEN: str = ""
     INTELLIGENCE_SERVICE_URL: str = "http://intelligence-service:8005"

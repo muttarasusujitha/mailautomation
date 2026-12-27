@@ -6,7 +6,13 @@ import httpx
 
 from app.celery_app import celery_app
 from app.config import get_settings
-from app.database import get_db, run_async
+from app.database import run_async
+from app.clients.domain import (
+    claim_whatsapp_interview_reminder,
+    complete_whatsapp_interview_reminder,
+    due_whatsapp_interview_reminders,
+    get_interview_trainer_phone,
+)
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -15,47 +21,24 @@ settings = get_settings()
 WHATSAPP_REMINDER_STALE_CLAIM_MINUTES = 15
 
 
-async def _trainer_phone(db, log: dict) -> str:
-    """trainer-service stores the phone only on the interview_reminders record."""
+async def _trainer_phone(log: dict) -> str:
+    """Read the phone from interview-service, which owns reminder records."""
     reminder_id = log.get("reminder_id") or ""
     email_id = log.get("email_id") or ""
-    reminder = None
-    if reminder_id:
-        reminder = await db["interview_reminders"].find_one(
-            {"reminder_id": reminder_id}, {"_id": 0, "trainer_phone": 1},
-        )
-    elif email_id:
-        reminder = await db["interview_reminders"].find_one(
-            {"email_id": email_id}, {"_id": 0, "trainer_phone": 1},
-            sort=[("created_at", -1)],
-        )
-    return str((reminder or {}).get("trainer_phone") or log.get("trainer_phone") or "").strip()
+    reminder_phone = await get_interview_trainer_phone(reminder_id=reminder_id, email_id=email_id)
+    return reminder_phone or str(log.get("trainer_phone") or "").strip()
 
 
 async def _fetch_and_send_reminders():
-    db = get_db()
     now = datetime.utcnow()
     window_end = now + timedelta(hours=settings.INTERVIEW_REMINDER_HOURS_BEFORE)
     stale_before = now - timedelta(minutes=WHATSAPP_REMINDER_STALE_CLAIM_MINUTES)
 
-    # Find email_logs where an interview is scheduled, reminder not yet sent
-    # (or its claim is stale), and the interview is within the reminder window
-    query = {
-        "interview_scheduled": True,
-        "$or": [
-            {"whatsapp_reminder_status": "pending"},
-            {"whatsapp_reminder_status": "sending", "$or": [
-                {"whatsapp_reminder_claimed_at": {"$lte": stale_before}},
-                {"whatsapp_reminder_claimed_at": {"$exists": False}},
-            ]},
-        ],
-        "interview_at": {"$lte": window_end, "$gte": now},
-    }
-    logs = await db["email_logs"].find(query).to_list(100)
+    logs = await due_whatsapp_interview_reminders(now=now, window_end=window_end, stale_before=stale_before, limit=100)
     sent = failed = 0
 
     for log in logs:
-        trainer_phone = await _trainer_phone(db, log)
+        trainer_phone = await _trainer_phone(log)
         trainer_name = log.get("trainer_name") or "Trainer"
         technology = log.get("technology") or "Training"
         interview_date = str(log.get("interview_date") or log.get("interview_at") or "")
@@ -68,11 +51,14 @@ async def _fetch_and_send_reminders():
             logger.warning("No phone for email_id=%s, skipping reminder", email_id)
             continue
 
-        claimed = await db["email_logs"].find_one_and_update(
-            {**query, "email_id": email_id, "interview_at": log["interview_at"]},
-            {"$set": {"whatsapp_reminder_status": "sending", "whatsapp_reminder_claimed_at": now, "updated_at": now}},
+        claim_id = await claim_whatsapp_interview_reminder(
+            email_id=email_id,
+            interview_at=log["interview_at"],
+            now=now,
+            window_end=window_end,
+            stale_before=stale_before,
         )
-        if not claimed:
+        if not claim_id:
             continue
 
         try:
@@ -97,13 +83,9 @@ async def _fetch_and_send_reminders():
             success = False
 
         status = "sent" if success else "failed"
-        await db["email_logs"].update_one(
-            {"email_id": email_id, "interview_at": log["interview_at"], "whatsapp_reminder_status": "sending"},
-            {"$set": {
-                "whatsapp_reminder_status": status,
-                "whatsapp_reminder_sent_at": now if success else None,
-                "updated_at": now,
-            }},
+        await complete_whatsapp_interview_reminder(
+            email_id=email_id, claim_id=claim_id,
+            interview_at=log["interview_at"], now=now, status=status,
         )
         if success:
             sent += 1

@@ -5,6 +5,7 @@ COPY microservices/shared /app/shared
 COPY microservices/services/trainer-service/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY microservices/services/trainer-service/app ./app
+COPY microservices/scripts/migrate_learning_database.py /app/migrate_learning_database.py
 ENV PYTHONPATH=/app
 ENV PYTHONUNBUFFERED=1
 EXPOSE 8004

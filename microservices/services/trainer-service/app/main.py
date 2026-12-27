@@ -1,6 +1,7 @@
 from contextlib import asynccontextmanager, suppress
 import asyncio
 import logging
+import os
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -8,11 +9,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.config import get_settings
 from shared.database.service import init_db as connect_service_db, shutdown_db
 from app.routes import (
-    trainers, matching, slots, toc,
+    trainers, matching, slots,
     resume_data, resume_uploads, shortlists,
-    interview_reminders, purchase_orders, invoices, finance_approvals,
-    toc_extended, trainer_automation, voice_ai, profile_enhancements,
-    travel_booking,
+    finance_approvals, trainer_automation, voice_ai, profile_enhancements,
 )
 from app.routes import trainer_portal
 
@@ -42,25 +41,19 @@ async def _ensure_indexes(db) -> None:
         ("trainer_opportunity_interests", [("user_id", 1), ("opportunity_id", 1)], {"unique": True}),
         ("trainer_opportunity_interests", [("opportunity_id", 1), ("created_at", -1)], {}),
         ("requirements", [("requirement_id", 1)], {}),
+        ("requirements", [("company_id", 1), ("created_at", -1)], {}),
         ("requirements", [("technology_needed", 1), ("status", 1)], {}),
         ("requirements", [("domain", 1), ("status", 1)], {}),
-        ("toc_generations", [("toc_reuse_key", 1), ("generation_mode", 1), ("toc.quality.status", 1), ("created_at", -1)], {}),
         ("shortlists", [("requirement_id", 1)], {}),
         ("shortlists", [("top_trainers.trainer_id", 1)], {}),
         ("shortlists", [("updated_at", -1)], {}),
+        ("trainer_date_reservations", [("trainer_id", 1), ("date", 1)], {}),
         ("email_logs", [("trainer_id", 1), ("created_at", -1)], {}),
         ("email_logs", [("requirement_id", 1), ("trainer_id", 1), ("mail_type", 1), ("created_at", -1)], {}),
         ("email_logs", [("direction", 1), ("status", 1), ("mail_type", 1), ("created_at", -1)], {}),
         ("trainer_slots", [("trainer_id", 1), ("created_at", -1)], {}),
         ("resume_uploads", [("trainer_id", 1), ("created_at", -1)], {}),
         ("profile_enhancements", [("requirement_id", 1), ("trainer_id", 1)], {"unique": True}),
-        ("interview_meeting_notes", [("schedule_key", 1), ("created_at", -1)], {}),
-        ("purchase_orders", [("requirement_id", 1), ("created_at", -1)], {}),
-        ("invoices", [("requirement_id", 1), ("created_at", -1)], {}),
-        # Supports the finance queue and the Travel Bookings operations view.
-        ("travel_booking_tasks", [("booking_task_id", 1)], {"unique": True}),
-        ("travel_booking_tasks", [("status", 1), ("updated_at", -1)], {}),
-        ("travel_booking_tasks", [("requirement_id", 1), ("trainer_id", 1), ("status", 1)], {}),
     ]
     for collection, keys, options in indexes:
         await _create_index(db, collection, keys, **options)
@@ -83,7 +76,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="Trainer Service",
-    description="Trainer CRUD, pipeline, resume, shortlists, slots, TOC, POs, invoices",
+    description="Trainer CRUD, pipeline, resume, shortlists, slots, and finance approvals",
     version="1.0.0",
     lifespan=lifespan,
 )
@@ -118,24 +111,10 @@ app.include_router(profile_enhancements.router, prefix="/api/v1/profile-enhancem
 app.include_router(slots.router,              prefix="/api/v1/trainer-slots",        tags=["slots"])
 app.include_router(shortlists.router,         prefix="/api/v1/shortlists",           tags=["shortlists"])
 
-# Interview reminders
-app.include_router(interview_reminders.router, prefix="/api/v1/interview-reminders", tags=["interview-reminders"])
-app.include_router(interview_reminders.schedules_router, prefix="/api/v1/interview-schedules", tags=["interview-schedules"])
-
-# TOC
-app.include_router(toc.router,                prefix="/api/v1/toc",                  tags=["toc"])
-app.include_router(toc_extended.router,       prefix="/api/v1/toc",                  tags=["toc-extended"])
-
-# Purchase orders + invoices
-app.include_router(purchase_orders.router,    prefix="/api/v1/purchase-orders",      tags=["purchase-orders"])
-app.include_router(invoices.router,           prefix="/api/v1/invoices",             tags=["invoices"])
 app.include_router(finance_approvals.router,  prefix="/api/v1/finance",              tags=["finance"])
 
 # Voice AI recruiter assistant
 app.include_router(voice_ai.router,           prefix="/api/v1/voice-ai",             tags=["voice-ai"])
-
-# Travel booking with PhonePe payment
-app.include_router(travel_booking.router,     prefix="/api/v1/travel",               tags=["travel-booking"])
 
 
 @app.get("/health")

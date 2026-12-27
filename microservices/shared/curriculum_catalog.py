@@ -29,7 +29,7 @@ def load_curriculum_documents(
     include_level_curricula: bool = False,
 ) -> list[tuple[str, dict]]:
     """Return validated curriculum JSON documents from the configured S3 archive."""
-    bucket, key, region = bucket.strip(), key.strip(), region.strip() or "eu-north-1"
+    bucket, key, region = bucket.strip(), key.strip(), region.strip() or "ap-southeast-2"
     if not bucket or not key:
         raise RuntimeError("CURRICULUM_S3_BUCKET and CURRICULUM_S3_KEY must identify the S3 curriculum archive")
     cache_key = (bucket, key, region, include_reference_curricula, include_level_curricula)

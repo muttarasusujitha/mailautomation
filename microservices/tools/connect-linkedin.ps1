@@ -1,7 +1,7 @@
 param(
     [string]$Domain = 'sap trainer',
     [ValidateSet('trainer', 'client')][string]$Mode = 'trainer',
-    [string]$Container = 'ts-intelligence-service',
+    [string]$Container = 'ts-linkedin-service',
     [string]$Python = 'python'
 )
 

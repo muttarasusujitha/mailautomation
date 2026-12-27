@@ -1,5 +1,6 @@
 FROM mcr.microsoft.com/playwright/python:v1.55.0-noble
 WORKDIR /app
+COPY microservices/shared /app/shared
 COPY microservices/services/meet-bot-service/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 # Used only for the one-time, localhost-only Google login screen.  The normal

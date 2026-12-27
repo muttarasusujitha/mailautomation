@@ -13,6 +13,7 @@ from playwright.async_api import async_playwright
 from app.config import get_settings
 from app.safety import valid_meet_link
 from app.voice import MICROPHONE_SCRIPT, speak_into_meeting
+from shared.database.connection import _require_atlas_uri
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger("meet-bot")
@@ -533,6 +534,7 @@ async def run() -> None:
         health_server.close()
         await health_server.wait_closed()
         return
+    _require_atlas_uri(settings.MONGODB_URL)
     client = AsyncIOMotorClient(settings.MONGODB_URL)
     db = client[settings.MONGODB_DB_NAME]
     await db.command("ping")

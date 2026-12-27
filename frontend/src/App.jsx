@@ -35,6 +35,8 @@ function lazyWithRetry(importer) {
 const ResetPassword = lazyWithRetry(() => import('./pages/ResetPassword'))
 const Login = lazyWithRetry(() => import('./pages/Login'))
 const Home = lazyWithRetry(() => import('./pages/Home'))
+const Solutions = lazyWithRetry(() => import('./pages/Solutions'))
+const Features = lazyWithRetry(() => import('./pages/Features'))
 const Contact = lazyWithRetry(() => import('./pages/Contact'))
 const Feedback = lazyWithRetry(() => import('./pages/Feedback'))
 const Dashboard = lazyWithRetry(() => import('./pages/Dashboard'))
@@ -70,6 +72,7 @@ const TrainerPortal = lazyWithRetry(() => import('./pages/TrainerPortal'))
 const TrainerApplications = lazyWithRetry(() => import('./pages/TrainerApplications'))
 const PartnerOpportunities = lazyWithRetry(() => import('./pages/PartnerOpportunities'))
 const ClientPortal = lazyWithRetry(() => import('./pages/ClientPortal'))
+const LmsTeamPortal = lazyWithRetry(() => import('./pages/LmsTeamPortal'))
 const LowCostTravel = lazyWithRetry(() => import('./pages/LowCostTravel'))
 
 function PrivateRoute({ children, isLoggedIn, user, trainerOnly = false, clientOnly = false, adminOnly = false }) {
@@ -145,6 +148,8 @@ export default function App() {
           <Route path="/client-portal" element={<PrivateRoute isLoggedIn={isLoggedIn} user={user} clientOnly><ClientPortal user={user} onLogout={handleLogout} /></PrivateRoute>} />
           <Route path="/reset-password" element={user?.role === 'trainer' ? <Navigate to="/trainer-portal" replace /> : user?.role === 'client' ? <Navigate to="/client-portal" replace /> : <ResetPassword />} />
           <Route path="/home" element={<Home user={user} onLogout={isLoggedIn ? handleLogout : undefined} />} />
+          <Route path="/solutions" element={<Solutions user={user} onLogout={isLoggedIn ? handleLogout : undefined} />} />
+          <Route path="/features" element={<Features user={user} onLogout={isLoggedIn ? handleLogout : undefined} />} />
           <Route path="/" element={<Home user={user} onLogout={isLoggedIn ? handleLogout : undefined} />} />
           <Route path="/contact" element={user?.role === 'trainer' ? <Navigate to="/trainer-portal" replace /> : user?.role === 'client' ? <Navigate to="/client-portal" replace /> : <Contact />} />
           <Route path="/feedback" element={user?.role === 'trainer' ? <Navigate to="/trainer-portal" replace /> : user?.role === 'client' ? <Navigate to="/client-portal" replace /> : <Feedback />} />
@@ -188,6 +193,7 @@ export default function App() {
             <Route path="purchase-orders" element={<PurchaseOrders />} />
             <Route path="finance-approvals" element={<FinanceApprovals />} />
             <Route path="travel-bookings" element={<TravelBookings />} />
+            <Route path="lms-team" element={<PrivateRoute isLoggedIn={isLoggedIn} user={user} adminOnly><LmsTeamPortal /></PrivateRoute>} />
             <Route path="low-cost-travel" element={<LowCostTravel />} />
             <Route path="upload"       element={<Navigate to="/resume-upload" replace />} />
             <Route path="resume-upload" element={<ResumeUpload />} />

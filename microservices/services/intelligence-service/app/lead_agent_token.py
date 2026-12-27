@@ -7,7 +7,7 @@ deploy already writes into .env:
 
 Print it on the server with:
 
-    docker exec ts-intelligence-service python -m app.lead_agent_token
+    docker exec ts-linkedin-service python -m app.lead_agent_token
 
 The token is never logged. When INTERNAL_SERVICE_TOKEN is empty the agent endpoints are disabled (503).
 """

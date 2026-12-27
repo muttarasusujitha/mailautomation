@@ -127,6 +127,37 @@ def test_executable_decision_has_durable_runtime_state_separate_from_its_result(
     asyncio.run(run())
 
 
+def test_orchestration_id_is_saved_as_trace_metadata_without_changing_deduplication():
+    class Collection:
+        def __init__(self):
+            self.docs = {}
+
+        async def insert_one(self, doc):
+            if doc["_id"] in self.docs:
+                raise DuplicateKeyError("duplicate")
+            self.docs[doc["_id"]] = dict(doc)
+
+        async def find_one(self, query, projection=None):
+            doc = dict(self.docs[query["_id"]])
+            if projection and projection.get("_id") == 0:
+                doc.pop("_id", None)
+            return doc
+
+    async def run():
+        collection = Collection()
+        db = {"agent_decisions": collection}
+        candidate = _client_decision(client_email(confidence=0.9))
+
+        first = await _log_decision(db, candidate, deduplicate=True, orchestration_id="ORC-1234567890AB")
+        duplicate = await _log_decision(db, candidate, deduplicate=True, orchestration_id="ORC-ABCDEF123456")
+
+        assert first["orchestration_id"] == "ORC-1234567890AB"
+        assert duplicate is None
+        assert len(collection.docs) == 1
+
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize("rows,total,review", [([], 0, 0), ([
     {"_id": "client_requirement_agent", "count": 7, "review": 3},
     {"_id": "commercial_agent", "count": 4, "review": 1},

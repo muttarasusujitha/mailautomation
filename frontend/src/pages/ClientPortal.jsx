@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { CalendarDays, CheckCircle2, LogOut, Mail, ArrowDown, ArrowUpRight, Home, FileText, ListChecks } from 'lucide-react'
+import { CalendarDays, CheckCircle2, LogOut, Mail, ArrowDown, ArrowUpRight, Home, FileText, ListChecks, BookOpen, ClipboardList, Download } from 'lucide-react'
 import toast from 'react-hot-toast'
 import api from '../utils/api'
 import BrandMark from '../components/BrandMark'
@@ -21,6 +21,7 @@ function loadRazorpay() {
 
 const emptyParsed = () => ({ domain: '', required_skills: [], required_certifications: [], preferred_certifications: [], certification_required: false, duration_days: '', timeline_start: '', timeline_end: '', delivery_mode: '', commercial_amount: '', lab_hours_per_day: '', training_approach: '', business_context: '', requested_deliverables: [], min_experience_years: 0, participant_count: '', timing: '', location: '' })
 const REQUEST_STAGES = ['Received', 'Matching', 'Team review', 'Client review', 'Confirmed', 'Closed']
+const dateLabel = value => value ? new Date(value).toLocaleString() : '—'
 
 function RequestProgress({ request }) {
   const stageIndexes = { received: 0, matching: 1, team_review: 2, client_review: 3, confirmed: 4, closed: 5 }
@@ -43,6 +44,13 @@ export default function ClientPortal({ onLogout, user }) {
   const [profile, setProfile] = useState({ name: user?.name || '', email: user?.email || '', company: '', phone: '' })
   const [subscription, setSubscription] = useState({ active: false, expires_at: null, amount: 999, checkout_enabled: false })
   const [requests, setRequests] = useState([])
+  const [learningCourses, setLearningCourses] = useState([])
+  const [gradeStateFilter, setGradeStateFilter] = useState('all')
+  const [gradePageSize, setGradePageSize] = useState(30)
+  const [gradePage, setGradePage] = useState(1)
+  const [gradePopulationFilter, setGradePopulationFilter] = useState('attempted')
+  const [showQuestionMarks, setShowQuestionMarks] = useState(true)
+  const [regradeOnly, setRegradeOnly] = useState(false)
   const [requestText, setRequestText] = useState('')
   const [parsed, setParsed] = useState(null)
   const [requestId, setRequestId] = useState('')
@@ -55,18 +63,71 @@ export default function ClientPortal({ onLogout, user }) {
   const welcomeName = profile.company || profile.name || 'Client'
 
   const refresh = async () => {
-    const [account, plan, requestList] = await Promise.all([
-      api.get('/client-portal/profile'), api.get('/client-portal/subscription'), api.get('/client-portal/requests'),
+    const [account, plan, requestList, learning] = await Promise.all([
+      api.get('/client-portal/profile'), api.get('/client-portal/subscription'), api.get('/client-portal/requests'), api.get('/client-portal/learning'),
     ])
     setProfile(account.data.profile || { name: '', email: '', company: '', phone: '' })
     setContactForm({ name: account.data.profile?.name || '', company: account.data.profile?.company || '', phone: account.data.profile?.phone || '' })
     setSubscription(plan.data)
     setRequests(requestList.data.items || [])
+    setLearningCourses(learning.data.courses || [])
   }
 
   useEffect(() => {
     refresh().catch(error => toast.error(error.message)).finally(() => setLoading(false))
   }, [])
+
+  const downloadLearningFile = async (url, filename) => {
+    try {
+      const { data } = await api.get(url, { responseType: 'blob' })
+      const objectUrl = URL.createObjectURL(data)
+      const link = document.createElement('a'); link.href = objectUrl; link.download = filename || 'training-record'; link.click()
+      URL.revokeObjectURL(objectUrl)
+    } catch (error) { toast.error(error.message) }
+  }
+  const exportClientGradebook = course => {
+    const quoteCsv = value => `"${String(value ?? '').replaceAll('"', '""')}"`
+    const assessments = course.assessments || []
+    const questionHeaders = assessments.flatMap(assessment => (assessment.questions || []).map((question, index) => `${assessment.title} Q${index + 1} score`))
+    const rows = [['Student', 'Student email', 'Assessment', 'Attempt', 'LMS state', 'Trainer grading', 'Started', 'Completed', 'Time taken seconds', 'Images captured', 'Final score', 'Maximum score', ...questionHeaders, 'Submitted']]
+    assessments.forEach(assessment => getGradeRows(course, assessment).forEach(attempt => {
+      const scores = assessments.flatMap(item => (item.questions || []).map(question => {
+        if (item.assessment_id !== attempt.assessment_id || attempt.grading_status !== 'graded') return ''
+        const answer = attempt.answers?.find(result => result.question_id === question.question_id)
+        return `${answer?.points_awarded ?? ''}/${question.points}`
+      }))
+      rows.push([attempt.learner_name, attempt.learner_email, assessment.title, attempt.attempt_number ?? '',
+        attempt.source_state || '', attempt.grading_status, dateLabel(attempt.started_at || attempt.submitted_at),
+        dateLabel(attempt.completed_at || attempt.submitted_at), attempt.time_taken_seconds ?? '', attempt.images_captured ?? '',
+        attempt.grading_status === 'graded' ? attempt.score : '', attempt.grading_status === 'graded' ? attempt.max_score : '',
+        ...scores, dateLabel(attempt.submitted_at)])
+    }))
+    const objectUrl = URL.createObjectURL(new Blob([`\uFEFF${rows.map(row => row.map(quoteCsv).join(',')).join('\r\n')}`], { type: 'text/csv;charset=utf-8' }))
+    const link = document.createElement('a'); link.href = objectUrl
+    link.download = `${String(course.title || 'course').replaceAll(/[^a-z0-9]+/gi, '-')}-gradebook.csv`; link.click()
+    URL.revokeObjectURL(objectUrl)
+  }
+  const getGradeRows = (course, assessment) => {
+    const attempts = (course.submissions || []).filter(item => item.assessment_id === assessment.assessment_id)
+    const statuses = (course.assessment_statuses || []).filter(item => item.assessment_id === assessment.assessment_id)
+    const rows = [...attempts]
+    statuses.forEach(item => rows.push({ ...item, submission_id: `status-${assessment.assessment_id}-${item.learner_id}`, grading_status: 'status_only' }))
+    ;(course.learners || []).filter(learner => !rows.some(row => row.learner_id === learner.learner_id)).forEach(learner => rows.push({
+      ...learner, submission_id: `none-${assessment.assessment_id}-${learner.learner_id}`, assessment_id: assessment.assessment_id,
+      source_state: 'Never submitted', grading_status: 'not_submitted',
+    }))
+    const visible = rows.filter(row => {
+      const state = String(row.source_state || (row.grading_status === 'graded' ? 'Finished' : row.grading_status === 'not_submitted' ? 'Never submitted' : 'Finished')).toLowerCase()
+      const stateMatch = gradeStateFilter === 'all' || (gradeStateFilter === 'finished' && state.includes('finish')) ||
+        (gradeStateFilter === 'in_progress' && state.includes('progress')) || (gradeStateFilter === 'overdue' && state.includes('overdue')) ||
+        (gradeStateFilter === 'never_submitted' && (state.includes('never') || state.includes('not submitted') || row.grading_status === 'not_submitted')) ||
+        (gradeStateFilter === 'requires_grading' && row.grading_status !== 'graded' && row.grading_status !== 'not_submitted') ||
+        (gradeStateFilter === 'graded' && row.grading_status === 'graded')
+      const populationMatch = gradePopulationFilter === 'all_enrolled' || row.grading_status !== 'not_submitted'
+      return stateMatch && populationMatch && (!regradeOnly || row.requires_regrading || (row.grading_status !== 'graded' && row.grading_status !== 'not_submitted'))
+    })
+    return visible
+  }
 
   const saveContact = async event => {
     event.preventDefault()
@@ -185,6 +246,7 @@ export default function ClientPortal({ onLogout, user }) {
         <a href="#portal-home" className="flex items-center gap-3 rounded-xl bg-blue-50 px-3 py-2.5 text-sm font-semibold text-blue-700"><Home size={17} /> Home</a>
         <a href="#request-builder" className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-50 hover:text-blue-700"><FileText size={17} /> New request</a>
         <a href="#request-tracker" className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-50 hover:text-blue-700"><ListChecks size={17} /> My requests</a>
+        <a href="#learning-records" className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-50 hover:text-blue-700"><BookOpen size={17} /> Training results</a>
       </nav>
       <div className="mt-auto"><button onClick={onLogout} className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-50"><LogOut size={17} /> Sign out</button></div>
     </aside>
@@ -285,6 +347,12 @@ export default function ClientPortal({ onLogout, user }) {
           </section>
         </aside>
       </div>}
+      {!loading && <section id="learning-records" className="scroll-mt-24 space-y-5"><div className="flex flex-wrap items-end justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-[.16em] text-blue-700">Training delivery</p><h2 className="mt-1 text-2xl font-bold">Course materials and assessment results</h2><p className="mt-1 text-sm text-slate-600">Read-only course records. Final grades appear after the trainer reviews and approves them.</p></div><div className="flex flex-wrap items-center gap-2"><select aria-label="Attempts from" value={gradePopulationFilter} onChange={event => { setGradePopulationFilter(event.target.value); setGradePage(1) }} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold"><option value="attempted">Enrolled learners with attempts</option><option value="all_enrolled">All enrolled learners</option></select><select aria-label="Filter assessment status" value={gradeStateFilter} onChange={event => { setGradeStateFilter(event.target.value); setGradePage(1) }} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold"><option value="all">All attempts</option><option value="in_progress">In progress</option><option value="overdue">Overdue</option><option value="finished">Finished</option><option value="never_submitted">Never submitted</option><option value="requires_grading">Requires grading</option><option value="graded">Graded</option></select><select aria-label="Rows per assessment report page" value={gradePageSize} onChange={event => { setGradePageSize(event.target.value === 'all' ? 'all' : Number(event.target.value)); setGradePage(1) }} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold"><option value={30}>30 rows</option><option value={50}>50 rows</option><option value={100}>100 rows</option><option value="all">All rows</option></select><label className="flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold"><input type="checkbox" checked={regradeOnly} onChange={event => { setRegradeOnly(event.target.checked); setGradePage(1) }} /> Needs regrading</label><label className="flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold"><input type="checkbox" checked={showQuestionMarks} onChange={event => setShowQuestionMarks(event.target.checked)} /> Marks per question</label></div></div>{learningCourses.length ? learningCourses.map(course => <article key={course.course_id} className="overflow-hidden rounded-2xl border border-blue-100 bg-white shadow-sm"><div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 p-5"><div><p className="text-xs font-bold uppercase tracking-wide text-blue-700">{course.domain || 'Training course'}{course.status ? ` · ${course.status}` : ''}</p><h3 className="mt-1 text-xl font-bold">{course.title}</h3><p className="mt-1 text-sm text-slate-500">{course.start_date || ''}{course.end_date ? ` — ${course.end_date}` : ''}{course.requirement_id ? ` · ${course.requirement_id}` : ''}</p>{course.description && <p className="mt-3 max-w-4xl whitespace-pre-wrap text-sm leading-6 text-slate-700">{course.description}</p>}</div><button onClick={() => exportClientGradebook(course)} className="inline-flex items-center gap-2 rounded-lg border border-blue-200 px-3 py-2 text-xs font-bold text-blue-800"><Download size={14} /> Download gradebook CSV</button></div>
+        {course.modules?.length > 0 && <div className="border-b border-slate-100 p-5"><h4 className="flex items-center gap-2 font-bold"><BookOpen size={16} className="text-blue-700" /> Study materials</h4><div className="mt-3 grid gap-3 sm:grid-cols-2">{course.modules.map((module,index) => <div key={module.module_id || index} className="rounded-xl bg-slate-50 p-4"><p className="text-xs font-bold text-blue-700">Module {index + 1}</p><p className="mt-1 font-semibold">{module.title}</p>{module.content && <p className="mt-2 line-clamp-4 whitespace-pre-wrap text-xs leading-5 text-slate-600">{module.content}</p>}{module.materials?.map(material => <a key={material.material_id} href={material.url} target="_blank" rel="noreferrer" className="mt-2 block text-xs font-semibold text-blue-800 underline">{material.title}</a>)}</div>)}</div></div>}
+        {course.assessments?.length > 0 && <div className="border-b border-slate-100 p-5"><h4 className="flex items-center gap-2 font-bold"><ClipboardList size={16} className="text-blue-700" /> Assessments</h4><div className="mt-3 flex flex-wrap gap-2">{course.assessments.map(assessment => <span key={assessment.assessment_id} className="rounded-full bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-800">{assessment.title} · {assessment.questions?.length || 0} questions · {assessment.max_score} points</span>)}</div></div>}
+        {course.assessments?.map(assessment => { const allRows = getGradeRows(course, assessment); const pageCount = gradePageSize === 'all' ? 1 : Math.max(1, Math.ceil(allRows.length / Number(gradePageSize))); const currentPage = Math.min(gradePage, pageCount); const attempts = gradePageSize === 'all' ? allRows : allRows.slice((currentPage - 1) * Number(gradePageSize), currentPage * Number(gradePageSize)); return <div key={assessment.assessment_id} className="border-t border-slate-100"><h4 className="px-5 pt-5 font-bold">{assessment.title} · {allRows.length} records</h4><div className="overflow-x-auto p-3"><table className="min-w-[1100px] w-full text-left text-sm"><thead className="bg-slate-50 text-xs uppercase text-slate-500"><tr><th className="px-3 py-3">Student</th><th className="px-3 py-3">Email address</th><th className="px-3 py-3">State</th><th className="px-3 py-3">Started</th><th className="px-3 py-3">Completed</th><th className="px-3 py-3">Time (sec)</th><th className="px-3 py-3">Images</th><th className="px-3 py-3">Grade</th>{showQuestionMarks && assessment.questions?.map((question,index) => <th key={question.question_id} className="max-w-40 px-3 py-3">Q{index + 1} / {question.points}</th>)}<th className="px-3 py-3">File</th></tr></thead><tbody className="divide-y divide-slate-100">{attempts.length ? attempts.map(attempt => <tr key={attempt.submission_id} className="align-top"><td className="px-3 py-3 font-semibold">{attempt.learner_name}</td><td className="px-3 py-3 text-xs text-slate-500">{attempt.learner_email}</td><td className="px-3 py-3"><span className="block text-xs font-semibold text-slate-700">{attempt.source_state || 'Attempt uploaded'}</span><span className={`mt-1 inline-block whitespace-nowrap rounded-full px-2 py-1 text-[11px] font-bold ${attempt.grading_status === 'graded' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-800'}`}>{attempt.grading_status === 'graded' ? 'Trainer approved' : attempt.grading_status === 'not_submitted' ? 'No submission' : 'Requires grading'}</span></td><td className="px-3 py-3 text-xs text-slate-500">{dateLabel(attempt.started_at || attempt.submitted_at)}</td><td className="px-3 py-3 text-xs text-slate-500">{dateLabel(attempt.completed_at || attempt.submitted_at)}</td><td className="px-3 py-3 text-xs text-slate-700">{attempt.time_taken_seconds ?? '—'}</td><td className="px-3 py-3 text-xs text-slate-700">{attempt.images_captured ?? '—'}</td><td className="px-3 py-3 font-bold">{attempt.grading_status === 'graded' ? `${attempt.score}/${attempt.max_score}` : '—'}</td>{showQuestionMarks && assessment.questions?.map(question => { const answer = attempt.answers?.find(item => item.question_id === question.question_id); return <td key={question.question_id} className="px-3 py-3 text-center font-semibold">{attempt.grading_status === 'graded' && answer?.points_awarded !== undefined ? `${answer.points_awarded}/${question.points}` : '—'}</td> })}<td className="px-3 py-3">{attempt.grading_status === 'graded' && attempt.uploaded_file_name && <button onClick={() => downloadLearningFile(`/client-portal/learning/submissions/${encodeURIComponent(attempt.submission_id)}/file`, attempt.uploaded_file_name)} className="text-xs font-bold text-blue-800 underline">Download</button>}</td></tr>) : <tr><td colSpan={(showQuestionMarks ? assessment.questions?.length || 0 : 0) + 9} className="px-3 py-7 text-center text-sm text-slate-500">No student assessment attempts have been uploaded yet.</td></tr>}</tbody></table><div className="flex items-center justify-between px-2 py-2 text-xs text-slate-500"><span>{allRows.length ? `Showing ${(currentPage - 1) * Number(gradePageSize) + 1}–${Math.min(currentPage * Number(gradePageSize), allRows.length)} of ${allRows.length}` : 'No matching rows'}</span>{gradePageSize !== 'all' && <div className="flex gap-2"><button disabled={currentPage <= 1} onClick={() => setGradePage(page => Math.max(1, page - 1))} className="rounded border px-3 py-1 disabled:opacity-40">Previous</button><span className="py-1">Page {currentPage} of {pageCount}</span><button disabled={currentPage >= pageCount} onClick={() => setGradePage(page => Math.min(pageCount, page + 1))} className="rounded border px-3 py-1 disabled:opacity-40">Next</button></div>}</div></div></div> })}
+        {course.submissions?.some(item => item.grading_status === 'graded' && item.answers?.length) && <details className="border-t border-slate-100 p-5"><summary className="cursor-pointer text-sm font-bold text-blue-800">View graded answers and response history</summary><div className="mt-4 space-y-3">{course.submissions.filter(item => item.grading_status === 'graded' && item.answers?.length).map(attempt => <article key={attempt.submission_id} className="rounded-xl bg-slate-50 p-4"><p className="font-semibold">{attempt.learner_name} · {attempt.assessment_title} · {attempt.score}/{attempt.max_score}</p>{attempt.history?.length > 0 && <div className="mt-3"><p className="text-xs font-bold uppercase tracking-wide text-slate-500">Response history</p><ol className="mt-2 space-y-1">{attempt.history.map((entry,index) => <li key={`${attempt.submission_id}-history-${index}`} className="flex justify-between gap-3 text-xs text-slate-600"><span>{entry.event}</span><time>{dateLabel(entry.at)}</time></li>)}</ol></div>}<div className="mt-3 space-y-2">{attempt.answers.map((answer,index) => <div key={answer.question_id} className="rounded-lg border border-slate-200 bg-white p-3 text-sm"><p className="font-semibold">Q{index + 1}: {answer.answer || '(answer file only)'}</p><p className="mt-1 text-xs text-slate-600">Trainer grade: {answer.points_awarded} points{answer.trainer_feedback ? ` · ${answer.trainer_feedback}` : ''}</p></div>)}</div></article>)}</div></details>}        {course.documents?.length > 0 && <div className="border-t border-slate-100 p-5"><h4 className="font-bold">Course reports and records</h4><ul className="mt-2 divide-y divide-slate-100">{course.documents.map(file => <li key={file.document_id} className="flex flex-wrap items-center justify-between gap-3 py-3"><span><span className="block text-sm font-semibold">{file.title}</span><span className="text-xs text-slate-500">{String(file.category || '').replaceAll('_', ' ')} · {file.filename}</span></span><button onClick={() => downloadLearningFile(`/client-portal/learning/documents/${encodeURIComponent(file.document_id)}/file`, file.filename)} className="text-xs font-bold text-blue-800 underline">Download</button></li>)}</ul></div>}
+      </article>) : <div className="rounded-2xl border border-dashed border-blue-200 bg-white p-8 text-sm text-slate-600">Your training materials and assessment gradebooks will appear here when your course is connected to a client request.</div>}</section>}
     </div>
   </main>
 }

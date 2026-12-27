@@ -10,7 +10,7 @@ async def init_auth_db():
     return await init_named_db(
         AUTH_DATABASE,
         settings,
-        settings.AUTH_MONGODB_URL,
+        settings.AUTH_MONGODB_URL or settings.MONGODB_URL,
         settings.AUTH_MONGODB_DB_NAME,
     )
 

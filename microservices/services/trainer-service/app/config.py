@@ -12,21 +12,27 @@ class Settings(BaseSettings):
     PORT: int = 8004
     DEBUG: bool = False
 
-    MONGODB_URL: str = "mongodb://127.0.0.1:27017"
+    MONGODB_URL: str = ""
     MONGODB_DB_NAME: str = "trainersync"
     REDIS_URL: str = "redis://127.0.0.1:6379"
     DOCUMENT_SERVICE_URL: str = "http://document-service:8006"
     EMAIL_SERVICE_URL: str = "http://email-service:8002"
     NOTIFICATION_SERVICE_URL: str = "http://notification-service:8003"
     CORE_API_URL: str = "http://core-api:8001"
+    TRAINER_SERVICE_URL: str = "http://trainer-service:8004"
+    LAB_COST_SERVICE_URL: str = "http://lab-cost-service:8012"
+    PURCHASE_ORDER_SERVICE_URL: str = "http://purchase-order-service:8013"
+    INVOICE_SERVICE_URL: str = "http://invoice-service:8014"
     AUTH_SERVICE_URL: str = "http://auth-service:8008"
     INTERNAL_SERVICE_TOKEN: str = ""
-    CURRICULUM_S3_BUCKET: str = "trainersync-toc-datasets-856114195130-eu-north-1"
+    ASSESSMENT_RUNNER_URL: str = ""
+    ASSESSMENT_RUNNER_TOKEN: str = ""
+    CURRICULUM_S3_BUCKET: str = "trainersync-prod-storage-356794254063-ap-southeast-2-an"
     CURRICULUM_S3_KEY: str = "toc-datasets/current.zip"
-    RESUME_S3_BUCKET: str = "trainersync-toc-datasets-856114195130-eu-north-1"
+    RESUME_S3_BUCKET: str = "trainersync-prod-storage-356794254063-ap-southeast-2-an"
     RESUME_S3_PREFIX: str = "resumes"
-    AWS_REGION: str = "eu-north-1"
-    S3_REGION: str = "eu-north-1"
+    AWS_REGION: str = "ap-southeast-2"
+    S3_REGION: str = "ap-southeast-2"
 
     # Live travel supplier. Keep these only in the service environment; never
     # expose them to the browser or store them in a booking task.
@@ -55,6 +61,7 @@ class Settings(BaseSettings):
     AI_PROVIDER: str = "ollama"
     OLLAMA_URL: str = "http://localhost:11434/api/generate"
     OLLAMA_MODEL: str = "qwen3:8b"
+    OLLAMA_VISION_MODEL: str = ""
     OLLAMA_TOC_TIMEOUT_SECONDS: int = 300
 
     ALLOWED_ORIGINS: str = "http://localhost:5174,http://127.0.0.1:5174,https://localhost:3000"
