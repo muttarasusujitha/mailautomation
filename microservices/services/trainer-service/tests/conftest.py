@@ -24,8 +24,13 @@ def curriculum_catalog_snapshot():
 @pytest.fixture(autouse=True)
 def in_process_finance_service_contracts(monkeypatch):
     """Back finance-service HTTP clients with each test's in-memory collections."""
+    from app.config import get_settings
     from app.routes import finance_approvals, invoices, purchase_orders
     from app.clients import workflow_context
+
+    # Service-to-service adapters must pass their auth guard in unit tests;
+    # transport calls are still isolated by the tests' HTTP fakes.
+    monkeypatch.setattr(get_settings(), "INTERNAL_SERVICE_TOKEN", "test-internal-token")
 
     def caller_db(collection_names):
         frame = inspect.currentframe().f_back

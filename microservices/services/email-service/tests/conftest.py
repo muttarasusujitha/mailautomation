@@ -6,6 +6,11 @@ import pytest
 @pytest.fixture(autouse=True)
 def mock_cross_service_reads(request, monkeypatch):
     """Keep email-service unit tests independent of live internal APIs."""
+    from app.config import get_settings
+
+    # Allow authenticated service adapters to reach the test's mocked HTTP
+    # transport instead of failing their configuration guard first.
+    monkeypatch.setattr(get_settings(), "INTERNAL_SERVICE_TOKEN", "test-internal-token")
     if request.module.__name__.endswith("test_recipient_guard") or request.module.__name__.endswith("test_workflow_aware_ai_reply"):
         return
 
