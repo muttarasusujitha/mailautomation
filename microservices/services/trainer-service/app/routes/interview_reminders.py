@@ -14,6 +14,12 @@ from motor.motor_asyncio import AsyncIOMotorDatabase
 from pydantic import BaseModel
 
 from app.config import get_settings
+from app.clients.workflow_context import get_requirement
+from app.clients.email import (
+    list_interview_schedules as get_email_interview_schedules,
+    update_delivery_log,
+    update_interview_schedule,
+)
 from shared.database.service import get_db
 
 schedules_router = APIRouter()
@@ -415,10 +421,6 @@ def _xlsx_bytes(rows: List[List[Any]]) -> bytes:
 
 async def _ensure_interview_indexes(db: AsyncIOMotorDatabase) -> None:
     try:
-        await db["email_logs"].create_index([("interview_scheduled", 1), ("interview_at", 1)], background=True)
-        await db["email_logs"].create_index([("trainer_name", 1)], background=True)
-        await db["email_logs"].create_index([("client_email", 1)], background=True)
-        await db["email_logs"].create_index([("domain", 1)], background=True)
         await db["interview_meeting_notes"].create_index([("schedule_key", 1), ("created_at", -1)], background=True)
     except Exception:
         logger.exception("Could not ensure interview indexes")
@@ -440,14 +442,7 @@ async def list_reminders(
 @router.get("/interview-schedules")
 async def list_interview_schedules(db: AsyncIOMotorDatabase = Depends(get_db)):
     """Return email_logs where an interview is scheduled."""
-    await _ensure_interview_indexes(db)
-    cursor = (
-        db["email_logs"]
-        .find({"interview_scheduled": True}, {"_id": 0})
-        .sort("interview_at", 1)
-        .limit(200)
-    )
-    items = [_with_meeting_start_fields(d) async for d in cursor]
+    items = [_with_meeting_start_fields(row) for row in await get_email_interview_schedules(limit=200)]
     return {"success": True, "count": len(items), "schedules": items}
 
 
@@ -570,17 +565,14 @@ async def schedule_reminder(
     await db["interview_reminders"].insert_one(doc)
 
     # Also mark the email_log with interview details
-    await db["email_logs"].update_one(
-        {"email_id": payload.email_id},
-        {"$set": {
+    await update_delivery_log(payload.email_id, {
             "interview_scheduled": True,
             "interview_at": interview_at,
             "interview_link": payload.interview_link,
             "reminder_id": reminder_id,
             "whatsapp_reminder_status": "pending",
             "updated_at": now,
-        }},
-    )
+        })
     doc.pop("_id", None)
     doc["interview_at"] = interview_at.isoformat()
     doc["remind_at"] = remind_at.isoformat()
@@ -595,10 +587,7 @@ async def cancel_reminder(reminder_id: str, db: AsyncIOMotorDatabase = Depends(g
     )
     if result.matched_count == 0:
         raise HTTPException(404, "Reminder not found")
-    await db["email_logs"].update_one(
-        {"reminder_id": reminder_id},
-        {"$set": {"whatsapp_reminder_status": "cancelled", "updated_at": datetime.utcnow()}},
-    )
+    await update_interview_schedule(reminder_id, {"whatsapp_reminder_status": "cancelled", "updated_at": datetime.utcnow()})
     return {"success": True, "reminder_id": reminder_id, "status": "cancelled"}
 
 
@@ -631,9 +620,7 @@ async def reschedule_reminder(
     if payload.interview_link:
         update["interview_link"] = payload.interview_link
 
-    requirement = await db["requirements"].find_one(
-        {"requirement_id": doc.get("requirement_id")}, {"_id": 0}
-    ) or {}
+    requirement = await get_requirement(str(doc.get("requirement_id") or ""))
     trainer_email = _clean(doc.get("trainer_email"))
     client_email = _clean(requirement.get("client_email"))
     meeting_link = _clean(payload.interview_link or doc.get("interview_link"))
@@ -693,11 +680,10 @@ async def reschedule_reminder(
         "reschedule_invites_sent_at": now,
     })
     await db["interview_reminders"].update_one({"reminder_id": reminder_id}, {"$set": update})
-    await db["email_logs"].update_one(
-        {"reminder_id": reminder_id},
-        {"$set": {"interview_at": new_at, "interview_link": meeting_link,
-                  "whatsapp_reminder_status": "pending", "updated_at": now}},
-    )
+    await update_interview_schedule(reminder_id, {
+        "interview_at": new_at, "interview_link": meeting_link,
+        "whatsapp_reminder_status": "pending", "updated_at": now,
+    })
     return {
         "success": True,
         "reminder_id": reminder_id,

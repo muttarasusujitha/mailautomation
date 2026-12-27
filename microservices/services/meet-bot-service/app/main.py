@@ -6,14 +6,14 @@ import signal
 from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
+from types import SimpleNamespace
 
-from motor.motor_asyncio import AsyncIOMotorClient
+import httpx
 from playwright.async_api import async_playwright
 
 from app.config import get_settings
 from app.safety import valid_meet_link
 from app.voice import MICROPHONE_SCRIPT, speak_into_meeting
-from shared.database.connection import _require_atlas_uri
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger("meet-bot")
@@ -39,10 +39,70 @@ class MeetingLogs:
         self.log = log
 
     async def update_one(self, query, update):
+        if hasattr(self.collection, "update_meeting"):
+            return await self.collection.update_meeting(self.log, update)
         return await self.collection.update_many(_meeting_filter(self.log), update)
 
     async def find_one(self, *args, **kwargs):
         return await self.collection.find_one(*args, **kwargs)
+
+
+class EmailMeetingClient:
+    """Meet worker adapter; email-service remains owner of invitation logs."""
+
+    def __init__(self):
+        self.base_url = settings.EMAIL_SERVICE_URL.rstrip("/")
+        self.token = settings.INTERNAL_SERVICE_TOKEN
+
+    async def _request(self, method, path, *, params=None, payload=None):
+        if not self.token:
+            raise RuntimeError("INTERNAL_SERVICE_TOKEN is required for meeting state")
+        async with httpx.AsyncClient(timeout=25) as client:
+            response = await client.request(
+                method,
+                f"{self.base_url}/api/v1/emails/internal/meet-bot{path}",
+                params=params,
+                json=payload,
+                headers={"X-Internal-Service-Token": self.token},
+            )
+            response.raise_for_status()
+            data = response.json()
+        return data if isinstance(data, dict) else {}
+
+    async def update_meeting(self, log, update):
+        email_id = _clean(log.get("email_id"))
+        payload = {
+            "set": update.get("$set") or {},
+            "unset": list((update.get("$unset") or {}).keys()),
+        }
+        return await self._request("PATCH", f"/{email_id}", payload=payload)
+
+    async def find_one(self, query, projection=None):
+        email_id = _clean((query or {}).get("email_id"))
+        if not email_id:
+            raise ValueError("Meet bot lookup requires an email_id")
+        response = await self._request("GET", f"/{email_id}")
+        meeting = response.get("meeting") or {}
+        if projection:
+            included = {key for key, value in projection.items() if value and key != "_id"}
+            excluded = {key for key, value in projection.items() if value == 0}
+            if included:
+                meeting = {key: value for key, value in meeting.items() if key in included}
+            for key in excluded:
+                meeting.pop(key, None)
+        return meeting or None
+
+    async def find_one_and_update(self, query, update, *, return_document=True, sort=None):
+        active_links = []
+        for clause in (query or {}).get("$nor", []):
+            for field in ("interview_link", "meet_link"):
+                active_links.extend(clause.get(field, {}).get("$in", []))
+        response = await self._request("POST", "/claim", payload={
+            "active_links": list(dict.fromkeys(active_links)),
+            "join_minutes_before": settings.MEET_BOT_JOIN_MINUTES_BEFORE,
+            "default_duration_minutes": settings.MEET_BOT_DEFAULT_DURATION_MINUTES,
+        })
+        return response.get("meeting") or None
 
 
 @asynccontextmanager
@@ -534,11 +594,7 @@ async def run() -> None:
         health_server.close()
         await health_server.wait_closed()
         return
-    _require_atlas_uri(settings.MONGODB_URL)
-    client = AsyncIOMotorClient(settings.MONGODB_URL)
-    db = client[settings.MONGODB_DB_NAME]
-    await db.command("ping")
-    await db.email_logs.create_index([("interview_scheduled", 1), ("interview_at", 1), ("meet_bot_status", 1)])
+    db = SimpleNamespace(email_logs=EmailMeetingClient())
     try:
         async with async_playwright() as playwright:
             context = await _launch_browser(playwright)
@@ -555,7 +611,6 @@ async def run() -> None:
         service_state["ready"] = False
         health_server.close()
         await health_server.wait_closed()
-        client.close()
 
 
 if __name__ == "__main__":

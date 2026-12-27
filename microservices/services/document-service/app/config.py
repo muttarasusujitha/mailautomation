@@ -10,10 +10,13 @@ class Settings(BaseSettings):
     PORT: int = 8006
     DEBUG: bool = False
 
-    MONGODB_URL: str = ""
-    MONGODB_DB_NAME: str = "trainersync"
     RESUME_S3_BUCKET: str = "trainersync-prod-storage-356794254063-ap-southeast-2-an"
     RESUME_S3_PREFIX: str = "resumes"
+    RESUME_EVIDENCE_SERVICE_URL: str = "http://resume-evidence-service:8019"
+    CLIENT_REQUIREMENTS_SERVICE_URL: str = "http://client-requirements-service:8018"
+    TRAINER_SERVICE_URL: str = "http://trainer-service:8004"
+    EMAIL_SERVICE_URL: str = "http://email-service:8002"
+    INTERNAL_SERVICE_TOKEN: str = ""
     AWS_REGION: str = "ap-southeast-2"
     S3_REGION: str = "ap-southeast-2"
 

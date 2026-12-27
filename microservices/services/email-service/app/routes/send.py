@@ -14,6 +14,7 @@ from pymongo.errors import DuplicateKeyError
 from shared.database.service import get_db
 from app.gmail_client import generate_message_id, is_send_quota_error, send_email_async, _normalize_trainer_reply_body
 from app.config import get_settings
+from app.clients.workflow_context import get_generation_mode
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -209,8 +210,7 @@ async def send_single_email(
             **(payload.ai_context or {}),
             "recent_replies_to_this_sender": recent_bodies,
         }
-        setting = await db["automation_settings"].find_one({"key": "generation_mode"}, {"_id": 0}) or {}
-        if str(setting.get("value") or "").strip().lower() == "ai":
+        if await get_generation_mode() == "ai":
             ai_settings = get_settings()
             ai_provider = str(getattr(ai_settings, "AI_PROVIDER", "openai") or "openai").strip().lower()
             provider_key = str(getattr(ai_settings, {

@@ -25,7 +25,8 @@ class Settings(BaseSettings):
     MONGODB_DB_NAME: str = "trainersync"
     REDIS_URL: str = "redis://127.0.0.1:6379"
     INTERNAL_SERVICE_TOKEN: str = ""
-    CORE_API_URL: str = "http://client-requirements-service:8018"
+    AUTH_SERVICE_URL: str = "http://auth-service:8008"
+    CLIENT_REQUIREMENTS_SERVICE_URL: str = "http://client-requirements-service:8018"
 
     # Twilio
     TWILIO_ACCOUNT_SID: str = ""

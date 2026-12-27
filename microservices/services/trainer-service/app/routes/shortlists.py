@@ -16,24 +16,162 @@ import httpx
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from motor.motor_asyncio import AsyncIOMotorDatabase
 from pydantic import BaseModel
+from pymongo import UpdateOne
 
 from shared.database.service import get_db
 from shared.trainer_availability import (
     TERMINAL_REQUIREMENT_STATES,
     trainer_has_date_conflict as shared_trainer_has_date_conflict,
+    sync_trainer_date_reservations,
     training_date_keys,
 )
-from shared.object_storage import download_bytes
-from shared.generation_mode import application_ai_enabled
+from app.clients.resume_evidence import download_resume_file, request_resume_evidence
+from app.clients.auth import get_admin_settings_section
+from app.clients.email import (
+    get_client_messages_for_trainer, get_delivery_status, get_requirement_email_timeline,
+    get_trainer_email_timeline, update_delivery_log,
+)
+from app.clients.travel import create_booking_task, get_booking_task, update_booking_task
 from shared.trainer_identity import linkedin_profile_url
 from shared.trainer_documents import document_request_text, requested_documents, matching_document, requires_issuer_check
 from app.config import get_settings
+from app.clients.workflow_context import (
+    get_generation_mode, get_requirement, get_requirements_by_ids, get_selected_requirement_rows,
+    update_requirement_finance_status,
+)
 from app.toc_pdf_template import build_toc_html
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
 settings = get_settings()
 LOCAL_TZ = timezone(timedelta(hours=5, minutes=30))
+
+
+def _require_internal_token(token: str | None) -> None:
+    expected = settings.INTERNAL_SERVICE_TOKEN
+    if not expected or not token or not hmac.compare_digest(expected, token):
+        raise HTTPException(401, "Valid internal service token required")
+
+
+_LOGISTICS_QUERY_FIELDS = {
+    "query_id", "query_type", "requirement_id", "trainer_id", "trainer_name", "trainer_email", "client_email",
+    "clarification_subject", "clarification_message_id", "trainer_question", "status", "generation_source",
+    "created_at", "updated_at", "client_answer_received_at", "trainer_answer_received_at",
+    "required_fields", "logistics_snapshot", "partial_client_answer",
+    "partial_client_venue", "partial_client_maps_url", "partial_client_travel_terms", "partial_accommodation",
+    "partial_food", "logistics_answers", "logistics_owners", "pending_booking_documents", "missing_confirmations",
+    "client_answer", "forwarded_attachment_names", "trainer_whatsapp_status", "trainer_whatsapp_id",
+    "trainer_whatsapp_error", "trainer_answer",
+}
+
+
+def _restore_logistics_timestamps(document: dict) -> dict:
+    restored = dict(document)
+    for field in ("created_at", "updated_at", "client_answer_received_at", "trainer_answer_received_at"):
+        value = restored.get(field)
+        if isinstance(value, str):
+            try:
+                restored[field] = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            except ValueError:
+                pass
+    return restored
+
+
+@router.post("/internal/logistics-queries")
+async def internal_create_logistics_query(
+    payload: dict,
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    _require_internal_token(x_internal_service_token)
+    if not isinstance(payload, dict) or set(payload) - _LOGISTICS_QUERY_FIELDS:
+        raise HTTPException(422, "Invalid logistics query fields")
+    if not payload.get("query_id") or not payload.get("requirement_id"):
+        raise HTTPException(422, "query_id and requirement_id are required")
+    await db["trainer_logistics_queries"].insert_one(_restore_logistics_timestamps(payload))
+    return {"created": True, "query_id": payload["query_id"]}
+
+
+@router.get("/internal/logistics-queries/open-client")
+async def internal_open_client_logistics_query(
+    client_email: str,
+    requirement_id: str = "",
+    trainer_id: str = "",
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    _require_internal_token(x_internal_service_token)
+    if not client_email.strip() or len(client_email) > 320:
+        raise HTTPException(422, "A valid client email is required")
+    query: dict = {
+        "client_email": {"$regex": f"^{re.escape(client_email.strip())}$", "$options": "i"},
+        "status": "client_asked",
+    }
+    if requirement_id.strip():
+        query["requirement_id"] = requirement_id.strip()
+    if trainer_id.strip():
+        query["trainer_id"] = trainer_id.strip()
+    row = await db["trainer_logistics_queries"].find_one(
+        query, {"_id": 0}, sort=[("created_at", -1)],
+    )
+    return {"query": row or {}}
+
+
+@router.patch("/internal/logistics-queries/by-id/{query_id}")
+async def internal_patch_logistics_query(
+    query_id: str,
+    payload: dict,
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    _require_internal_token(x_internal_service_token)
+    fields = payload.get("fields") if isinstance(payload, dict) else None
+    if not isinstance(fields, dict) or not fields or set(fields) - _LOGISTICS_QUERY_FIELDS:
+        raise HTTPException(422, "Invalid logistics query update fields")
+    fields = _restore_logistics_timestamps(fields)
+    result = await db["trainer_logistics_queries"].update_one(
+        {"query_id": query_id}, {"$set": fields},
+    )
+    return {"matched": bool(result.matched_count), "modified": bool(result.modified_count)}
+
+
+@router.patch("/internal/logistics-queries/match")
+async def internal_patch_matching_logistics_query(
+    payload: dict,
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    _require_internal_token(x_internal_service_token)
+    filters = payload.get("filters") if isinstance(payload, dict) else None
+    fields = payload.get("fields") if isinstance(payload, dict) else None
+    allowed_filters = {"requirement_id", "trainer_id", "query_type", "status"}
+    if not isinstance(filters, dict) or not filters or set(filters) - allowed_filters:
+        raise HTTPException(422, "Invalid logistics query match fields")
+    if not isinstance(fields, dict) or not fields or set(fields) - _LOGISTICS_QUERY_FIELDS:
+        raise HTTPException(422, "Invalid logistics query update fields")
+    fields = _restore_logistics_timestamps(fields)
+    result = await db["trainer_logistics_queries"].update_one(filters, {"$set": fields})
+    return {"matched": bool(result.matched_count), "modified": bool(result.modified_count)}
+
+
+@router.put("/internal/logistics-queries/initial")
+async def internal_upsert_initial_logistics_query(
+    payload: dict,
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    _require_internal_token(x_internal_service_token)
+    fields = payload.get("fields") if isinstance(payload, dict) else None
+    query_id = str(fields.get("query_id") or "") if isinstance(fields, dict) else ""
+    if not query_id or set(fields) - _LOGISTICS_QUERY_FIELDS:
+        raise HTTPException(422, "Invalid initial logistics query fields")
+    fields = _restore_logistics_timestamps(fields)
+    created_at = fields.pop("created_at", None)
+    update = {"$set": fields}
+    if created_at is not None:
+        update["$setOnInsert"] = {"created_at": created_at}
+    await db["trainer_logistics_queries"].update_one({"_id": query_id}, update, upsert=True)
+    return {"recorded": True, "query_id": query_id}
 
 
 @router.get("/internal/by-requirement/{requirement_id}")
@@ -48,6 +186,360 @@ async def internal_shortlist_by_requirement(
         raise HTTPException(401, "Valid internal service token required")
     document = await db["shortlists"].find_one({"requirement_id": requirement_id}, {"_id": 0})
     return {"shortlist": document or {}}
+
+
+@router.get("/internal/active-slot-context")
+async def internal_active_slot_context_by_email(
+    trainer_email: str,
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    """Find the most recent active shortlist handoff for a trainer email."""
+    _require_internal_token(x_internal_service_token)
+    email = trainer_email.strip()
+    if not email or len(email) > 320:
+        raise HTTPException(422, "A valid trainer email is required")
+    email_match = {"$regex": f"^{re.escape(email)}$", "$options": "i"}
+    document = await db["shortlists"].find_one(
+        {"top_trainers": {"$elemMatch": {
+            "$or": [{"email": email_match}, {"trainer_email": email_match}],
+            "pipeline_status": {"$in": ["slot_booked", "details_received", "waiting_reply3"]},
+        }}},
+        {"_id": 0}, sort=[("updated_at", -1), ("created_at", -1)],
+    )
+    if not document:
+        return {"requirement_id": "", "trainer_id": "", "shortlist": {}, "trainer": {}}
+    trainer = next((
+        item for item in document.get("top_trainers") or []
+        if _email_address(item.get("email") or item.get("trainer_email")) == email.lower()
+        and _clean(item.get("pipeline_status") or item.get("slot_status")).lower()
+        in {"slot_booked", "details_received", "waiting_reply3", "sent_to_client", "clarification_sent"}
+    ), {})
+    if not trainer:
+        return {"requirement_id": "", "trainer_id": "", "shortlist": {}, "trainer": {}}
+    return {
+        "requirement_id": _clean(document.get("requirement_id")),
+        "trainer_id": _clean(trainer.get("trainer_id")),
+        "shortlist": document,
+        "trainer": trainer,
+    }
+
+
+@router.get("/internal/export")
+async def internal_export_shortlists(
+    limit: int = Query(default=500, ge=1, le=1000),
+    requirement_id: str = Query(default="", max_length=120),
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    """Provide bounded shortlist records for document-service exports."""
+    if not settings.INTERNAL_SERVICE_TOKEN or not x_internal_service_token or not hmac.compare_digest(
+        settings.INTERNAL_SERVICE_TOKEN, x_internal_service_token
+    ):
+        raise HTTPException(401, "Valid internal service token required")
+    query = {"requirement_id": requirement_id} if requirement_id.strip() else {}
+    documents = await db["shortlists"].find(query, {"_id": 0}).sort(
+        "updated_at", -1,
+    ).limit(limit).to_list(length=limit)
+    return {"items": documents}
+
+
+@router.patch("/internal/by-requirement/{requirement_id}/selection")
+async def internal_select_trainer(
+    requirement_id: str,
+    payload: Dict[str, Any],
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    """Record the client's shortlist decision and return the selected contact."""
+    if not settings.INTERNAL_SERVICE_TOKEN or not x_internal_service_token or not hmac.compare_digest(
+        settings.INTERNAL_SERVICE_TOKEN, x_internal_service_token
+    ):
+        raise HTTPException(401, "Valid internal service token required")
+    trainer_id = str(payload.get("trainer_id") or "").strip()
+    if not trainer_id:
+        raise HTTPException(422, "trainer_id is required")
+    trainer_name = str(payload.get("trainer_name") or "").strip()
+    now = datetime.utcnow()
+    await db["shortlists"].update_one(
+        {"requirement_id": requirement_id},
+        {"$set": {
+            "selected_trainer_id": trainer_id,
+            "selected_trainer_name": trainer_name,
+            "selection_status": "selected",
+            "top_trainers.$[selected].selected": True,
+            "top_trainers.$[selected].selection_status": "selected",
+            "top_trainers.$[selected].pipeline_status": "selected",
+            "updated_at": now,
+        }},
+        array_filters=[{"selected.trainer_id": trainer_id}],
+    )
+    shortlist = await db["shortlists"].find_one({"requirement_id": requirement_id}, {"_id": 0}) or {}
+    trainer = next(
+        (item for item in (shortlist.get("top_trainers") or []) if str(item.get("trainer_id") or "") == trainer_id),
+        None,
+    )
+    if not trainer:
+        trainer = await db["trainers"].find_one({"trainer_id": trainer_id}, {"_id": 0}) or {}
+    return {"shortlist": shortlist, "trainer": trainer}
+
+
+@router.patch("/internal/by-requirement/{requirement_id}/trainer/{trainer_id}/state")
+async def internal_update_shortlist_trainer_state(
+    requirement_id: str,
+    trainer_id: str,
+    payload: Dict[str, Any],
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    """Apply an allowlisted trainer-pipeline state change in its owner service."""
+    if not settings.INTERNAL_SERVICE_TOKEN or not x_internal_service_token or not hmac.compare_digest(
+        settings.INTERNAL_SERVICE_TOKEN, x_internal_service_token
+    ):
+        raise HTTPException(401, "Valid internal service token required")
+    allowed = {
+        "pipeline_status", "last_mail_type", "last_mail_type_attempted", "last_mail_attempted_at",
+        "last_mailed_at", "last_mail_error", "reply_status", "last_reply_at", "last_reply_email_id",
+        "last_reply_snippet", "reply_sentiment", "mail1_replied_at", "mail2_replied_at",
+        "trainer_details_received", "trainer_details_received_at", "missing_requested_details", "updated_at",
+        "next_candidate_after_rejection", "activated_after_rejection_at",
+        "client_po_received", "client_po_received_at", "client_po_status",
+        "commercial_status", "commercial_rejected_at", "commercial_reply_review_at", "commercial_accepted_at",
+        "slot_status", "reschedule_trainer_reply", "slot_rejected_at", "reschedule_requested",
+        "reschedule_requested_by", "reschedule_client_date_email_id", "slot_reply_at", "slot_reply_text",
+        "client_slot_error", "client_slots_sent", "client_slots_sent_at", "client_slots_email_id",
+        "client_handoff_error_detail", "client_handoff_retry_after", "client_handoff_input_version",
+        "interview_scheduled", "interview_date", "interview_at", "interview_link", "meet_link",
+        "selected", "selected_at", "rejected_at", "client_commercial_approved_at",
+        "client_budget_amount", "trainer_target_rate", "commercial_negotiation_sent_at",
+        "client_commercial_sent", "client_commercial_sent_at",
+        "client_commercial_forward_status", "client_commercial_forward_error",
+        "reschedule_slots_sent_at", "client_handoff_attempts", "document_review", "requirement_fit",
+        "requirement_fit_score", "requirement_fit_status", "linkedin_url", "linkedin_profile_url",
+        "client_toc_received_email_id", "toc_status", "toc_received_at", "toc_reply_email_id", "toc_reply_text",
+        "client_commercial_sent_at", "rejected_at", "reschedule_request_text", "reschedule_requested_date",
+        "reschedule_forward_email_id", "reschedule_client_date_email_id",
+        "post_interview_logistics.client_partial_answer", "post_interview_logistics.missing_client_confirmations",
+        "post_interview_logistics.client_confirmed_venue", "post_interview_logistics.client_confirmed_maps_url",
+        "post_interview_logistics.client_confirmed_travel_terms", "post_interview_logistics.map_pin_confirmed",
+        "post_interview_logistics.status", "post_interview_logistics.travel_budget_confirmed",
+        "post_interview_logistics.final_package_ready", "post_interview_logistics.trainer_whatsapp_status",
+        "post_interview_logistics.trainer_whatsapp_id", "post_interview_logistics.trainer_whatsapp_error",
+        "post_interview_logistics.forwarded_booking_documents", "post_interview_logistics.trainer_reply",
+        "post_interview_logistics.trainer_reply_received_at",
+        "toc_email_id", "client_toc_email_id", "toc_requested_at", "client_schedule_sending",
+        "client_email_sent", "trainer_email_sent", "calendar_event", "calendar_event_id",
+        "google_meet_error", "reschedule_phone_notifications", "reschedule_phone_notified_at",
+        "declined_at", "decline_reason", "pending_slot_reply_text", "availability_text", "slot_count",
+    }
+    updates = payload.get("set")
+    shortlist_updates = payload.get("shortlist_set") or {}
+    conditions = payload.get("only_if") or {}
+    not_equal = payload.get("not_equal") or {}
+    increments = payload.get("inc") or {}
+    if (not isinstance(updates, dict) or not updates or set(updates) - allowed
+            or not isinstance(shortlist_updates, dict)
+            or set(shortlist_updates) - {"pipeline_summary.status", "pipeline_summary.current_stage", "selection_status"}
+            or not isinstance(conditions, dict) or set(conditions) - allowed
+            or not isinstance(not_equal, dict) or set(not_equal) - allowed
+            or not isinstance(increments, dict) or set(increments) - {"client_handoff_attempts"}
+            or len(str(payload)) > 12_000):
+        raise HTTPException(422, "Shortlist state update contains unsupported fields")
+    if any(isinstance(value, (dict, list)) for value in [*conditions.values(), *not_equal.values()]):
+        raise HTTPException(422, "Shortlist state conditions must be scalar values")
+    trainer_query: Dict[str, Any] = {
+        "trainer_id": trainer_id, **conditions,
+        **{key: {"$ne": value} for key, value in not_equal.items()},
+    }
+    set_fields = {f"top_trainers.$.{key}": value for key, value in updates.items()}
+    set_fields.update(shortlist_updates)
+    set_fields["updated_at"] = datetime.utcnow()
+    update_doc: Dict[str, Any] = {"$set": set_fields}
+    if increments:
+        if any(not isinstance(value, int) or value < 0 for value in increments.values()):
+            raise HTTPException(422, "Shortlist state increments must be non-negative integers")
+        update_doc["$inc"] = {f"top_trainers.$.{key}": value for key, value in increments.items()}
+    result = await db["shortlists"].update_one(
+        {"requirement_id": requirement_id, "top_trainers": {"$elemMatch": trainer_query}},
+        update_doc,
+    )
+    return {"matched": bool(result.matched_count), "updated": bool(result.modified_count)}
+
+
+@router.post("/internal/by-requirement/{requirement_id}/trainer/{trainer_id}/client-schedule-claim")
+async def internal_claim_client_schedule_delivery(
+    requirement_id: str,
+    trainer_id: str,
+    payload: Dict[str, Any],
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    """Atomically claim one client interview-schedule delivery in trainer-service."""
+    if not settings.INTERNAL_SERVICE_TOKEN or not x_internal_service_token or not hmac.compare_digest(
+        settings.INTERNAL_SERVICE_TOKEN, x_internal_service_token
+    ):
+        raise HTTPException(401, "Valid internal service token required")
+    meeting_link = str(payload.get("meeting_link") or "").strip()
+    if len(meeting_link) > 2048 or set(payload) - {"meeting_link", "claimed_at"}:
+        raise HTTPException(422, "Invalid client schedule claim")
+    claimed_at = payload.get("claimed_at") or datetime.utcnow()
+    result = await db["shortlists"].update_one(
+        {
+            "requirement_id": requirement_id,
+            "top_trainers": {
+                "$elemMatch": {
+                    "trainer_id": trainer_id,
+                    "client_schedule_sending": {"$ne": True},
+                    "$or": [
+                        {"client_email_sent": {"$ne": True}},
+                        {"meet_link": {"$ne": meeting_link}},
+                        {"interview_link": {"$ne": meeting_link}},
+                    ],
+                },
+            },
+        },
+        {"$set": {
+            "top_trainers.$.client_schedule_sending": True,
+            "top_trainers.$.updated_at": claimed_at,
+            "updated_at": claimed_at,
+        }},
+    )
+    return {"claimed": bool(result.modified_count)}
+
+
+@router.delete("/internal/by-requirement/{requirement_id}", status_code=204)
+async def internal_delete_requirement_trainer_state(
+    requirement_id: str,
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    """Remove trainer-owned shortlist and reservations for a deleted requirement."""
+    if not settings.INTERNAL_SERVICE_TOKEN or not x_internal_service_token or not hmac.compare_digest(
+        settings.INTERNAL_SERVICE_TOKEN, x_internal_service_token
+    ):
+        raise HTTPException(401, "Valid internal service token required")
+    await db["shortlists"].delete_many({"requirement_id": requirement_id})
+    await db["trainer_date_reservations"].delete_many({"requirement_id": requirement_id})
+
+
+@router.post("/internal/availability-reservations")
+async def internal_sync_availability_reservations(
+    payload: Dict[str, Any],
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    """Atomically reserve or release availability in the trainer owner service."""
+    if not settings.INTERNAL_SERVICE_TOKEN or not x_internal_service_token or not hmac.compare_digest(
+        settings.INTERNAL_SERVICE_TOKEN, x_internal_service_token
+    ):
+        raise HTTPException(401, "Valid internal service token required")
+    trainer_id = str(payload.get("trainer_id") or "").strip()
+    requirement = payload.get("requirement")
+    requirement_id = str(payload.get("requirement_id") or "").strip()
+    if not requirement_id or not isinstance(requirement, dict):
+        raise HTTPException(422, "requirement_id and requirement are required")
+    linked_shortlists = await db["shortlists"].find(
+        {"requirement_id": {"$ne": requirement_id}, "top_trainers.trainer_id": trainer_id},
+        {"_id": 0, "requirement_id": 1},
+    ).limit(5000).to_list(length=5000) if trainer_id else []
+    linked_ids = list(dict.fromkeys(
+        str(row.get("requirement_id") or "").strip()
+        for row in linked_shortlists if str(row.get("requirement_id") or "").strip()
+    ))
+    linked_requirements = await get_requirements_by_ids(linked_ids)
+    selected_requirements = await get_selected_requirement_rows(requirement_id, trainer_id) if trainer_id else []
+    acquired, status, reserved_dates = await sync_trainer_date_reservations(
+        db,
+        requirement_id,
+        trainer_id,
+        requirement,
+        linked_requirements=linked_requirements,
+        selected_requirements=selected_requirements,
+    )
+    return {"acquired": acquired, "status": status, "reserved_dates": reserved_dates}
+
+
+@router.post("/internal/by-requirements")
+async def internal_shortlists_by_requirements(
+    payload: Dict[str, Any],
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    if not settings.INTERNAL_SERVICE_TOKEN or not x_internal_service_token or not hmac.compare_digest(
+        settings.INTERNAL_SERVICE_TOKEN, x_internal_service_token
+    ):
+        raise HTTPException(401, "Valid internal service token required")
+    raw_ids = payload.get("requirement_ids")
+    if not isinstance(raw_ids, list) or len(raw_ids) > 200:
+        raise HTTPException(422, "requirement_ids must be a list of at most 200 IDs")
+    requirement_ids = list(dict.fromkeys(
+        str(value).strip() for value in raw_ids if value is not None and str(value).strip()
+    ))
+    if not requirement_ids:
+        return {"shortlists": {}}
+    documents = await db["shortlists"].find(
+        {"requirement_id": {"$in": requirement_ids}}, {"_id": 0},
+    ).limit(200).to_list(length=200)
+    return {"shortlists": {str(document.get("requirement_id")): document for document in documents}}
+
+
+@router.put("/internal/matching-result/{requirement_id}")
+async def internal_save_matching_result(
+    requirement_id: str,
+    payload: Dict[str, Any],
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    """Persist a match result in the service that owns shortlist state."""
+    if not settings.INTERNAL_SERVICE_TOKEN or not x_internal_service_token or not hmac.compare_digest(
+        settings.INTERNAL_SERVICE_TOKEN, x_internal_service_token
+    ):
+        raise HTTPException(401, "Valid internal service token required")
+    document = payload.get("shortlist")
+    if not isinstance(document, dict) or str(document.get("requirement_id") or "") != requirement_id:
+        raise HTTPException(422, "A matching result for this requirement is required")
+    trainers = document.get("top_trainers")
+    if not isinstance(trainers, list) or len(trainers) > 20:
+        raise HTTPException(422, "top_trainers must be a list of at most 20 trainers")
+
+    existing = await db["shortlists"].find_one({"requirement_id": requirement_id}, {"_id": 0}) or {}
+    old_by_id = {
+        _clean(item.get("trainer_id")): item
+        for item in (existing.get("top_trainers") or [])
+        if _clean(item.get("trainer_id"))
+    }
+    merged = []
+    for rank, candidate in enumerate(trainers, start=1):
+        if not isinstance(candidate, dict) or not _clean(candidate.get("trainer_id")):
+            continue
+        item = dict(candidate)
+        item["rank"] = rank
+        old = old_by_id.get(_clean(item.get("trainer_id")))
+        if old:
+            item.update(_merge_pipeline_state(item, old))
+        item.setdefault("pipeline_status", "shortlisted")
+        merged.append(item)
+
+    now = datetime.utcnow()
+    saved = {key: value for key, value in document.items() if key not in {"_id", "shortlist_id", "created_at"}}
+    saved.update({"requirement_id": requirement_id, "top_trainers": merged, "updated_at": now})
+    await db["shortlists"].update_one(
+        {"requirement_id": requirement_id},
+        {"$set": saved, "$setOnInsert": {
+            "shortlist_id": f"SL-{uuid.uuid4().hex[:8].upper()}", "created_at": now,
+        }},
+        upsert=True,
+    )
+    if merged:
+        await db["trainers"].bulk_write([
+            UpdateOne(
+                {"trainer_id": item["trainer_id"]},
+                {"$set": {"match_score": item.get("match_score"), "rank": item["rank"], "updated_at": now}},
+            )
+            for item in merged
+        ], ordered=False)
+    result = await db["shortlists"].find_one({"requirement_id": requirement_id}, {"_id": 0})
+    return {"shortlist": result or {}}
 
 
 def _mail1_retry_eligibility(retry_before: datetime, stale_claim_before: datetime) -> Dict[str, Any]:
@@ -230,7 +722,7 @@ def _join_mail1_items(items: List[str]) -> str:
 EMAIL_SVC = settings.EMAIL_SERVICE_URL.rstrip("/")
 DOC_SVC = settings.DOCUMENT_SERVICE_URL.rstrip("/")
 NOTIF_SVC = settings.NOTIFICATION_SERVICE_URL.rstrip("/")
-CORE_API_SVC = settings.CORE_API_URL.rstrip("/")
+CLIENT_REQUIREMENTS_SVC = settings.CLIENT_REQUIREMENTS_SERVICE_URL.rstrip("/")
 
 
 def _client_time_greeting(name: str) -> str:
@@ -1828,24 +2320,12 @@ async def _get_with_local_fallback(
         raise
 
 
-async def _load_requirement_from_core(requirement_id: str, db: AsyncIOMotorDatabase) -> Optional[Dict[str, Any]]:
+async def _load_requirement_from_owner(requirement_id: str, db: AsyncIOMotorDatabase) -> Optional[Dict[str, Any]]:
     try:
-        async with httpx.AsyncClient(timeout=20) as client:
-            response = await _get_with_local_fallback(client, f"{CORE_API_SVC}/api/v1/requirements/{requirement_id}")
-        if response.status_code >= 400:
-            return None
-        requirement = response.json()
-        if not isinstance(requirement, dict) or not requirement.get("requirement_id"):
-            return None
-        requirement.pop("_id", None)
-        await db["requirements"].update_one(
-            {"requirement_id": requirement["requirement_id"]},
-            {"$set": {**requirement, "updated_at": datetime.utcnow()}},
-            upsert=True,
-        )
-        return requirement
+        requirement = await get_requirement(requirement_id)
+        return requirement if requirement.get("requirement_id") else None
     except Exception:
-        logger.exception("Failed to load requirement %s from core-api", requirement_id)
+        logger.exception("Failed to load requirement %s from client-requirements-service", requirement_id)
         return None
 
 
@@ -1894,20 +2374,35 @@ def _requirement_date_tokens(requirement: Dict[str, Any]) -> set[str]:
 async def _trainer_has_date_conflict(db: AsyncIOMotorDatabase, trainer_id: str, requirement: Dict[str, Any]) -> bool:
     if not trainer_id:
         return False
-    if await shared_trainer_has_date_conflict(db, trainer_id, requirement):
+    cursor = db["shortlists"].find(
+        {"top_trainers.trainer_id": trainer_id},
+        {"_id": 0, "requirement_id": 1, "training_dates": 1, "timeline_start": 1, "timeline_end": 1, "top_trainers": 1},
+    )
+    shortlists = await cursor.limit(5000).to_list(length=5000)
+    linked_ids = [
+        _clean(shortlist.get("requirement_id")) for shortlist in shortlists
+        if _clean(shortlist.get("requirement_id")) != _clean(requirement.get("requirement_id"))
+    ]
+    linked_requirements = await get_requirements_by_ids(linked_ids)
+    selected_requirements = await get_selected_requirement_rows(
+        _clean(requirement.get("requirement_id")), trainer_id,
+    )
+    if await shared_trainer_has_date_conflict(
+        db,
+        trainer_id,
+        requirement,
+        linked_requirements=linked_requirements,
+        selected_requirements=selected_requirements,
+    ):
         return True
     required_tokens = _requirement_date_tokens(requirement)
     if not required_tokens:
         return False
     active_stages = {"selected", "toc_requested", "toc_received_pending", "training_confirmed", "po_requested", "client_po_received", "invoice_generated", "invoice_draft_sent_for_review", "invoice_sent"}
-    cursor = db["shortlists"].find(
-        {"top_trainers.trainer_id": trainer_id},
-        {"_id": 0, "requirement_id": 1, "training_dates": 1, "timeline_start": 1, "timeline_end": 1, "top_trainers": 1},
-    )
-    async for shortlist in cursor:
+    for shortlist in shortlists:
         if shortlist.get("requirement_id") == requirement.get("requirement_id"):
             continue
-        linked_req = await db["requirements"].find_one({"requirement_id": shortlist.get("requirement_id")}, {"_id": 0}) or {}
+        linked_req = linked_requirements.get(_clean(shortlist.get("requirement_id"))) or {}
         linked_selection = linked_req.get("selected_trainer_id")
         if linked_selection == "" or (linked_selection is not None and str(linked_selection) != str(trainer_id)):
             continue
@@ -1953,14 +2448,8 @@ async def _already_selected_trainer_ids(
     }
 
     selected_ids: set[str] = set()
-    requirements = db["requirements"].find(
-        {
-            "requirement_id": {"$ne": requirement_id},
-            "selected_trainer_id": {"$exists": True, "$nin": [None, ""]},
-        },
-        {"_id": 0, "selected_trainer_id": 1, "status": 1},
-    )
-    async for item in requirements:
+    requirements = await get_selected_requirement_rows(requirement_id)
+    for item in requirements:
         if _clean(item.get("status")).lower() in TERMINAL_REQUIREMENT_STATES:
             continue
         selected_id = _clean(item.get("selected_trainer_id"))
@@ -1980,9 +2469,8 @@ async def _already_selected_trainer_ids(
         {"_id": 0, "requirement_id": 1, "top_trainers": 1},
     )
     async for shortlist in shortlists:
-        linked_requirement = await db["requirements"].find_one(
-            {"requirement_id": shortlist.get("requirement_id")},
-            {"_id": 0, "selected_trainer_id": 1, "status": 1},
+        linked_requirement = await _load_requirement_from_owner(
+            _clean(shortlist.get("requirement_id")), db
         ) or {}
         if _clean(linked_requirement.get("status")).lower() in TERMINAL_REQUIREMENT_STATES:
             continue
@@ -2644,8 +3132,7 @@ async def _ai_trainer_mail1(
     fallback_body: str,
 ) -> Optional[Dict[str, str]]:
     """Write Mail 1 from workflow facts when the shared AI wording switch is enabled."""
-    setting = await db["automation_settings"].find_one({"key": "generation_mode"}, {"_id": 0}) or {}
-    if _clean(setting.get("value")).lower() != "ai":
+    if await get_generation_mode() != "ai":
         return None
     # Keep Mail 1 grounded in the complete client scope.  The deterministic
     # parser may not have extracted every item from a naturally-written mail,
@@ -2979,11 +3466,36 @@ def _confirmed_training_dates(requirement: Dict[str, Any]) -> str:
     return ""
 
 
+async def _curriculum_request(path: str, payload: Optional[Dict[str, Any]] = None, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    curriculum_url = settings.CURRICULUM_SERVICE_URL.rstrip("/")
+    headers = {"X-Internal-Service-Token": settings.INTERNAL_SERVICE_TOKEN}
+    async with httpx.AsyncClient(timeout=300) as client:
+        response = await client.request(
+            "POST" if payload is not None else "GET",
+            f"{curriculum_url}/api/v1/toc/internal/{path.lstrip('/')}",
+            json=payload,
+            params=params,
+            headers=headers,
+        )
+    response.raise_for_status()
+    result = response.json()
+    return result if isinstance(result, dict) else {}
+
+
+async def _required_curriculum_topics(domain: str, duration: Optional[float], custom_topics: str = "", topic_only: bool = False) -> List[str]:
+    result = await _curriculum_request("required-technologies", {
+        "domain": domain,
+        "duration_days": duration,
+        "custom_topics": custom_topics,
+        "topic_only": topic_only,
+    })
+    topics = result.get("technologies")
+    return [str(item).strip() for item in topics if str(item).strip()] if isinstance(topics, list) else []
+
+
 async def _build_toc(requirement: Dict[str, Any], trainer: Dict[str, Any], db: AsyncIOMotorDatabase) -> Optional[Dict[str, Any]]:
     try:
-        from app.routes.toc import TocRequest, generate_toc, _required_technologies
-        mode_setting = await db["automation_settings"].find_one({"key": "generation_mode"}, {"_id": 0}) or {}
-        generation_mode = "ai" if _clean(mode_setting.get("value")).lower() == "ai" else "template"
+        generation_mode = await get_generation_mode()
         domain = _clean(requirement.get("technology_needed") or requirement.get("domain") or requirement.get("title") or requirement.get("job_title") or "Training")
         from shared.requirement_duration import training_duration
         duration_inputs = training_duration(requirement)
@@ -3004,11 +3516,9 @@ async def _build_toc(requirement: Dict[str, Any], trainer: Dict[str, Any], db: A
                 for key in ("client_requirement_text", "requirement_source_text", "original_body", "client_request", "description", "body")
                 if _clean(source.get(key))
             )
-            inferred_topics = _required_technologies(TocRequest(
-                domain=domain,
-                topic_only=True,
-                custom_topics=requirement_text,
-            )) if requirement_text else []
+            inferred_topics = await _required_curriculum_topics(
+                domain, None, custom_topics=requirement_text, topic_only=True,
+            ) if requirement_text else []
             duration, duration_basis = _recommend_training_duration_days(
                 domain, level, list(dict.fromkeys(explicit_topics + inferred_topics))
             )
@@ -3026,15 +3536,8 @@ async def _build_toc(requirement: Dict[str, Any], trainer: Dict[str, Any], db: A
         # Let the TOC planner see every explicitly requested topic before it
         # loads a generic domain curriculum. This prevents unrelated default
         # platforms from displacing the client's stated scope.
-        domain_topics = _required_technologies(TocRequest(
-            domain=domain,
-            duration_days=duration,
-        ))
-        detected_topics = _required_technologies(TocRequest(
-            domain=domain,
-            duration_days=duration,
-            custom_topics="; ".join(explicit_topics),
-        ))
+        domain_topics = await _required_curriculum_topics(domain, duration)
+        detected_topics = await _required_curriculum_topics(domain, duration, custom_topics="; ".join(explicit_topics))
         # Keep the client's ordering visible: domain first, then explicitly
         # requested topics, followed by any supporting topics inferred for a
         # coherent curriculum.
@@ -3081,40 +3584,45 @@ async def _build_toc(requirement: Dict[str, Any], trainer: Dict[str, Any], db: A
                     + feedback_text[:2000]
                 )
         client_notes = "\n".join(personalization_lines)[:8000]
-        toc_req = TocRequest(
-            domain=domain,
-            duration_days=duration,
-            level=_clean(requirement.get("level") or requirement.get("audience_level") or requirement.get("participant_level") or "intermediate"),
-            requirement_id=_clean(requirement.get("requirement_id")),
-            trainer_id=_clean(trainer.get("trainer_id")),
-            trainer_name=_clean(trainer.get("name") or trainer.get("trainer_name")),
-            mode=_clean(requirement.get("mode") or "Online") or "Online",
-            audience_level=_clean(requirement.get("audience_level") or requirement.get("participant_level")),
-            training_dates=training_dates,
-            timing=_clean(requirement.get("timing") or requirement.get("session_timing")),
+        toc_req = {
+            "domain": domain,
+            "duration_days": duration,
+            "level": _clean(requirement.get("level") or requirement.get("audience_level") or requirement.get("participant_level") or "intermediate"),
+            "requirement_id": _clean(requirement.get("requirement_id")),
+            "trainer_id": _clean(trainer.get("trainer_id")),
+            "trainer_name": _clean(trainer.get("name") or trainer.get("trainer_name")),
+            "mode": _clean(requirement.get("mode") or "Online") or "Online",
+            "audience_level": _clean(requirement.get("audience_level") or requirement.get("participant_level")),
+            "training_dates": training_dates,
+            "timing": _clean(requirement.get("timing") or requirement.get("session_timing")),
             # Default to three training hours when no daily training hours were supplied.
             # Lab hours describe the lab environment and should not override training hours.
-            hours_per_day=duration_inputs.get("hours_per_day") or 7,
-            participant_count=_safe_int(requirement.get("participant_count") or requirement.get("participants"), 0) or None,
-            cloud_provider=_clean(requirement.get("cloud_provider")),
-            cloud_region=_clean(requirement.get("cloud_region") or requirement.get("region")),
-            lab_type=_clean(requirement.get("lab_type") or requirement.get("lab_environment_type")),
+            "hours_per_day": duration_inputs.get("hours_per_day") or 7,
+            "participant_count": _safe_int(requirement.get("participant_count") or requirement.get("participants"), 0) or None,
+            "cloud_provider": _clean(requirement.get("cloud_provider")),
+            "cloud_region": _clean(requirement.get("cloud_region") or requirement.get("region")),
+            "lab_type": _clean(requirement.get("lab_type") or requirement.get("lab_environment_type")),
             # Follow the same pipeline-wide AI switch as the Shortlist UI.
-            generation_mode=generation_mode,
-            custom_topics="; ".join(topics),
-            client_notes=client_notes or _clean(requirement.get("notes") or requirement.get("description")),
-        )
+            "generation_mode": generation_mode,
+            "custom_topics": "; ".join(topics),
+            "client_notes": client_notes or _clean(requirement.get("notes") or requirement.get("description")),
+        }
         saved = None
         if (
-            toc_req.requirement_id
+            toc_req["requirement_id"]
             and not _has_client_supplied_toc(requirement)
             and not requirement.get("_force_toc_regeneration")
         ):
-            from shared.lab_cost_inputs import saved_lab_agenda
-            saved = await saved_lab_agenda(db, requirement, duration)
+            saved_result = await _curriculum_request(
+                f"saved-agenda/{toc_req['requirement_id']}",
+                params={
+                    "toc_id": str(requirement.get("toc_id") or extracted.get("generated_toc_id") or extracted.get("toc_id") or "")
+                },
+            )
+            saved = saved_result.get("agenda") or None
         toc_data = (saved or {}).get("toc")
         if not toc_data:
-            response = await generate_toc(toc_req, db)
+            response = await _curriculum_request("generate", toc_req)
             toc_data = response.get("toc_data") or response.get("toc")
         if not toc_data:
             return None
@@ -3383,20 +3891,11 @@ async def _requested_trainer_evidence(
         return []
     trainer_id = _clean(trainer.get("trainer_id"))
     trainer_email = _email_address(trainer.get("email") or trainer.get("trainer_email"))
-    sender_terms: List[Dict[str, Any]] = []
-    if trainer_email:
-        sender_terms.extend([
-            {"from_email": {"$regex": f"^{re.escape(trainer_email)}$", "$options": "i"}},
-            {"sender": {"$regex": f"^{re.escape(trainer_email)}$", "$options": "i"}},
-        ])
-    if not sender_terms:
+    if not trainer_email:
         return []
-    messages = db["client_emails"].find(
-        {"requirement_id": requirement_id, "trainer_id": {"$in": [trainer_id, "", None]}, "$or": sender_terms},
-        {"_id": 0, "attachments": 1},
-    ).sort("received_at", -1).limit(20)
+    messages = await get_client_messages_for_trainer(requirement_id, trainer_id, trainer_email, limit=20)
     matched: Dict[str, Dict[str, str]] = {}
-    async for message in messages:
+    for message in messages:
         for attachment in message.get("attachments") or []:
             if not isinstance(attachment, dict):
                 continue
@@ -3463,63 +3962,41 @@ async def _select_client_profile(
     candidates: List[Dict[str, Any]] = []
 
     if trainer_id:
-        resume_collection = db["resume_uploads"]
-        find_resumes = getattr(resume_collection, "find", None)
-        if callable(find_resumes):
-            cursor = find_resumes(
-                {"trainer_id": trainer_id, "$or": [
-                    {"original_file": {"$exists": True}},
-                    {"original_file_s3_key": {"$exists": True}},
-                ]},
-                {"_id": 0, "original_file": 1, "original_file_s3_bucket": 1,
-                 "original_file_s3_key": 1, "filename": 1, "original_filename": 1,
-                 "content_type": 1, "extracted_text": 1, "parsed_text": 1, "resume_text": 1, "text": 1},
-            ).sort("created_at", -1).limit(5)
-            async for upload in cursor:
-                if upload.get("original_file_s3_key") and not upload.get("original_file"):
-                    try:
-                        upload = dict(upload)
-                        upload["original_file"] = await asyncio.to_thread(
-                            download_bytes,
-                            upload.get("original_file_s3_bucket") or settings.RESUME_S3_BUCKET,
-                            upload["original_file_s3_key"],
-                            settings.S3_REGION,
-                        )
-                    except Exception:
-                        logger.exception("Could not retrieve trainer resume %s for shortlist matching", upload.get("upload_id"))
-                        continue
-                candidate = _profile_candidate_from_attachment(upload, technology, source="trainer_upload")
+        upload_page = await request_resume_evidence(
+            "GET", "/api/v1/resume-uploads/internal/uploads",
+            params={"page": 1, "page_size": 5, "trainer_id": trainer_id,
+                    "exclude_trainer_registration": True, "include_file_metadata": True},
+        )
+        for metadata in upload_page.get("uploads") or []:
+            try:
+                content, content_type, _ = await download_resume_file(str(metadata.get("upload_id") or ""))
+            except HTTPException:
+                logger.exception("Could not retrieve trainer resume %s for shortlist matching", metadata.get("upload_id"))
+                continue
+            attachment = {
+                "upload_id": metadata.get("upload_id"),
+                "filename": metadata.get("filename") or metadata.get("original_filename"),
+                "content_type": content_type,
+                "original_file": content,
+                "extracted_text": metadata.get("extracted_text") or "",
+                "parsed_text": metadata.get("parsed_text") or "",
+                "resume_text": metadata.get("resume_text") or "",
+                "text": metadata.get("text") or "",
+                "attachment_type": "cv",
+            }
+            candidate = _profile_candidate_from_attachment(attachment, technology, source="trainer_upload")
+            if candidate:
+                candidates.append(candidate)
+
+    messages = await get_client_messages_for_trainer(requirement_id, trainer_id, trainer_email, limit=10)
+    for message in messages:
+        for attachment in message.get("attachments") or []:
+            if isinstance(attachment, dict):
+                candidate = _profile_candidate_from_attachment(
+                    attachment, technology, source="trainer_email_attachment",
+                )
                 if candidate:
                     candidates.append(candidate)
-
-    sender_query: Dict[str, Any] = {"requirement_id": requirement_id}
-    sender_terms: List[Dict[str, Any]] = []
-    if trainer_id:
-        sender_terms.append({"trainer_id": trainer_id})
-    if trainer_email:
-        sender_terms.extend([
-            {"from_email": {"$regex": f"^{re.escape(trainer_email)}$", "$options": "i"}},
-            {"sender": {"$regex": f"^{re.escape(trainer_email)}$", "$options": "i"}},
-        ])
-    try:
-        email_collection = db["client_emails"]
-    except (KeyError, TypeError):
-        email_collection = None
-    find_emails = getattr(email_collection, "find", None)
-    if sender_terms and callable(find_emails):
-        sender_query["$or"] = sender_terms
-        cursor = find_emails(
-            sender_query,
-            {"_id": 0, "attachments": 1},
-        ).sort("received_at", -1).limit(10)
-        async for message in cursor:
-            for attachment in message.get("attachments") or []:
-                if isinstance(attachment, dict):
-                    candidate = _profile_candidate_from_attachment(
-                        attachment, technology, source="trainer_email_attachment",
-                    )
-                    if candidate:
-                        candidates.append(candidate)
 
     # Strictly greater retains the reviewed database profile on an equal fit.
     if candidates:
@@ -3787,14 +4264,10 @@ async def _sync_shortlist_with_trainers(
         },
         upsert=True,
     )
-    await db["requirements"].update_one(
-        {"requirement_id": req_id},
-        {"$set": {
+    await update_requirement_finance_status(req_id, {
             "total_matched": len(scored),
             "top_count": len(top_trainers),
-            "updated_at": now,
-        }},
-    )
+    })
     return doc
 
 
@@ -3922,33 +4395,15 @@ async def get_shortlist_thread(
                 trainer_name = _clean(trainer.get("name") or trainer.get("trainer_name"))
                 break
 
-    logs = await (
-        db["email_logs"]
-        .find({"requirement_id": requirement_id}, {"_id": 0})
-        .sort("created_at", -1)
-        .to_list(500)
+    logs = sorted(
+        await get_requirement_email_timeline(requirement_id, limit=500),
+        key=lambda item: str(item.get("created_at") or item.get("sent_at") or ""),
+        reverse=True,
     )
     if trainer_id:
         email_logs: List[Dict[str, Any]] = []
         if trainer_email:
-            email_regex = {"$regex": f"^{re.escape(trainer_email)}$", "$options": "i"}
-            email_logs = await (
-                db["email_logs"]
-                .find(
-                    {
-                        "$or": [
-                            {"from_email": email_regex},
-                            {"sender": email_regex},
-                            {"sender_email": email_regex},
-                            {"recipient": email_regex},
-                            {"to_email": email_regex},
-                        ]
-                    },
-                    {"_id": 0},
-                )
-                .sort("created_at", -1)
-                .to_list(200)
-            )
+            email_logs = await get_trainer_email_timeline(trainer_email, limit=200)
         specific_logs = [
             log for log in logs
             if _log_matches_trainer_thread(log, trainer_id, trainer_name)
@@ -4041,11 +4496,11 @@ async def _sync_scheduled_interviews(db: AsyncIOMotorDatabase, requirement_id: s
     if not trainers:
         return doc
 
-    cursor = db["email_logs"].find(
-        {"requirement_id": requirement_id, "interview_scheduled": True},
-        {"_id": 0},
-    ).sort("updated_at", -1)
-    schedules = [schedule async for schedule in cursor]
+    schedules = [
+        schedule for schedule in await get_requirement_email_timeline(requirement_id)
+        if schedule.get("interview_scheduled") is True
+    ]
+    schedules.sort(key=lambda item: str(item.get("updated_at") or item.get("created_at") or ""), reverse=True)
     if not schedules:
         return doc
 
@@ -4071,10 +4526,9 @@ async def _sync_scheduled_interviews(db: AsyncIOMotorDatabase, requirement_id: s
     if interview_completed_at:
         doc["interview_status"] = "completed"
         doc["interview_completed_at"] = interview_completed_at
-        await db["requirements"].update_one(
-            {"requirement_id": requirement_id},
-            {"$set": {"interview_status": "completed", "interview_completed_at": interview_completed_at}},
-        )
+        await update_requirement_finance_status(requirement_id, {
+            "interview_status": "completed", "interview_completed_at": interview_completed_at,
+        })
 
     if changed:
         doc["updated_at"] = datetime.utcnow()
@@ -4088,9 +4542,8 @@ async def _sync_scheduled_interviews(db: AsyncIOMotorDatabase, requirement_id: s
 @router.get("/{requirement_id}")
 async def get_shortlist(requirement_id: str, db: AsyncIOMotorDatabase = Depends(get_db)):
     doc = await db["shortlists"].find_one({"requirement_id": requirement_id}, {"_id": 0})
-    requirement = await db["requirements"].find_one({"requirement_id": requirement_id}, {"_id": 0})
-    if not requirement:
-        requirement = await _load_requirement_from_core(requirement_id, db)
+    email_timeline = await get_requirement_email_timeline(requirement_id, limit=500)
+    requirement = await _load_requirement_from_owner(requirement_id, db)
     # Reading a shortlist happens on page load and during live status polling.
     # Re-ranking the entire trainer directory here makes every read expensive
     # and duplicates the explicit refresh-shortlist operation. Only build a
@@ -4136,42 +4589,23 @@ async def get_shortlist(requirement_id: str, db: AsyncIOMotorDatabase = Depends(
         trainer_email = _clean(trainer.get("email") or trainer.get("trainer_email"))
         waiting_for_mail1_reply = stage in {"waiting_reply1", "mail1", "mail1_sent", "mail1_reminder"}
         if waiting_for_mail1_reply:
-            reply_terms: List[Dict[str, Any]] = [
-                {
-                    "requirement_id": requirement_id,
-                    "direction": {"$in": ["inbound", "received"]},
-                    "source_outbound_mail_type": {"$in": ["mail1", "mail1_reminder"]},
-                }
-            ]
-            if trainer_id:
-                reply_terms[0]["trainer_id"] = trainer_id
-            elif trainer_email:
-                email_regex = {"$regex": f"^{re.escape(trainer_email)}$", "$options": "i"}
-                reply_terms[0]["$or"] = [
-                    {"from_email": email_regex},
-                    {"sender": email_regex},
-                    {"sender_email": email_regex},
+            if trainer_id or trainer_email:
+                inbound_candidates = [
+                    item for item in email_timeline
+                    if item.get("direction") in {"inbound", "received"}
+                    and item.get("source_outbound_mail_type") in {"mail1", "mail1_reminder"}
+                    and (
+                        _clean(item.get("trainer_id")) == trainer_id if trainer_id else
+                        trainer_email.lower() in {
+                            _clean(item.get("from_email")).lower(), _clean(item.get("sender")).lower(),
+                            _clean(item.get("sender_email")).lower(),
+                        }
+                    )
                 ]
-            else:
-                reply_terms = []
-
-            if reply_terms:
-                inbound_reply = await db["email_logs"].find_one(
-                    reply_terms[0],
-                    {
-                        "_id": 0,
-                        "created_at": 1,
-                        "received_at": 1,
-                        "body": 1,
-                        "body_snippet": 1,
-                        "sentiment": 1,
-                        "reply_sentiment": 1,
-                        "action": 1,
-                        "office_mail_category": 1,
-                        "scenario": 1,
-                        "classification_reason": 1,
-                    },
-                    sort=[("created_at", -1)],
+                inbound_reply = max(
+                    inbound_candidates,
+                    key=lambda item: str(item.get("created_at") or item.get("received_at") or ""),
+                    default=None,
                 )
                 if inbound_reply:
                     reply_category = _clean(
@@ -4187,16 +4621,12 @@ async def get_shortlist(requirement_id: str, db: AsyncIOMotorDatabase = Depends(
                         # Shortlist1 pipeline away from its existing stage.
                         continue
                     positive_reply = _is_positive_reply_doc(inbound_reply)
-                    mail2_query: Dict[str, Any] = {
-                        "requirement_id": requirement_id,
-                        "mail_type": {"$in": ["mail2", "mail2_followup"]},
-                        "status": "sent",
-                    }
-                    if trainer_id:
-                        mail2_query["trainer_id"] = trainer_id
-                    elif trainer_email:
-                        mail2_query["recipient"] = {"$regex": f"^{re.escape(trainer_email)}$", "$options": "i"}
-                    mail2_sent = await db["email_logs"].find_one(mail2_query, {"_id": 0, "email_id": 1})
+                    mail2_sent = any(
+                        item.get("mail_type") in {"mail2", "mail2_followup"} and item.get("status") == "sent"
+                        and (_clean(item.get("trainer_id")) == trainer_id if trainer_id else
+                             _clean(item.get("recipient")).lower() == trainer_email.lower())
+                        for item in email_timeline
+                    )
                     trainer["pipeline_status"] = "waiting_reply2" if mail2_sent else ("mail1_replied" if positive_reply else "mail1_question")
                     trainer["mail1_replied_at"] = inbound_reply.get("received_at") or inbound_reply.get("created_at")
                     trainer["last_reply_snippet"] = _clean(inbound_reply.get("body_snippet") or inbound_reply.get("body"))[:500]
@@ -4207,17 +4637,12 @@ async def get_shortlist(requirement_id: str, db: AsyncIOMotorDatabase = Depends(
         if stage not in {"waiting_reply1", "mail1", "mail1_sent", "mail1_reminder"}:
             continue
 
-        sent_query: Dict[str, Any] = {
-            "requirement_id": requirement_id,
-            "mail_type": {"$in": ["mail1", "mail1_reminder"]},
-            "status": "sent",
-        }
-        if trainer_id:
-            sent_query["trainer_id"] = trainer_id
-        elif trainer_email:
-            sent_query["recipient"] = {"$regex": f"^{re.escape(trainer_email)}$", "$options": "i"}
-
-        sent_log = await db["email_logs"].find_one(sent_query, {"_id": 0, "email_id": 1})
+        sent_log = any(
+            item.get("mail_type") in {"mail1", "mail1_reminder"} and item.get("status") == "sent"
+            and (_clean(item.get("trainer_id")) == trainer_id if trainer_id else
+                 _clean(item.get("recipient")).lower() == trainer_email.lower())
+            for item in email_timeline
+        )
         if sent_log and not _clean(trainer.get("last_mail_error")):
             continue
 
@@ -4240,10 +4665,9 @@ async def get_shortlist(requirement_id: str, db: AsyncIOMotorDatabase = Depends(
 @router.post("/generate-ai-mail")
 async def generate_ai_mail(payload: GenerateAiMailRequest, db: AsyncIOMotorDatabase = Depends(get_db)):
     """Draft Shortlist or Shortlist 1 email text with the LLM when AI generation is on."""
-    setting = await db["automation_settings"].find_one({"key": "generation_mode"}, {"_id": 0}) or {}
-    if _clean(setting.get("value")).lower() != "ai":
+    if await get_generation_mode() != "ai":
         raise HTTPException(409, "AI generation is off. Enable AI text generation first.")
-    requirement = await db["requirements"].find_one({"requirement_id": payload.requirement_id}, {"_id": 0}) or {}
+    requirement = await get_requirement(payload.requirement_id)
     domain = _clean(
         requirement.get("technology_needed")
         or requirement.get("domain")
@@ -4297,13 +4721,14 @@ async def send_shortlist_mail(
 ):
     """Send the configured mail_type email to one or all trainers on a shortlist."""
     shortlist = await db["shortlists"].find_one({"requirement_id": payload.requirement_id}, {"_id": 0}) or {}
-    requirement = await db["requirements"].find_one({"requirement_id": payload.requirement_id}, {"_id": 0}) or {}
+    requirement = await get_requirement(payload.requirement_id)
     if not requirement:
-        requirement = await _load_requirement_from_core(payload.requirement_id, db) or {}
+        requirement = await _load_requirement_from_owner(payload.requirement_id, db) or {}
     if requirement:
         shortlist = await _sync_shortlist_with_trainers(db, requirement, shortlist)
     elif not shortlist:
         raise HTTPException(404, "Shortlist not found")
+    email_timeline = await get_requirement_email_timeline(payload.requirement_id, limit=500)
 
     top_trainers: List[Dict[str, Any]] = shortlist.get("top_trainers") or []
 
@@ -4378,28 +4803,19 @@ async def send_shortlist_mail(
         for trainer in targets:
             trainer_id = _clean(trainer.get("trainer_id"))
             trainer_email = _clean(trainer.get("email") or trainer.get("trainer_email"))
-            reply_query: Dict[str, Any] = {
-                "requirement_id": payload.requirement_id,
-                "direction": {"$in": ["inbound", "received"]},
-                "source_outbound_mail_type": {"$in": ["mail1", "mail1_reminder"]},
-            }
-            if trainer_id:
-                reply_query["trainer_id"] = trainer_id
-            elif trainer_email:
-                email_regex = {"$regex": f"^{re.escape(trainer_email)}$", "$options": "i"}
-                reply_query["$or"] = [
-                    {"from_email": email_regex},
-                    {"sender": email_regex},
-                    {"sender_email": email_regex},
-                ]
-            else:
+            if not trainer_id and not trainer_email:
                 full_reply_targets.append(trainer)
                 continue
-
-            latest_reply = await db["email_logs"].find_one(
-                reply_query,
-                {"_id": 0, "clean_body": 1, "raw_body": 1, "body": 1, "reply_text": 1, "body_snippet": 1},
-                sort=[("created_at", -1)],
+            latest_reply = max(
+                (
+                    item for item in email_timeline
+                    if item.get("direction") in {"inbound", "received"}
+                    and item.get("source_outbound_mail_type") in {"mail1", "mail1_reminder"}
+                    and (_clean(item.get("trainer_id")) == trainer_id if trainer_id else
+                         trainer_email.lower() in {_clean(item.get("from_email")).lower(), _clean(item.get("sender")).lower(), _clean(item.get("sender_email")).lower()})
+                ),
+                key=lambda item: str(item.get("created_at") or item.get("received_at") or ""),
+                default=None,
             )
             full_body = _clean(
                 (latest_reply or {}).get("clean_body")
@@ -4439,7 +4855,7 @@ async def send_shortlist_mail(
     results = []
     attempted_recipients = set()
     quota_blocked = False
-    ai_wording = await application_ai_enabled(db)
+    ai_wording = await get_generation_mode() == "ai"
     for t in targets:
         auto_toc_sent = False
         trainer_email = t.get("email") or t.get("trainer_email") or ""
@@ -4484,19 +4900,13 @@ async def send_shortlist_mail(
             # never permission to resend the same Mail 2 on every automation
             # pass.  A human can deliberately use the separate follow-up
             # action after reviewing the outstanding detail.
-            existing_followup = await db["email_logs"].find_one(
-                {
-                    "direction": "outbound",
-                    "status": "sent",
-                    "requirement_id": payload.requirement_id,
-                    "mail_type": payload.mail_type,
-                    "$or": [
-                        {"trainer_id": trainer_id} if trainer_id else {"recipient": {"$regex": f"^{re.escape(trainer_email)}$", "$options": "i"}},
-                        {"recipient": {"$regex": f"^{re.escape(trainer_email)}$", "$options": "i"}},
-                    ],
-                },
-                {"_id": 0, "email_id": 1, "sent_at": 1},
-            )
+            existing_followup = next((
+                item for item in email_timeline
+                if item.get("direction") == "outbound" and item.get("status") == "sent"
+                and item.get("mail_type") == payload.mail_type
+                and (_clean(item.get("trainer_id")) == trainer_id if trainer_id else
+                     _clean(item.get("recipient")).lower() == trainer_email.lower())
+            ), None)
             if existing_followup:
                 results.append({
                     "trainer_id": trainer_id,
@@ -4507,27 +4917,13 @@ async def send_shortlist_mail(
                 })
                 continue
         if mail_type in {"mail1", "first"}:
-            duplicate_terms: List[Dict[str, Any]] = [
-                {
-                    "direction": "outbound",
-                    "status": "sent",
-                    "mail_type": {"$in": ["mail1", "first"]},
-                    "requirement_id": payload.requirement_id,
-                    "recipient": {"$regex": f"^{re.escape(trainer_email)}$", "$options": "i"},
-                }
-            ]
-            if trainer_id:
-                duplicate_terms.append({
-                    "direction": "outbound",
-                    "status": "sent",
-                    "mail_type": {"$in": ["mail1", "first"]},
-                    "requirement_id": payload.requirement_id,
-                    "trainer_id": trainer_id,
-                })
-            existing_mail1 = await db["email_logs"].find_one(
-                {"$or": duplicate_terms},
-                {"_id": 0, "email_id": 1, "sent_at": 1},
-            )
+            existing_mail1 = next((
+                item for item in email_timeline
+                if item.get("direction") == "outbound" and item.get("status") == "sent"
+                and item.get("mail_type") in {"mail1", "first"}
+                and (_clean(item.get("trainer_id")) == trainer_id if trainer_id else
+                     _clean(item.get("recipient")).lower() == trainer_email.lower())
+            ), None)
             if existing_mail1:
                 already_sent_at = existing_mail1.get("sent_at") or datetime.now(timezone.utc)
                 await db["shortlists"].update_one(
@@ -4941,10 +5337,7 @@ async def send_shortlist_mail(
                     idempotency_key = send_payload.get("idempotency_key")
                     for _ in range(40):
                         await asyncio.sleep(0.5)
-                        delivery_log = await db["email_logs"].find_one(
-                            {"idempotency_key": idempotency_key},
-                            {"_id": 0, "email_id": 1, "status": 1, "sent_at": 1, "error_message": 1},
-                        ) if idempotency_key else None
+                        delivery_log = await get_delivery_status(idempotency_key) if idempotency_key else None
                         delivery_status = (delivery_log or {}).get("status")
                         if delivery_status == "sent":
                             email_result = {
@@ -4979,21 +5372,15 @@ async def send_shortlist_mail(
                 else:
                     sent_email_id = email_result.get("email_id", "")
                     if not sent_email_id:
-                        sent_log = await db["email_logs"].find_one(
-                            {
-                                "direction": "outbound",
-                                "status": "sent",
-                                "requirement_id": payload.requirement_id,
-                                "trainer_id": t.get("trainer_id"),
-                                "mail_type": payload.mail_type,
-                                "$or": [
-                                    {"recipient": {"$regex": f"^{re.escape(trainer_email)}$", "$options": "i"}},
-                                    {"to_email": {"$regex": f"^{re.escape(trainer_email)}$", "$options": "i"}},
-                                ],
-                            },
-                            {"_id": 0, "email_id": 1},
-                            sort=[("created_at", -1)],
-                        )
+                        sent_log = max((
+                            item for item in email_timeline
+                            if item.get("direction") == "outbound" and item.get("status") == "sent"
+                            and item.get("mail_type") == payload.mail_type
+                            and _clean(item.get("trainer_id")) == _clean(t.get("trainer_id"))
+                            and trainer_email.lower() in {
+                                _clean(item.get("recipient")).lower(), _clean(item.get("to_email")).lower(),
+                            }
+                        ), key=lambda item: str(item.get("created_at") or item.get("sent_at") or ""), default=None)
                         sent_email_id = (sent_log or {}).get("email_id", "")
                     await asyncio.sleep(1.5)
         except Exception as exc:
@@ -5108,7 +5495,7 @@ async def send_missing_toc_followup(
     requirement_id = _clean(payload.requirement_id)
     trainer_id = _clean(payload.trainer_id)
     shortlist = await db["shortlists"].find_one({"requirement_id": requirement_id}, {"_id": 0}) or {}
-    requirement = await db["requirements"].find_one({"requirement_id": requirement_id}, {"_id": 0}) or {}
+    requirement = await get_requirement(requirement_id)
     trainer = next(
         (item for item in shortlist.get("top_trainers") or [] if _clean(item.get("trainer_id")) == trainer_id),
         None,
@@ -5116,13 +5503,13 @@ async def send_missing_toc_followup(
     if not requirement or not trainer:
         raise HTTPException(404, "Requirement or shortlisted trainer not found")
 
-    prior_mail1 = await db["email_logs"].find({
-        "requirement_id": requirement_id,
-        "trainer_id": trainer_id,
-        "mail_type": {"$in": ["mail1", "first"]},
-        "direction": "outbound",
-        "status": "sent",
-    }, {"_id": 0, "attachment_names": 1}).to_list(20)
+    email_timeline = await get_requirement_email_timeline(requirement_id, limit=500)
+    prior_mail1 = [
+        item for item in email_timeline
+        if _clean(item.get("trainer_id")) == trainer_id
+        and item.get("mail_type") in {"mail1", "first"}
+        and item.get("direction") == "outbound" and item.get("status") == "sent"
+    ]
     if not prior_mail1:
         return {"success": False, "status": "skipped", "message": "No successfully sent Mail 1 was found"}
     has_toc_attachment = any(
@@ -5132,13 +5519,12 @@ async def send_missing_toc_followup(
     if has_toc_attachment:
         return {"success": True, "status": "already_attached", "message": "A ToC workbook was already sent"}
 
-    existing_followup = await db["email_logs"].find_one({
-        "requirement_id": requirement_id,
-        "trainer_id": trainer_id,
-        "mail_type": "mail1_toc_correction",
-        "direction": "outbound",
-        "status": "sent",
-    }, {"_id": 0, "email_id": 1, "sent_at": 1})
+    existing_followup = next((
+        item for item in email_timeline
+        if _clean(item.get("trainer_id")) == trainer_id
+        and item.get("mail_type") == "mail1_toc_correction"
+        and item.get("direction") == "outbound" and item.get("status") == "sent"
+    ), None)
     if existing_followup:
         return {"success": True, "status": "already_sent", **existing_followup}
 
@@ -5225,7 +5611,7 @@ async def _legacy_send_interview_link(
     db: AsyncIOMotorDatabase = Depends(get_db),
 ):
     """Legacy implementation retained only for old data migration; it has no API route."""
-    req = await db["requirements"].find_one({"requirement_id": payload.requirement_id}, {"_id": 0}) or {}
+    req = await get_requirement(payload.requirement_id)
     shortlist = await db["shortlists"].find_one({"requirement_id": payload.requirement_id}, {"_id": 0}) or {}
     trainer = await db["trainers"].find_one({"trainer_id": payload.trainer_id}, {"_id": 0}) or {}
     shortlist_trainer = next(
@@ -5379,28 +5765,22 @@ async def _legacy_send_interview_link(
         "updated_at": now,
     }
     if trainer_email_id:
-        await db["email_logs"].update_one(
-            {"email_id": trainer_email_id},
-            {"$set": {
+        await update_delivery_log(trainer_email_id, {
                 **common_fields,
                 "to_email": email,
                 "trainer_email_sent": True,
                 "client_email_sent": True,
                 "client_interview_email_id": client_email_id,
-            }},
-        )
+            })
     if client_email_id:
-        await db["email_logs"].update_one(
-            {"email_id": client_email_id},
-            {"$set": {
+        await update_delivery_log(client_email_id, {
                 **common_fields,
                 "to_email": client_email,
                 "trainer_email_sent": True,
                 "client_email_sent": True,
                 "trainer_interview_email_id": trainer_email_id,
                 "source_trainer_email_id": trainer_email_id,
-            }},
-        )
+            })
 
     await db["shortlists"].update_one(
         {"requirement_id": payload.requirement_id, "top_trainers.trainer_id": payload.trainer_id},
@@ -5443,16 +5823,16 @@ async def send_client_slots(
     db: AsyncIOMotorDatabase = Depends(get_db),
 ):
     """Build and automatically deliver a complete client handoff package."""
-    req = await db["requirements"].find_one({"requirement_id": payload.requirement_id}, {"_id": 0}) or {}
+    req = await get_requirement(payload.requirement_id)
     shortlist = await db["shortlists"].find_one({"requirement_id": payload.requirement_id}, {"_id": 0}) or {}
-    generation_setting = await db["automation_settings"].find_one({"key": "generation_mode"}, {"_id": 0}) or {}
-    handoff_generation_mode = "ai" if _clean(generation_setting.get("value")).lower() == "ai" else "template"
+    handoff_generation_mode = await get_generation_mode()
     trainer = next(
         (t for t in shortlist.get("top_trainers") or [] if str(t.get("trainer_id") or "") == str(payload.trainer_id or "")),
         {},
     )
     if not req or not trainer:
         raise HTTPException(404, "Requirement and shortlisted trainer are required")
+    email_timeline = await get_requirement_email_timeline(payload.requirement_id, limit=500)
     trainer_name = _clean(payload.trainer_name or trainer.get("name") or trainer.get("trainer_name")) or "Trainer"
     client_email = payload.client_email
     if not client_email:
@@ -5477,17 +5857,12 @@ async def send_client_slots(
     formatted_slots_text = _format_client_slot_lines(slots_text)
 
     # Client handoff is always idempotent. Extra request fields cannot bypass it.
-    existing = await db["email_logs"].find_one(
-        {
-            "direction": "outbound",
-            "status": "sent",
-            "mail_type": "client_slots",
-            "requirement_id": payload.requirement_id,
-            "trainer_id": payload.trainer_id,
-        },
-        {"_id": 0, "email_id": 1, "recipient": 1, "to_email": 1, "sent_at": 1, "slot_text": 1, "body": 1, "error_detail": 1},
-        sort=[("created_at", -1)],
-    )
+    existing = max((
+        item for item in email_timeline
+        if item.get("direction") == "outbound" and item.get("status") == "sent"
+        and item.get("mail_type") == "client_slots"
+        and _clean(item.get("trainer_id")) == _clean(payload.trainer_id)
+    ), key=lambda item: str(item.get("created_at") or item.get("sent_at") or ""), default=None)
     existing_slots = _clean(existing.get("slot_text") if existing else "")
     existing_body = _clean(existing.get("body") if existing else "")
     existing_is_placeholder = (
@@ -5557,20 +5932,18 @@ async def send_client_slots(
             return await deliver_approved_package(db, cached)
         return package_response(cached)
 
-    latest_detail_reply = await db["email_logs"].find_one(
-        {
-            "direction": {"$in": ["inbound", "received"]},
-            "requirement_id": payload.requirement_id,
-            "mail_type": {"$in": ["mail1", "mail2_followup", "trainer_auto_reply", "mail2"]},
-            "$or": [
-                {"trainer_id": payload.trainer_id},
-                {"from_email": {"$regex": f"^{re.escape(_clean(trainer.get('email') or trainer.get('trainer_email')))}$", "$options": "i"}},
-                {"sender": {"$regex": f"^{re.escape(_clean(trainer.get('email') or trainer.get('trainer_email')))}$", "$options": "i"}},
-            ],
-        },
-        {"_id": 0, "body": 1, "body_snippet": 1, "reply_text": 1, "mail_type": 1, "created_at": 1, "sent_at": 1},
-        sort=[("created_at", -1)],
-    )
+    trainer_email_for_reply = _clean(trainer.get("email") or trainer.get("trainer_email")).lower()
+    latest_detail_reply = max((
+        item for item in email_timeline
+        if item.get("direction") in {"inbound", "received"}
+        and item.get("mail_type") in {"mail1", "mail2_followup", "trainer_auto_reply", "mail2"}
+        and (
+            _clean(item.get("trainer_id")) == _clean(payload.trainer_id)
+            or trainer_email_for_reply in {
+                _clean(item.get("from_email")).lower(), _clean(item.get("sender")).lower(),
+            }
+        )
+    ), key=lambda item: str(item.get("created_at") or item.get("sent_at") or ""), default=None)
     if latest_detail_reply:
         reply_text = _clean(latest_detail_reply.get("body") or latest_detail_reply.get("reply_text") or latest_detail_reply.get("body_snippet"))
         if reply_text:
@@ -5787,10 +6160,7 @@ async def send_client_slots(
             req["cloud_region"] = region
             update_defaults["cloud_region"] = region
         if update_defaults:
-            await db["requirements"].update_one(
-                {"requirement_id": payload.requirement_id},
-                {"$set": {**update_defaults, "updated_at": datetime.utcnow()}},
-            )
+            await update_requirement_finance_status(payload.requirement_id, update_defaults)
     raw_participants = req.get("participant_count")
     if raw_participants in (None, ""):
         raw_participants = req.get("participants")
@@ -6057,7 +6427,7 @@ async def send_client_slots(
         # AI on rewrites this handoff from the verified facts, the same way
         # later pipeline mail is rewritten. AI off keeps this confirmed body.
         # A missing model key fails only that AI call inside email-service.
-        "ai_generate": await application_ai_enabled(db),
+        "ai_generate": await get_generation_mode() == "ai",
         "ai_context": {
             "workflow": "client_handoff",
             "batch_type": "proposal" if _is_proposal_requirement(req) else "confirmed",
@@ -6168,7 +6538,7 @@ async def approve_client_handoff(requirement_id: str, trainer_id: str, payload: 
     package = await db["client_handoff_packages"].find_one({"_id": key})
     if not package or package["package_id"] != payload.package_id:
         raise HTTPException(409, "Package changed. Review the current version before approving")
-    requirement = await db["requirements"].find_one({"requirement_id": requirement_id}) or {}
+    requirement = await get_requirement(requirement_id)
     shortlist = await db["shortlists"].find_one({"requirement_id": requirement_id}) or {}
     if not any(t.get("trainer_id") == trainer_id for t in shortlist.get("top_trainers", [])):
         raise HTTPException(409, "Trainer is no longer shortlisted")
@@ -6233,7 +6603,7 @@ async def _deliver_client_handoff(package, db):
     if package.get("status") != "approved":
         raise HTTPException(409, "Package approval is required")
     email_payload = dict(package["email_payload"])
-    requirement = await db["requirements"].find_one({"requirement_id": package["requirement_id"]}) or {}
+    requirement = await get_requirement(package["requirement_id"])
     if requires_issuer_check(requirement):
         raise HTTPException(422, "The client requested credential verification. Confirm authenticity with the issuing organization before sharing.")
     labels = requested_documents(requirement)
@@ -6246,10 +6616,8 @@ async def _deliver_client_handoff(package, db):
     # Keep the dashboard's AI wording choice through approved delivery. The
     # AI writer receives the verified scope and is constrained to wording only;
     # package attachments, slots, pricing, and workflow state stay frozen.
-    legacy_settings = await db["admin_settings"].find_one({"_id": "default"}) or {}
-    settings_doc = await db["admin_settings"].find_one({"settings_id": "default"}) or {}
     # Keep credentials out of stored/reviewed packages. Use current settings.
-    email_payload["smtp_config"] = settings_doc.get("emailCfg") or legacy_settings.get("emailCfg") or None
+    email_payload["smtp_config"] = await get_admin_settings_section("emailCfg")
     payload = SendClientSlotsRequest(requirement_id=package["requirement_id"], trainer_id=package["trainer_id"])
     client_email = email_payload["to"]
     slots_text = package["slot_text"]
@@ -6346,7 +6714,7 @@ async def _deliver_client_handoff(package, db):
 
 
 async def _selected_logistics_record(db, requirement_id: str, trainer_id: str, payload: PostSelectionLogisticsRequest):
-    requirement = await db["requirements"].find_one({"requirement_id": requirement_id}, {"_id": 0}) or {}
+    requirement = await get_requirement(requirement_id)
     shortlist = await db["shortlists"].find_one({"requirement_id": requirement_id}, {"_id": 0}) or {}
     selected_id = _clean(requirement.get("selected_trainer_id") or shortlist.get("selected_trainer_id"))
     if selected_id != trainer_id:
@@ -6374,10 +6742,13 @@ async def _selected_logistics_record(db, requirement_id: str, trainer_id: str, p
         {"requirement_id": requirement_id, "top_trainers.trainer_id": trainer_id},
         {"$set": {"top_trainers.$.post_interview_logistics": logistics, "top_trainers.$.updated_at": now, "updated_at": now}},
     )
-    await db["requirements"].update_one(
-        {"requirement_id": requirement_id},
-        {"$set": {"post_interview_logistics": {**logistics, "trainer_id": trainer_id, "trainer_name": _clean(trainer.get("name") or trainer.get("trainer_name"))}, "updated_at": now}},
-    )
+    await update_requirement_finance_status(requirement_id, {
+        "post_interview_logistics": {
+            **logistics,
+            "trainer_id": trainer_id,
+            "trainer_name": _clean(trainer.get("name") or trainer.get("trainer_name")),
+        },
+    })
     return requirement, trainer, logistics
 
 
@@ -6414,7 +6785,7 @@ def _offline_delivery(requirement: Dict[str, Any], logistics: Dict[str, Any]) ->
 
 async def _travel_booking_context(db, requirement_id: str, trainer_id: str):
     """Load only the selected trainer and the client-confirmed logistics record."""
-    requirement = await db["requirements"].find_one({"requirement_id": requirement_id}, {"_id": 0}) or {}
+    requirement = await get_requirement(requirement_id)
     shortlist = await db["shortlists"].find_one({"requirement_id": requirement_id}, {"_id": 0}) or {}
     selected_id = _clean(requirement.get("selected_trainer_id") or shortlist.get("selected_trainer_id"))
     if selected_id != trainer_id:
@@ -6452,12 +6823,6 @@ async def create_travel_booking_task(
     authorization = _clean(payload.client_authorization_text)
     if not (_client_authorized_clahan_booking(authorization) and _client_authorized_clahan_booking(confirmed_terms)):
         raise HTTPException(422, "A verified client reply must explicitly say that Clahan will arrange or book the travel/stay.")
-    existing = await db["travel_booking_tasks"].find_one({
-        "requirement_id": requirement_id, "trainer_id": trainer_id,
-        "status": {"$in": ["awaiting_finance_approval", "ready_to_book"]},
-    }, {"_id": 0})
-    if existing:
-        return {"success": True, "already_exists": True, "booking_task": existing}
     now = datetime.utcnow()
     task = {
         "booking_task_id": f"TB-{uuid.uuid4().hex[:12].upper()}",
@@ -6483,7 +6848,12 @@ async def create_travel_booking_task(
         "created_at": now,
         "updated_at": now,
     }
-    await db["travel_booking_tasks"].insert_one(task)
+    stored_task, created = await create_booking_task(task)
+    if not stored_task:
+        raise HTTPException(502, "Travel service did not return the created booking task")
+    task = stored_task
+    if not created:
+        return {"success": True, "already_exists": True, "booking_task": task}
     await db["shortlists"].update_one(
         {"requirement_id": requirement_id, "top_trainers.trainer_id": trainer_id},
         {"$set": {
@@ -6509,9 +6879,9 @@ async def approve_travel_booking_task(
     approver = _clean(payload.approved_by)
     if not approver:
         raise HTTPException(422, "Finance approver name is required.")
-    task = await db["travel_booking_tasks"].find_one({
-        "booking_task_id": booking_task_id, "requirement_id": requirement_id, "trainer_id": trainer_id,
-    }, {"_id": 0})
+    task = await get_booking_task(booking_task_id)
+    if task.get("requirement_id") != requirement_id or task.get("trainer_id") != trainer_id:
+        task = {}
     if not task:
         raise HTTPException(404, "Travel booking task was not found.")
     if _clean(task.get("status")) != "awaiting_finance_approval":
@@ -6528,7 +6898,7 @@ async def approve_travel_booking_task(
         "booking_agent_email_id": "",
         "booking_agent_error": "Production purchase integration is not enabled; use sandbox only.",
     })
-    await db["travel_booking_tasks"].update_one({"booking_task_id": booking_task_id}, {"$set": update})
+    await update_booking_task(booking_task_id, update)
     await db["shortlists"].update_one(
         {"requirement_id": requirement_id, "top_trainers.trainer_id": trainer_id},
         {"$set": {"top_trainers.$.post_interview_logistics.booking_status": "ready_to_book", "top_trainers.$.updated_at": now, "updated_at": now}},
@@ -6557,9 +6927,9 @@ async def record_travel_booking_result(
     hotel_cost = float(payload.hotel_actual_cost_inr or 0)
     if ticket_cost < 0 or hotel_cost < 0:
         raise HTTPException(422, "Actual booking costs cannot be negative.")
-    task = await db["travel_booking_tasks"].find_one({
-        "booking_task_id": booking_task_id, "requirement_id": requirement_id, "trainer_id": trainer_id,
-    }, {"_id": 0})
+    task = await get_booking_task(booking_task_id)
+    if task.get("requirement_id") != requirement_id or task.get("trainer_id") != trainer_id:
+        task = {}
     if not task:
         raise HTTPException(404, "Travel booking task was not found.")
     if _clean(task.get("status")) != "ready_to_book":
@@ -6583,18 +6953,18 @@ async def record_travel_booking_result(
         "recorded_at": now,
         "updated_at": now,
     }
-    await db["travel_booking_tasks"].update_one({"booking_task_id": booking_task_id}, {"$set": update})
-    await db["requirements"].update_one(
-        {"requirement_id": requirement_id},
-        {"$set": {
-            "offline_logistics.actual_expenses.travel": ticket_cost,
-            "offline_logistics.actual_expenses.accommodation": hotel_cost,
-            "offline_logistics.travel_booking_task_id": booking_task_id,
-            "offline_logistics.travel_booking_reference": reference[:300],
-            "offline_logistics.travel_booking_status": "booked_pending_cost_review",
-            "updated_at": now,
-        }},
-    )
+    await update_booking_task(booking_task_id, update)
+    requirement = await get_requirement(requirement_id)
+    offline_logistics = dict(requirement.get("offline_logistics") or {})
+    actual_expenses = dict(offline_logistics.get("actual_expenses") or {})
+    actual_expenses.update({"travel": ticket_cost, "accommodation": hotel_cost})
+    offline_logistics.update({
+        "actual_expenses": actual_expenses,
+        "travel_booking_task_id": booking_task_id,
+        "travel_booking_reference": reference[:300],
+        "travel_booking_status": "booked_pending_cost_review",
+    })
+    await update_requirement_finance_status(requirement_id, {"offline_logistics": offline_logistics})
     await db["shortlists"].update_one(
         {"requirement_id": requirement_id, "top_trainers.trainer_id": trainer_id},
         {"$set": {"top_trainers.$.post_interview_logistics.booking_status": "booked_pending_cost_review", "top_trainers.$.post_interview_logistics.booking_reference": reference[:300], "top_trainers.$.updated_at": now, "updated_at": now}},

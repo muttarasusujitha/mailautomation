@@ -19,7 +19,7 @@ from shared.database.service import get_db
 from app.clients.finance import get_invoice_by_requirement, get_purchase_order_by_requirement
 from app.clients.curriculum import get_toc_by_requirement
 from app.clients.lab_cost import get_by_requirement, update_by_requirement
-from app.clients.workflow_context import get_requirement, get_shortlist, get_trainer
+from app.clients.workflow_context import get_generation_mode, get_requirement, get_shortlist, get_trainer
 from app.agents.email_classifier import classify_email
 from app.agents.natural_voice import (
     ANNAPURNA,
@@ -867,8 +867,7 @@ async def regenerate_reply(
 
     # The Client Requests and Shortlist screens use this one persisted setting.
     # When it is off, the reply comes from the requirement or trainer record.
-    setting = await db["automation_settings"].find_one({"key": "generation_mode"}, {"_id": 0}) or {}
-    ai_on = str(setting.get("value") or "template").strip().lower() == "ai"
+    ai_on = await get_generation_mode() == "ai"
 
     doc = await db["client_emails"].find_one({"email_id": email_id}, {"_id": 0})
     if not doc:

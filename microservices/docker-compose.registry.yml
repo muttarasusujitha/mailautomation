@@ -4,6 +4,10 @@ services:
     image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/auth-service:${IMAGE_TAG:-latest}
   core-api:
     image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/core-api:${IMAGE_TAG:-latest}
+  automation-service:
+    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/automation-service:${IMAGE_TAG:-latest}
+  journey-service:
+    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/journey-service:${IMAGE_TAG:-latest}
   client-requirements-service:
     image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/client-requirements-service:${IMAGE_TAG:-latest}
   client-requirement-agent:
@@ -28,10 +32,26 @@ services:
     image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/agent-worker-service:${IMAGE_TAG:-latest}
   email-service:
     image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/email-service:${IMAGE_TAG:-latest}
+  human-review-service:
+    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/human-review-service:${IMAGE_TAG:-latest}
+  client-billing-service:
+    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/client-billing-service:${IMAGE_TAG:-latest}
+  cost-ledger-service:
+    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/cost-ledger-service:${IMAGE_TAG:-latest}
+  agent-control-service:
+    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/agent-control-service:${IMAGE_TAG:-latest}
   notification-service:
     image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/notification-service:${IMAGE_TAG:-latest}
   trainer-service:
     image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/trainer-service:${IMAGE_TAG:-latest}
+  database-migrator:
+    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/trainer-service:${IMAGE_TAG:-latest}
+  trainer-matching-service:
+    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/trainer-matching-service:${IMAGE_TAG:-latest}
+  resume-evidence-service:
+    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/resume-evidence-service:${IMAGE_TAG:-latest}
+  voice-assistant-service:
+    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/voice-assistant-service:${IMAGE_TAG:-latest}
   curriculum-service:
     image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX to your GHCR namespace}/curriculum-service:${IMAGE_TAG:-latest}
   lab-cost-service:

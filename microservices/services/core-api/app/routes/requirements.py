@@ -44,6 +44,65 @@ async def internal_requirement_by_id(
     return {"requirement": document or {}}
 
 
+@router.get("/internal/by-client-email")
+async def internal_requirement_by_client_email(
+    email: str,
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    """Return the latest requirement for email-reply grounding."""
+    settings = get_settings()
+    if not settings.INTERNAL_SERVICE_TOKEN or not x_internal_service_token or not hmac.compare_digest(
+        settings.INTERNAL_SERVICE_TOKEN, x_internal_service_token
+    ):
+        raise HTTPException(401, "Valid internal service token required")
+    normalized_email = str(email or "").strip().lower()
+    if not normalized_email or len(normalized_email) > 320 or "@" not in normalized_email:
+        raise HTTPException(422, "A valid client email is required")
+    document = await db.requirements.find_one(
+        {"client_email": {"$regex": "^" + re.escape(normalized_email) + "$", "$options": "i"}},
+        {"_id": 0},
+        sort=[("updated_at", -1), ("created_at", -1)],
+    )
+    return {"requirement": document or {}}
+
+
+@router.get("/internal/pipeline")
+async def internal_pipeline_requirements(
+    status: Optional[str] = None,
+    pipeline: Optional[str] = None,
+    skip: int = Query(default=0, ge=0, le=1000000),
+    limit: int = Query(default=20, ge=1, le=200),
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    settings = get_settings()
+    if not settings.INTERNAL_SERVICE_TOKEN or not x_internal_service_token or not hmac.compare_digest(
+        settings.INTERNAL_SERVICE_TOKEN, x_internal_service_token
+    ):
+        raise HTTPException(401, "Valid internal service token required")
+    query: Dict[str, Any] = {"status": status} if status else {"status": {"$nin": ["closed", "fulfilled", "cancelled"]}}
+    flow = str(pipeline or "").strip().lower()
+    if flow in {"proposal", "shortlist", "confirmed", "shortlist1"}:
+        flow = "proposal" if flow in {"proposal", "shortlist"} else "confirmed"
+        target = "shortlist" if flow == "proposal" else "shortlist1"
+        missing = {"$in": [None, ""]}
+        query["$or"] = [
+            {"batch_flow": {"$regex": flow, "$options": "i"}},
+            {"batch_flow": missing, "batch_type": {"$regex": flow, "$options": "i"}},
+            {"batch_flow": missing, "batch_type": missing, "requirement_type": {"$regex": flow, "$options": "i"}},
+            {
+                "batch_flow": missing,
+                "batch_type": missing,
+                "requirement_type": missing,
+                "$or": [{"pipeline_page": target}, {"pipeline_target": target}],
+            },
+        ]
+    total = await db.requirements.count_documents(query)
+    items = await db.requirements.find(query, {"_id": 0}).sort("created_at", -1).skip(skip).limit(limit).to_list(limit)
+    return {"items": items, "total": total}
+
+
 @router.patch("/internal/by-id/{requirement_id}/finance-status")
 async def internal_update_requirement_finance_status(
     requirement_id: str,
@@ -59,6 +118,7 @@ async def internal_update_requirement_finance_status(
     allowed = {
         "invoice_status", "invoice_id", "invoice_number", "client_po_status", "po_id",
         "lab_invoice_status", "trainer_po_approval_status", "trainer_po_id", "updated_at",
+        "client_po_requested", "client_po_requested_at", "po_request_status", "po_requested_at",
     }
     if not updates or set(updates) - allowed:
         raise HTTPException(422, "Requirement finance update contains unsupported fields")

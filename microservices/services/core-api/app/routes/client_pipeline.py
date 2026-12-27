@@ -3,11 +3,15 @@ import logging
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, Query
-from motor.motor_asyncio import AsyncIOMotorDatabase
+from fastapi import APIRouter, Query
 
-from shared.database.service import get_db
-from app.clients.finance import invoice_for_requirement, purchase_order_for_requirement
+from app.clients.finance import finance_documents_for_requirements
+from app.clients.pipeline_context import (
+    get_pipeline_trainers,
+    get_pipeline_shortlists,
+    get_requirement_email_timelines,
+    list_pipeline_requirements,
+)
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -39,23 +43,6 @@ TRAINER_OUTREACH_MAIL_TYPES = {
 
 def _clean(value: Any) -> str:
     return str(value or "").strip()
-
-
-def _batch_filter(flow: str) -> Dict[str, Any]:
-    """Build a backward-compatible filter with explicit batch flow first."""
-    target = "shortlist" if flow == "proposal" else "shortlist1"
-    missing = {"$in": [None, ""]}
-    return {"$or": [
-        {"batch_flow": {"$regex": flow, "$options": "i"}},
-        {"batch_flow": missing, "batch_type": {"$regex": flow, "$options": "i"}},
-        {"batch_flow": missing, "batch_type": missing, "requirement_type": {"$regex": flow, "$options": "i"}},
-        {
-            "batch_flow": missing,
-            "batch_type": missing,
-            "requirement_type": missing,
-            "$or": [{"pipeline_page": target}, {"pipeline_target": target}],
-        },
-    ]}
 
 
 def _normalise_pipeline_flow(req: Dict[str, Any]) -> Dict[str, Any]:
@@ -219,20 +206,13 @@ def _collapse_repeated_turns(messages: List[Dict[str, Any]]) -> List[Dict[str, A
 
 
 async def _client_timeline(
-    db: AsyncIOMotorDatabase,
     req_id: str,
     req: Dict[str, Any],
     client_po: Dict[str, Any],
     invoice: Dict[str, Any],
+    logs: List[Dict[str, Any]],
 ) -> Dict[str, Any]:
     client_email = _clean(req.get("client_email")).lower()
-    logs = await (
-        db["email_logs"]
-        .find({"requirement_id": req_id}, {"_id": 0})
-        .sort("created_at", 1)
-        .limit(200)
-        .to_list(200)
-    )
 
     messages: List[Dict[str, Any]] = []
     seen = set()
@@ -290,45 +270,42 @@ async def get_client_pipeline(
     page_size: int = Query(20, ge=1, le=100),
     limit: Optional[int] = Query(None, ge=1, le=200),
     include_timeline: bool = True,
-    db: AsyncIOMotorDatabase = Depends(get_db),
 ):
     """
     Aggregate view of requirements with their shortlist/trainer pipeline info.
     Mirrors the monolith's GET /client-pipeline endpoint.
     """
-    query: Dict[str, Any] = {}
-    if status:
-        query["status"] = status
-    else:
-        # Default: active requirements
-        query["status"] = {"$nin": ["closed", "fulfilled", "cancelled"]}
-
     pipeline_filter = _clean(pipeline or batch_type).lower()
-    if pipeline_filter in {"proposal", "shortlist"}:
-        query.update(_batch_filter("proposal"))
-    elif pipeline_filter in {"confirmed", "shortlist1"}:
-        query.update(_batch_filter("confirmed"))
-
     effective_page_size = min(limit or page_size, 200)
-    total = await db["requirements"].count_documents(query)
     skip = (page - 1) * effective_page_size
-    requirements = await (
-        db["requirements"]
-        .find(query, {"_id": 0})
-        .sort("created_at", -1)
-        .skip(skip)
-        .limit(effective_page_size)
-        .to_list(effective_page_size)
+    requirement_page = await list_pipeline_requirements(
+        status=status, pipeline=pipeline_filter or None, skip=skip, limit=effective_page_size,
     )
+    total = int(requirement_page.get("total") or 0)
+    requirements = requirement_page.get("items") or []
+
+    requirement_ids = [str(item.get("requirement_id") or "") for item in requirements]
+    requirement_ids = [item for item in requirement_ids if item]
+    shortlists_by_requirement = await get_pipeline_shortlists(requirement_ids)
+    timelines_by_requirement = await get_requirement_email_timelines(requirement_ids, per_requirement_limit=200) if include_timeline else {}
+    purchase_orders_by_requirement, invoices_by_requirement = await finance_documents_for_requirements(requirement_ids)
+    fallback_trainer_ids = {
+        str((shortlists_by_requirement.get(requirement_id) or {}).get("selected_trainer_id") or "")
+        for requirement_id in requirement_ids
+    }
+    fallback_trainer_ids.update(
+        str((next((item for item in requirements if str(item.get("requirement_id") or "") == requirement_id), {}) or {}).get("selected_trainer_id") or "")
+        for requirement_id in requirement_ids
+    )
+    fallback_trainer_ids.discard("")
+    trainers_by_id = await get_pipeline_trainers(list(fallback_trainer_ids)) if fallback_trainer_ids else {}
 
     # Enrich each requirement with its shortlist entry
     result: List[Dict[str, Any]] = []
     for stored_req in requirements:
         req = _normalise_pipeline_flow(stored_req)
         req_id = req.get("requirement_id") or str(req.get("_id", ""))
-        shortlist = await db["shortlists"].find_one(
-            {"requirement_id": req_id}, {"_id": 0}
-        ) or {}
+        shortlist = shortlists_by_requirement.get(req_id) or {}
         top_trainers: List[Dict[str, Any]] = shortlist.get("top_trainers") or []
         selected_trainer_id = (
             shortlist.get("selected_trainer_id")
@@ -340,19 +317,17 @@ async def get_client_pipeline(
             None,
         )
         if not selected_trainer and selected_trainer_id:
-            selected_trainer = await db["trainers"].find_one(
-                {"trainer_id": selected_trainer_id}, {"_id": 0}
-            )
+            selected_trainer = trainers_by_id.get(str(selected_trainer_id)) or {}
         if not selected_trainer and shortlist.get("selected_trainer_name"):
             selected_trainer = {
                 "trainer_id": selected_trainer_id,
                 "name": shortlist.get("selected_trainer_name"),
             }
 
-        client_po = await purchase_order_for_requirement(req_id)
-        invoice = await invoice_for_requirement(req_id)
+        client_po = purchase_orders_by_requirement.get(req_id) or {}
+        invoice = invoices_by_requirement.get(req_id) or {}
         timeline = (
-            await _client_timeline(db, req_id, req, client_po, invoice)
+            await _client_timeline(req_id, req, client_po, invoice, timelines_by_requirement.get(req_id) or [])
             if include_timeline else {"messages": [], "last_preview": ""}
         )
 

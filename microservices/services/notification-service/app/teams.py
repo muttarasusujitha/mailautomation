@@ -8,6 +8,7 @@ from urllib.parse import quote
 import httpx
 
 from app.config import get_settings
+from app.clients.admin_settings import get_admin_settings_section
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -61,8 +62,9 @@ def _shortlist_url(req_id: str = "") -> str:
 
 
 async def _get_webhook(db) -> str:
-    doc = await db["admin_settings"].find_one({"settings_id": "default"}, {"_id": 0, "teamsCfg": 1}) or {}
-    return (doc.get("teamsCfg") or {}).get("webhookUrl") or settings.TEAMS_WEBHOOK_URL or ""
+    del db  # Configuration is owned by auth-service.
+    cfg = await get_admin_settings_section("teamsCfg")
+    return cfg.get("webhookUrl") or settings.TEAMS_WEBHOOK_URL or ""
 
 
 def build_card(

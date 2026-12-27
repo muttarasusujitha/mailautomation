@@ -1,7 +1,6 @@
 """Resume data — query extracted trainer profiles by email, domain, summary."""
-import asyncio
-import logging
 import re
+from urllib.parse import quote
 from typing import Any, Dict, Optional
 
 from bson import ObjectId
@@ -9,11 +8,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
 from shared.database.service import get_db
-from shared.object_storage import delete_object
-from app.config import get_settings
+from app.clients.email import count_trainer_email_logs, purge_trainer_email_logs
+from app.clients.resume_evidence import request_resume_evidence
 
 router = APIRouter()
-logger = logging.getLogger(__name__)
 
 
 def _json_safe(value: Any) -> Any:
@@ -41,21 +39,6 @@ def _domain_query(domain: str) -> Dict[str, Any]:
     }
 
 
-def _upload_domain_query(domain: str) -> Dict[str, Any]:
-    pattern = re.escape(domain.strip())
-    return {
-        "$or": [
-            {"extracted_data.technology_category": {"$regex": pattern, "$options": "i"}},
-            {"extracted_data.primary_category": {"$regex": pattern, "$options": "i"}},
-            {"extracted_data.category": {"$regex": pattern, "$options": "i"}},
-            {"extracted_data.domain": {"$regex": pattern, "$options": "i"}},
-            {"extracted_data.secondary_categories": {"$regex": pattern, "$options": "i"}},
-            {"extracted_data.skills": {"$regex": pattern, "$options": "i"}},
-            {"extracted_data.technologies": {"$regex": pattern, "$options": "i"}},
-        ]
-    }
-
-
 @router.get("/by-email")
 async def get_resume_by_email(
     email: str = Query(..., description="Trainer email address"),
@@ -77,36 +60,20 @@ async def get_resumes_by_domain(
     db: AsyncIOMotorDatabase = Depends(get_db),
 ):
     query = _domain_query(domain)
-    upload_query = _upload_domain_query(domain)
     cursor = db["trainers"].find(query, {"_id": 0, "resume": 0, "combined_text": 0}).limit(limit)
     items = [d async for d in cursor]
     # Uploaded source files are BSON binary data. They are useful for a
     # download endpoint but cannot be returned in a JSON review response.
     # Returning them here caused the domain-review panel to fail with HTTP 500.
-    upload_projection = {
-        "_id": 0,
-        "upload_id": 1,
-        "trainer_id": 1,
-        "filename": 1,
-        "content_type": 1,
-        "original_file_size": 1,
-        "original_file_preserved": 1,
-        "processing_status": 1,
-        "needs_review": 1,
-        "matched_existing_trainer": 1,
-        "extracted_data": 1,
-        "created_at": 1,
-        "updated_at": 1,
-    }
-    uploads = [
-        d async for d in db["resume_uploads"]
-        .find(upload_query, upload_projection)
-        .sort("created_at", -1)
-        .limit(limit)
-    ]
+    upload_page = await request_resume_evidence(
+        "GET", "/api/v1/resume-uploads/internal/uploads",
+        params={"page": 1, "page_size": limit, "domain": domain,
+                "exclude_trainer_registration": True},
+    )
+    uploads = upload_page.get("uploads") or []
     trainer_ids = [item.get("trainer_id") for item in items if item.get("trainer_id")]
     shortlists_count = await db["shortlists"].count_documents({"top_trainers.trainer_id": {"$in": trainer_ids}}) if trainer_ids else 0
-    email_count = await db["email_logs"].count_documents({"trainer_id": {"$in": trainer_ids}}) if trainer_ids else 0
+    email_count = await count_trainer_email_logs(trainer_ids)
     return _json_safe({
         "success": True,
         "domain": domain,
@@ -137,23 +104,6 @@ async def domain_summary(db: AsyncIOMotorDatabase = Depends(get_db)):
         {"$match": {"domain": {"$nin": [None, ""]}}},
         {"$sort": {"created_at": -1}},
     ]
-    upload_pipeline = [
-        {"$project": {
-            "upload_id": 1,
-            "trainer_id": 1,
-            "filename": 1,
-            "processing_status": 1,
-            "domain": {
-                "$ifNull": [
-                    "$extracted_data.technology_category",
-                    "$extracted_data.primary_category",
-                ]
-            },
-        }},
-        {"$match": {"domain": {"$nin": [None, ""]}}},
-        {"$sort": {"created_at": -1}},
-    ]
-
     domains: Dict[str, Dict[str, Any]] = {}
     async for trainer in db["trainers"].aggregate(trainer_pipeline):
         key = str(trainer.get("domain") or "Uncategorised")
@@ -165,16 +115,27 @@ async def domain_summary(db: AsyncIOMotorDatabase = Depends(get_db)):
             "email": trainer.get("email"),
         }))
 
-    async for upload in db["resume_uploads"].aggregate(upload_pipeline):
-        key = str(upload.get("domain") or "Uncategorised")
-        bucket = domains.setdefault(key, {"domain": key, "trainers": [], "uploads": []})
-        bucket["uploads"].append(_json_safe({
-            "type": "upload",
-            "upload_id": upload.get("upload_id"),
-            "trainer_id": upload.get("trainer_id"),
-            "filename": upload.get("filename"),
-            "processing_status": upload.get("processing_status"),
-        }))
+    page = 1
+    while page <= 100:
+        upload_page = await request_resume_evidence(
+            "GET", "/api/v1/resume-uploads/internal/uploads",
+            params={"page": page, "page_size": 100, "exclude_trainer_registration": True},
+        )
+        batch = upload_page.get("uploads") or []
+        for upload in batch:
+            profile = upload.get("extracted_data") or {}
+            key = str(profile.get("technology_category") or profile.get("primary_category") or "Uncategorised")
+            bucket = domains.setdefault(key, {"domain": key, "trainers": [], "uploads": []})
+            bucket["uploads"].append(_json_safe({
+                "type": "upload",
+                "upload_id": upload.get("upload_id"),
+                "trainer_id": upload.get("trainer_id"),
+                "filename": upload.get("filename"),
+                "processing_status": upload.get("processing_status"),
+            }))
+        if len(batch) < 100 or page * 100 >= int(upload_page.get("total") or 0):
+            break
+        page += 1
 
     domain_rows = []
     for bucket in domains.values():
@@ -214,42 +175,17 @@ async def delete_resumes_by_domain(
     db: AsyncIOMotorDatabase = Depends(get_db),
 ):
     trainer_query = _domain_query(domain)
-    upload_query = _upload_domain_query(domain)
     trainers = await db["trainers"].find(trainer_query, {"_id": 0, "trainer_id": 1, "email": 1}).to_list(1000)
     trainer_ids = [item.get("trainer_id") for item in trainers if item.get("trainer_id")]
     emails = [item.get("email") for item in trainers if item.get("email")]
 
-    uploads = await db["resume_uploads"].find(
-        upload_query,
-        {"_id": 0, "original_file_s3_bucket": 1, "original_file_s3_key": 1},
-    ).to_list(10000)
-    settings = get_settings()
-    for upload in uploads:
-        key = upload.get("original_file_s3_key")
-        if key:
-            try:
-                await asyncio.to_thread(
-                    delete_object,
-                    upload.get("original_file_s3_bucket") or settings.RESUME_S3_BUCKET,
-                    key,
-                    settings.S3_REGION,
-                )
-            except Exception as exc:
-                logger.exception("Could not delete resume object %s from S3", key)
-                raise HTTPException(503, "Resume storage is unavailable; no profiles were deleted") from exc
-
+    upload_result = await request_resume_evidence(
+        "DELETE", f"/api/v1/resume-uploads/internal/domain/{quote(domain, safe='')}"
+    )
     trainer_result = await db["trainers"].delete_many(trainer_query)
-    upload_result = await db["resume_uploads"].delete_many(upload_query)
     email_deleted = 0
     if include_logs and (trainer_ids or emails):
-        email_result = await db["email_logs"].delete_many({
-            "$or": [
-                {"trainer_id": {"$in": trainer_ids}},
-                {"to_email": {"$in": emails}},
-                {"trainer_email": {"$in": emails}},
-            ]
-        })
-        email_deleted = email_result.deleted_count
+        email_deleted = await purge_trainer_email_logs(trainer_ids, emails)
 
     return {
         "success": True,
@@ -257,7 +193,7 @@ async def delete_resumes_by_domain(
         "deleted_count": trainer_result.deleted_count,
         "deleted": {
             "trainers": trainer_result.deleted_count,
-            "resume_uploads": upload_result.deleted_count,
+            "resume_uploads": int(upload_result.get("deleted_count") or 0),
             "email_logs": email_deleted,
         },
     }

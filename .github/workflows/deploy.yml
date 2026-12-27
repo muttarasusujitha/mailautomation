@@ -81,19 +81,39 @@ jobs:
       fail-fast: false
       matrix:
         service:
+          - agent-control-service
+          - agent-worker-service
           - auth-service
+          - automation-service
+          - celery-service
+          - client-billing-service
+          - client-requirements-service
           - core-api
-          - email-service
-          - notification-service
-          - trainer-service
-          - assessment-runner
-          - kubernetes-verifier
-          - cloud-verifier
-          - workflow-orchestrator-service
-          - intelligence-service
+          - cost-ledger-service
+          - curriculum-service
           - document-service
-          - scheduler-service
+          - email-service
+          - human-review-service
+          - intelligence-service
+          - interview-service
+          - invoice-service
+          - journey-service
+          - kubernetes-verifier
+          - lab-cost-service
+          - learning-service
+          - linkedin-service
           - meet-bot-service
+          - notification-service
+          - purchase-order-service
+          - resume-evidence-service
+          - scheduler-service
+          - trainer-matching-service
+          - trainer-service
+          - travel-service
+          - voice-assistant-service
+          - workflow-orchestrator-service
+          - assessment-runner
+          - cloud-verifier
     steps:
       - uses: actions/checkout@v4
 
@@ -193,8 +213,14 @@ jobs:
           - image: core-api
             dockerfile: microservices/services/core-api/Dockerfile
             context: .
+          - image: automation-service
+            dockerfile: microservices/services/automation-service/Dockerfile
+            context: .
+          - image: journey-service
+            dockerfile: microservices/services/journey-service/Dockerfile
+            context: .
           - image: client-requirements-service
-            dockerfile: microservices/services/core-api/Dockerfile
+            dockerfile: microservices/services/client-requirements-service/Dockerfile
             context: .
           - image: agent-worker-service
             dockerfile: microservices/services/agent-worker-service/Dockerfile
@@ -202,32 +228,53 @@ jobs:
           - image: email-service
             dockerfile: microservices/services/email-service/Dockerfile
             context: .
+          - image: human-review-service
+            dockerfile: microservices/services/human-review-service/Dockerfile
+            context: .
+          - image: client-billing-service
+            dockerfile: microservices/services/client-billing-service/Dockerfile
+            context: .
+          - image: cost-ledger-service
+            dockerfile: microservices/services/cost-ledger-service/Dockerfile
+            context: .
+          - image: agent-control-service
+            dockerfile: microservices/services/agent-control-service/Dockerfile
+            context: .
           - image: notification-service
             dockerfile: microservices/services/notification-service/Dockerfile
             context: .
           - image: trainer-service
             dockerfile: microservices/services/trainer-service/Dockerfile
             context: .
+          - image: trainer-matching-service
+            dockerfile: microservices/services/trainer-matching-service/Dockerfile
+            context: .
+          - image: resume-evidence-service
+            dockerfile: microservices/services/resume-evidence-service/Dockerfile
+            context: .
+          - image: voice-assistant-service
+            dockerfile: microservices/services/voice-assistant-service/Dockerfile
+            context: .
           - image: curriculum-service
-            dockerfile: microservices/services/trainer-service/Dockerfile
+            dockerfile: microservices/services/curriculum-service/Dockerfile
             context: .
           - image: lab-cost-service
-            dockerfile: microservices/services/trainer-service/Dockerfile
+            dockerfile: microservices/services/lab-cost-service/Dockerfile
             context: .
           - image: purchase-order-service
-            dockerfile: microservices/services/trainer-service/Dockerfile
+            dockerfile: microservices/services/purchase-order-service/Dockerfile
             context: .
           - image: invoice-service
-            dockerfile: microservices/services/trainer-service/Dockerfile
+            dockerfile: microservices/services/invoice-service/Dockerfile
             context: .
           - image: learning-service
-            dockerfile: microservices/services/trainer-service/Dockerfile
+            dockerfile: microservices/services/learning-service/Dockerfile
             context: .
           - image: interview-service
-            dockerfile: microservices/services/trainer-service/Dockerfile
+            dockerfile: microservices/services/interview-service/Dockerfile
             context: .
           - image: travel-service
-            dockerfile: microservices/services/trainer-service/Dockerfile
+            dockerfile: microservices/services/travel-service/Dockerfile
             context: .
           - image: assessment-runner
             dockerfile: microservices/services/assessment-runner/Dockerfile
@@ -245,7 +292,7 @@ jobs:
             dockerfile: microservices/services/intelligence-service/Dockerfile
             context: .
           - image: linkedin-service
-            dockerfile: microservices/services/intelligence-service/Dockerfile
+            dockerfile: microservices/services/linkedin-service/Dockerfile
             context: .
           - image: document-service
             dockerfile: microservices/services/document-service/Dockerfile
@@ -258,12 +305,6 @@ jobs:
             context: .
           - image: gateway-service
             dockerfile: microservices/gateway/Dockerfile
-            context: .
-          - image: celery-service
-            dockerfile: microservices/services/scheduler-service/Dockerfile
-            context: .
-          - image: celery-beat-service
-            dockerfile: microservices/services/scheduler-service/Dockerfile
             context: .
           - image: frontend
             dockerfile: frontend/Dockerfile
@@ -361,6 +402,7 @@ jobs:
       ENVIRONMENT: production
       MONGODB_ATLAS_URL: ${{ secrets.MONGODB_ATLAS_URL }}
       MONGODB_ATLAS_MIGRATION_VERIFIED: ${{ vars.MONGODB_ATLAS_MIGRATION_VERIFIED }}
+      SERVICE_DB_CUTOVER_VERIFIED: ${{ vars.SERVICE_DB_CUTOVER_VERIFIED }}
     steps:
       - uses: actions/checkout@v4
 
@@ -374,6 +416,30 @@ jobs:
       - name: Create Backend .env
         working-directory: ${{ github.workspace }}/microservices
         env:
+          AUTH_SERVICE_MONGODB_URL: ${{ secrets.AUTH_SERVICE_MONGODB_URL }}
+          AUTOMATION_SERVICE_MONGODB_URL: ${{ secrets.AUTOMATION_SERVICE_MONGODB_URL }}
+          JOURNEY_SERVICE_MONGODB_URL: ${{ secrets.JOURNEY_SERVICE_MONGODB_URL }}
+          EMAIL_SERVICE_MONGODB_URL: ${{ secrets.EMAIL_SERVICE_MONGODB_URL }}
+          NOTIFICATION_SERVICE_MONGODB_URL: ${{ secrets.NOTIFICATION_SERVICE_MONGODB_URL }}
+          TRAINER_SERVICE_MONGODB_URL: ${{ secrets.TRAINER_SERVICE_MONGODB_URL }}
+          RESUME_EVIDENCE_SERVICE_MONGODB_URL: ${{ secrets.RESUME_EVIDENCE_SERVICE_MONGODB_URL }}
+          VOICE_ASSISTANT_SERVICE_MONGODB_URL: ${{ secrets.VOICE_ASSISTANT_SERVICE_MONGODB_URL }}
+          INTERVIEW_SERVICE_MONGODB_URL: ${{ secrets.INTERVIEW_SERVICE_MONGODB_URL }}
+          TRAVEL_SERVICE_MONGODB_URL: ${{ secrets.TRAVEL_SERVICE_MONGODB_URL }}
+          CLIENT_REQUIREMENTS_SERVICE_MONGODB_URL: ${{ secrets.CLIENT_REQUIREMENTS_SERVICE_MONGODB_URL }}
+          CURRICULUM_SERVICE_MONGODB_URL: ${{ secrets.CURRICULUM_SERVICE_MONGODB_URL }}
+          LAB_COST_SERVICE_MONGODB_URL: ${{ secrets.LAB_COST_SERVICE_MONGODB_URL }}
+          PURCHASE_ORDER_SERVICE_MONGODB_URL: ${{ secrets.PURCHASE_ORDER_SERVICE_MONGODB_URL }}
+          INVOICE_SERVICE_MONGODB_URL: ${{ secrets.INVOICE_SERVICE_MONGODB_URL }}
+          LEARNING_SERVICE_MONGODB_URL: ${{ secrets.LEARNING_SERVICE_MONGODB_URL }}
+          HUMAN_REVIEW_SERVICE_MONGODB_URL: ${{ secrets.HUMAN_REVIEW_SERVICE_MONGODB_URL }}
+          CLIENT_BILLING_SERVICE_MONGODB_URL: ${{ secrets.CLIENT_BILLING_SERVICE_MONGODB_URL }}
+          COST_LEDGER_SERVICE_MONGODB_URL: ${{ secrets.COST_LEDGER_SERVICE_MONGODB_URL }}
+          AGENT_CONTROL_SERVICE_MONGODB_URL: ${{ secrets.AGENT_CONTROL_SERVICE_MONGODB_URL }}
+          INTELLIGENCE_SERVICE_MONGODB_URL: ${{ secrets.INTELLIGENCE_SERVICE_MONGODB_URL }}
+          LINKEDIN_SERVICE_MONGODB_URL: ${{ secrets.LINKEDIN_SERVICE_MONGODB_URL }}
+          SCHEDULER_SERVICE_MONGODB_URL: ${{ secrets.SCHEDULER_SERVICE_MONGODB_URL }}
+          WORKFLOW_ORCHESTRATOR_MONGODB_URL: ${{ secrets.WORKFLOW_ORCHESTRATOR_MONGODB_URL }}
           GMAIL_USER: ${{ secrets.GMAIL_USER }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
           GMAIL_FALLBACK_USER: ${{ secrets.GMAIL_FALLBACK_USER }}
@@ -407,14 +473,29 @@ jobs:
           BEDROCK_MODEL_ID: ${{ vars.BEDROCK_MODEL_ID || 'global.openai.gpt-6-luna' }}
           BEDROCK_REGION: ${{ vars.BEDROCK_REGION || 'eu-north-1' }}
           AUTH_MONGODB_DB_NAME: ${{ vars.AUTH_MONGODB_DB_NAME }}
-          CORE_API_MONGODB_DB_NAME: ${{ vars.CORE_API_MONGODB_DB_NAME }}
           EMAIL_SERVICE_MONGODB_DB_NAME: ${{ vars.EMAIL_SERVICE_MONGODB_DB_NAME }}
           NOTIFICATION_SERVICE_MONGODB_DB_NAME: ${{ vars.NOTIFICATION_SERVICE_MONGODB_DB_NAME }}
           TRAINER_SERVICE_MONGODB_DB_NAME: ${{ vars.TRAINER_SERVICE_MONGODB_DB_NAME }}
           INTELLIGENCE_SERVICE_MONGODB_DB_NAME: ${{ vars.INTELLIGENCE_SERVICE_MONGODB_DB_NAME }}
-          DOCUMENT_SERVICE_MONGODB_DB_NAME: ${{ vars.DOCUMENT_SERVICE_MONGODB_DB_NAME }}
           SCHEDULER_SERVICE_MONGODB_DB_NAME: ${{ vars.SCHEDULER_SERVICE_MONGODB_DB_NAME }}
-          MEET_BOT_SERVICE_MONGODB_DB_NAME: ${{ vars.MEET_BOT_SERVICE_MONGODB_DB_NAME }}
+          AUTOMATION_SERVICE_MONGODB_DB_NAME: ${{ vars.AUTOMATION_SERVICE_MONGODB_DB_NAME }}
+          JOURNEY_SERVICE_MONGODB_DB_NAME: ${{ vars.JOURNEY_SERVICE_MONGODB_DB_NAME }}
+          RESUME_EVIDENCE_SERVICE_MONGODB_DB_NAME: ${{ vars.RESUME_EVIDENCE_SERVICE_MONGODB_DB_NAME }}
+          VOICE_ASSISTANT_SERVICE_MONGODB_DB_NAME: ${{ vars.VOICE_ASSISTANT_SERVICE_MONGODB_DB_NAME }}
+          INTERVIEW_SERVICE_MONGODB_DB_NAME: ${{ vars.INTERVIEW_SERVICE_MONGODB_DB_NAME }}
+          TRAVEL_SERVICE_MONGODB_DB_NAME: ${{ vars.TRAVEL_SERVICE_MONGODB_DB_NAME }}
+          CLIENT_REQUIREMENTS_SERVICE_MONGODB_DB_NAME: ${{ vars.CLIENT_REQUIREMENTS_SERVICE_MONGODB_DB_NAME }}
+          CURRICULUM_SERVICE_MONGODB_DB_NAME: ${{ vars.CURRICULUM_SERVICE_MONGODB_DB_NAME }}
+          LAB_COST_SERVICE_MONGODB_DB_NAME: ${{ vars.LAB_COST_SERVICE_MONGODB_DB_NAME }}
+          PURCHASE_ORDER_SERVICE_MONGODB_DB_NAME: ${{ vars.PURCHASE_ORDER_SERVICE_MONGODB_DB_NAME }}
+          INVOICE_SERVICE_MONGODB_DB_NAME: ${{ vars.INVOICE_SERVICE_MONGODB_DB_NAME }}
+          LEARNING_SERVICE_MONGODB_DB_NAME: ${{ vars.LEARNING_SERVICE_MONGODB_DB_NAME }}
+          HUMAN_REVIEW_SERVICE_MONGODB_DB_NAME: ${{ vars.HUMAN_REVIEW_SERVICE_MONGODB_DB_NAME }}
+          LINKEDIN_SERVICE_MONGODB_DB_NAME: ${{ vars.LINKEDIN_SERVICE_MONGODB_DB_NAME }}
+          WORKFLOW_ORCHESTRATOR_MONGODB_DB_NAME: ${{ vars.WORKFLOW_ORCHESTRATOR_MONGODB_DB_NAME }}
+          CLIENT_BILLING_SERVICE_MONGODB_DB_NAME: ${{ vars.CLIENT_BILLING_SERVICE_MONGODB_DB_NAME }}
+          COST_LEDGER_SERVICE_MONGODB_DB_NAME: ${{ vars.COST_LEDGER_SERVICE_MONGODB_DB_NAME }}
+          AGENT_CONTROL_SERVICE_MONGODB_DB_NAME: ${{ vars.AGENT_CONTROL_SERVICE_MONGODB_DB_NAME }}
           RAZORPAY_KEY_ID: ${{ secrets.RAZORPAY_KEY_ID }}
           RAZORPAY_KEY_SECRET: ${{ secrets.RAZORPAY_KEY_SECRET }}
           RAZORPAY_WEBHOOK_SECRET: ${{ secrets.RAZORPAY_WEBHOOK_SECRET }}
@@ -449,6 +530,94 @@ jobs:
             echo "Set repository variable MONGODB_ATLAS_MIGRATION_VERIFIED=true only after the existing production data is backed up, migrated, and verified in Atlas." >&2
             exit 1
           fi
+          service_db_vars=(
+            AUTH_MONGODB_DB_NAME EMAIL_SERVICE_MONGODB_DB_NAME
+            NOTIFICATION_SERVICE_MONGODB_DB_NAME TRAINER_SERVICE_MONGODB_DB_NAME
+            INTELLIGENCE_SERVICE_MONGODB_DB_NAME
+            SCHEDULER_SERVICE_MONGODB_DB_NAME
+            AUTOMATION_SERVICE_MONGODB_DB_NAME JOURNEY_SERVICE_MONGODB_DB_NAME
+            RESUME_EVIDENCE_SERVICE_MONGODB_DB_NAME VOICE_ASSISTANT_SERVICE_MONGODB_DB_NAME
+            INTERVIEW_SERVICE_MONGODB_DB_NAME TRAVEL_SERVICE_MONGODB_DB_NAME
+            CLIENT_REQUIREMENTS_SERVICE_MONGODB_DB_NAME CURRICULUM_SERVICE_MONGODB_DB_NAME
+            LAB_COST_SERVICE_MONGODB_DB_NAME PURCHASE_ORDER_SERVICE_MONGODB_DB_NAME
+            INVOICE_SERVICE_MONGODB_DB_NAME LEARNING_SERVICE_MONGODB_DB_NAME
+            HUMAN_REVIEW_SERVICE_MONGODB_DB_NAME LINKEDIN_SERVICE_MONGODB_DB_NAME
+            WORKFLOW_ORCHESTRATOR_MONGODB_DB_NAME
+            CLIENT_BILLING_SERVICE_MONGODB_DB_NAME COST_LEDGER_SERVICE_MONGODB_DB_NAME
+            AGENT_CONTROL_SERVICE_MONGODB_DB_NAME
+          )
+          declare -A seen_service_dbs=()
+          for key in "${service_db_vars[@]}"; do
+            value="${!key:-}"
+            if [[ -z "$value" ]]; then
+              echo "Configure GitHub repository variable $key with the verified database name for that service." >&2
+              exit 1
+            fi
+            if [[ "$value" == "${MONGODB_DB_NAME:-trainersync}" ]]; then
+              echo "$key still points to the shared legacy database; migrate and verify its data before deployment." >&2
+              exit 1
+            fi
+            if [[ -n "${seen_service_dbs[$value]:-}" ]]; then
+              echo "$key and ${seen_service_dbs[$value]} share database '$value'; each service needs a distinct database." >&2
+              exit 1
+            fi
+            seen_service_dbs[$value]="$key"
+          done
+          mongo_uri_specs=(
+            AUTH_SERVICE_MONGODB_URL:AUTH_MONGODB_DB_NAME
+            AUTOMATION_SERVICE_MONGODB_URL:AUTOMATION_SERVICE_MONGODB_DB_NAME
+            JOURNEY_SERVICE_MONGODB_URL:JOURNEY_SERVICE_MONGODB_DB_NAME
+            EMAIL_SERVICE_MONGODB_URL:EMAIL_SERVICE_MONGODB_DB_NAME
+            NOTIFICATION_SERVICE_MONGODB_URL:NOTIFICATION_SERVICE_MONGODB_DB_NAME
+            TRAINER_SERVICE_MONGODB_URL:TRAINER_SERVICE_MONGODB_DB_NAME
+            RESUME_EVIDENCE_SERVICE_MONGODB_URL:RESUME_EVIDENCE_SERVICE_MONGODB_DB_NAME
+            VOICE_ASSISTANT_SERVICE_MONGODB_URL:VOICE_ASSISTANT_SERVICE_MONGODB_DB_NAME
+            INTERVIEW_SERVICE_MONGODB_URL:INTERVIEW_SERVICE_MONGODB_DB_NAME
+            TRAVEL_SERVICE_MONGODB_URL:TRAVEL_SERVICE_MONGODB_DB_NAME
+            CLIENT_REQUIREMENTS_SERVICE_MONGODB_URL:CLIENT_REQUIREMENTS_SERVICE_MONGODB_DB_NAME
+            CURRICULUM_SERVICE_MONGODB_URL:CURRICULUM_SERVICE_MONGODB_DB_NAME
+            LAB_COST_SERVICE_MONGODB_URL:LAB_COST_SERVICE_MONGODB_DB_NAME
+            PURCHASE_ORDER_SERVICE_MONGODB_URL:PURCHASE_ORDER_SERVICE_MONGODB_DB_NAME
+            INVOICE_SERVICE_MONGODB_URL:INVOICE_SERVICE_MONGODB_DB_NAME
+            LEARNING_SERVICE_MONGODB_URL:LEARNING_SERVICE_MONGODB_DB_NAME
+            HUMAN_REVIEW_SERVICE_MONGODB_URL:HUMAN_REVIEW_SERVICE_MONGODB_DB_NAME
+            CLIENT_BILLING_SERVICE_MONGODB_URL:CLIENT_BILLING_SERVICE_MONGODB_DB_NAME
+            COST_LEDGER_SERVICE_MONGODB_URL:COST_LEDGER_SERVICE_MONGODB_DB_NAME
+            AGENT_CONTROL_SERVICE_MONGODB_URL:AGENT_CONTROL_SERVICE_MONGODB_DB_NAME
+            INTELLIGENCE_SERVICE_MONGODB_URL:INTELLIGENCE_SERVICE_MONGODB_DB_NAME
+            LINKEDIN_SERVICE_MONGODB_URL:LINKEDIN_SERVICE_MONGODB_DB_NAME
+            SCHEDULER_SERVICE_MONGODB_URL:SCHEDULER_SERVICE_MONGODB_DB_NAME
+            WORKFLOW_ORCHESTRATOR_MONGODB_URL:WORKFLOW_ORCHESTRATOR_MONGODB_DB_NAME
+          )
+          MONGO_URI_SPECS="$(printf '%s\n' "${mongo_uri_specs[@]}")" python3 - <<'PY'
+          import os, sys
+          from urllib.parse import unquote, urlsplit
+          seen_users = {}
+          for spec in os.environ['MONGO_URI_SPECS'].split():
+              uri_key, db_key = spec.split(':', 1)
+              raw = os.environ.get(uri_key, '')
+              try:
+                  uri = urlsplit(raw)
+                  username = unquote(uri.username or '')
+                  password = uri.password
+                  database = (uri.path or '').strip('/')
+                  if uri.scheme != 'mongodb+srv' or not uri.hostname or not uri.hostname.endswith('.mongodb.net'):
+                      raise ValueError('not an Atlas SRV URI')
+                  if not username or password is None:
+                      raise ValueError('missing database user credentials')
+                  if database != os.environ.get(db_key, '').strip():
+                      raise ValueError('URI database does not match the service database setting')
+                  if username in seen_users:
+                      raise ValueError('database user is reused by ' + seen_users[username])
+                  seen_users[username] = uri_key
+              except Exception as exc:
+                  print(f'{uri_key} is not a valid, unique, service-scoped Atlas URI: {exc}', file=sys.stderr)
+                  sys.exit(1)
+          PY
+          if [[ "${SERVICE_DB_CUTOVER_VERIFIED:-}" != "true" ]]; then
+            echo "Set repository variable SERVICE_DB_CUTOVER_VERIFIED=true only after all service collections are copied, ID-verified and the runtime DB settings are cut over." >&2
+            exit 1
+          fi
           if [[ ! "$SECRET_KEY" =~ ^[A-Fa-f0-9]{64}$ ]]; then
             echo "Configure GitHub secret SECRET_KEY as 64 hexadecimal characters (generate with: openssl rand -hex 32)." >&2
             exit 1
@@ -477,15 +646,54 @@ jobs:
           # Compose reads the runtime database URI from the persistent EC2 .env
           # on future restarts as well as from this workflow's environment.
           set_env MONGODB_ATLAS_URL "$MONGODB_ATLAS_URL"
+          set_env AUTH_SERVICE_MONGODB_URL "$AUTH_SERVICE_MONGODB_URL"
+          set_env AUTOMATION_SERVICE_MONGODB_URL "$AUTOMATION_SERVICE_MONGODB_URL"
+          set_env JOURNEY_SERVICE_MONGODB_URL "$JOURNEY_SERVICE_MONGODB_URL"
+          set_env EMAIL_SERVICE_MONGODB_URL "$EMAIL_SERVICE_MONGODB_URL"
+          set_env NOTIFICATION_SERVICE_MONGODB_URL "$NOTIFICATION_SERVICE_MONGODB_URL"
+          set_env TRAINER_SERVICE_MONGODB_URL "$TRAINER_SERVICE_MONGODB_URL"
+          set_env RESUME_EVIDENCE_SERVICE_MONGODB_URL "$RESUME_EVIDENCE_SERVICE_MONGODB_URL"
+          set_env VOICE_ASSISTANT_SERVICE_MONGODB_URL "$VOICE_ASSISTANT_SERVICE_MONGODB_URL"
+          set_env INTERVIEW_SERVICE_MONGODB_URL "$INTERVIEW_SERVICE_MONGODB_URL"
+          set_env TRAVEL_SERVICE_MONGODB_URL "$TRAVEL_SERVICE_MONGODB_URL"
+          set_env CLIENT_REQUIREMENTS_SERVICE_MONGODB_URL "$CLIENT_REQUIREMENTS_SERVICE_MONGODB_URL"
+          set_env CURRICULUM_SERVICE_MONGODB_URL "$CURRICULUM_SERVICE_MONGODB_URL"
+          set_env LAB_COST_SERVICE_MONGODB_URL "$LAB_COST_SERVICE_MONGODB_URL"
+          set_env PURCHASE_ORDER_SERVICE_MONGODB_URL "$PURCHASE_ORDER_SERVICE_MONGODB_URL"
+          set_env INVOICE_SERVICE_MONGODB_URL "$INVOICE_SERVICE_MONGODB_URL"
+          set_env LEARNING_SERVICE_MONGODB_URL "$LEARNING_SERVICE_MONGODB_URL"
+          set_env HUMAN_REVIEW_SERVICE_MONGODB_URL "$HUMAN_REVIEW_SERVICE_MONGODB_URL"
+          set_env CLIENT_BILLING_SERVICE_MONGODB_URL "$CLIENT_BILLING_SERVICE_MONGODB_URL"
+          set_env COST_LEDGER_SERVICE_MONGODB_URL "$COST_LEDGER_SERVICE_MONGODB_URL"
+          set_env AGENT_CONTROL_SERVICE_MONGODB_URL "$AGENT_CONTROL_SERVICE_MONGODB_URL"
+          set_env INTELLIGENCE_SERVICE_MONGODB_URL "$INTELLIGENCE_SERVICE_MONGODB_URL"
+          set_env LINKEDIN_SERVICE_MONGODB_URL "$LINKEDIN_SERVICE_MONGODB_URL"
+          set_env SCHEDULER_SERVICE_MONGODB_URL "$SCHEDULER_SERVICE_MONGODB_URL"
+          set_env WORKFLOW_ORCHESTRATOR_MONGODB_URL "$WORKFLOW_ORCHESTRATOR_MONGODB_URL"
           set_env AUTH_MONGODB_DB_NAME "$AUTH_MONGODB_DB_NAME"
-          set_env CORE_API_MONGODB_DB_NAME "$CORE_API_MONGODB_DB_NAME"
           set_env EMAIL_SERVICE_MONGODB_DB_NAME "$EMAIL_SERVICE_MONGODB_DB_NAME"
           set_env NOTIFICATION_SERVICE_MONGODB_DB_NAME "$NOTIFICATION_SERVICE_MONGODB_DB_NAME"
           set_env TRAINER_SERVICE_MONGODB_DB_NAME "$TRAINER_SERVICE_MONGODB_DB_NAME"
           set_env INTELLIGENCE_SERVICE_MONGODB_DB_NAME "$INTELLIGENCE_SERVICE_MONGODB_DB_NAME"
-          set_env DOCUMENT_SERVICE_MONGODB_DB_NAME "$DOCUMENT_SERVICE_MONGODB_DB_NAME"
           set_env SCHEDULER_SERVICE_MONGODB_DB_NAME "$SCHEDULER_SERVICE_MONGODB_DB_NAME"
-          set_env MEET_BOT_SERVICE_MONGODB_DB_NAME "$MEET_BOT_SERVICE_MONGODB_DB_NAME"
+          set_env AUTOMATION_SERVICE_MONGODB_DB_NAME "$AUTOMATION_SERVICE_MONGODB_DB_NAME"
+          set_env JOURNEY_SERVICE_MONGODB_DB_NAME "$JOURNEY_SERVICE_MONGODB_DB_NAME"
+          set_env RESUME_EVIDENCE_SERVICE_MONGODB_DB_NAME "$RESUME_EVIDENCE_SERVICE_MONGODB_DB_NAME"
+          set_env VOICE_ASSISTANT_SERVICE_MONGODB_DB_NAME "$VOICE_ASSISTANT_SERVICE_MONGODB_DB_NAME"
+          set_env INTERVIEW_SERVICE_MONGODB_DB_NAME "$INTERVIEW_SERVICE_MONGODB_DB_NAME"
+          set_env TRAVEL_SERVICE_MONGODB_DB_NAME "$TRAVEL_SERVICE_MONGODB_DB_NAME"
+          set_env CLIENT_REQUIREMENTS_SERVICE_MONGODB_DB_NAME "$CLIENT_REQUIREMENTS_SERVICE_MONGODB_DB_NAME"
+          set_env CURRICULUM_SERVICE_MONGODB_DB_NAME "$CURRICULUM_SERVICE_MONGODB_DB_NAME"
+          set_env LAB_COST_SERVICE_MONGODB_DB_NAME "$LAB_COST_SERVICE_MONGODB_DB_NAME"
+          set_env PURCHASE_ORDER_SERVICE_MONGODB_DB_NAME "$PURCHASE_ORDER_SERVICE_MONGODB_DB_NAME"
+          set_env INVOICE_SERVICE_MONGODB_DB_NAME "$INVOICE_SERVICE_MONGODB_DB_NAME"
+          set_env LEARNING_SERVICE_MONGODB_DB_NAME "$LEARNING_SERVICE_MONGODB_DB_NAME"
+          set_env HUMAN_REVIEW_SERVICE_MONGODB_DB_NAME "$HUMAN_REVIEW_SERVICE_MONGODB_DB_NAME"
+          set_env LINKEDIN_SERVICE_MONGODB_DB_NAME "$LINKEDIN_SERVICE_MONGODB_DB_NAME"
+          set_env WORKFLOW_ORCHESTRATOR_MONGODB_DB_NAME "$WORKFLOW_ORCHESTRATOR_MONGODB_DB_NAME"
+          set_env CLIENT_BILLING_SERVICE_MONGODB_DB_NAME "$CLIENT_BILLING_SERVICE_MONGODB_DB_NAME"
+          set_env COST_LEDGER_SERVICE_MONGODB_DB_NAME "$COST_LEDGER_SERVICE_MONGODB_DB_NAME"
+          set_env AGENT_CONTROL_SERVICE_MONGODB_DB_NAME "$AGENT_CONTROL_SERVICE_MONGODB_DB_NAME"
           set_env GEMINI_API_KEY "$GEMINI_API_KEY"
           set_env OLLAMA_URL "$OLLAMA_URL"
           set_env OLLAMA_MODEL "$OLLAMA_MODEL"
@@ -697,6 +905,14 @@ jobs:
           # Pull frontend with retry
           pull_with_retry -f docker-compose.yml -f docker-compose.registry.yml -- frontend
 
+      # Start the frontend before the gateway so the site is available as soon
+      # as Nginx starts accepting traffic. Nginx also refreshes this DNS target
+      # at request time when the frontend container is later recreated.
+      - name: Start Frontend
+        working-directory: ${{ github.workspace }}
+        run: |
+          docker compose -f docker-compose.yml -f docker-compose.registry.yml up -d --no-build --pull never --wait --wait-timeout 120 frontend
+
       - name: Start Backend
         working-directory: ${{ github.workspace }}
         run: |
@@ -787,11 +1003,6 @@ jobs:
           print(json.dumps({"model": model, "status": "ready"}))
           PY
           done
-
-      - name: Start Frontend
-        working-directory: ${{ github.workspace }}
-        run: |
-          docker compose -f docker-compose.yml -f docker-compose.registry.yml up -d --no-build --pull never --wait --wait-timeout 120 frontend
 
       - name: Verify LinkedIn Bot Deployment
         working-directory: ${{ github.workspace }}

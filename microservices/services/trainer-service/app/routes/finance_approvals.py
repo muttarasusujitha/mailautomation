@@ -1,5 +1,6 @@
 """Separate finance approval queue for client PO and invoice requests."""
 import base64
+import hmac
 import logging
 import re
 import uuid
@@ -7,13 +8,22 @@ from datetime import datetime
 from typing import Any, Dict, Optional
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException
 from fastapi.responses import Response
 from fastapi.encoders import jsonable_encoder
 from motor.motor_asyncio import AsyncIOMotorDatabase
 from pydantic import BaseModel
 
 from app.config import get_settings
+from app.clients.auth import get_admin_settings_section
+from app.clients.workflow_context import get_generation_mode, get_requirement, find_requirement_by_client_email, update_requirement_finance_status
+from app.clients.travel import claim_booking_task, get_booking_task, list_booking_tasks, update_booking_task
+from app.clients.email import get_client_message
+from app.clients.notification import (
+    add_offline_booking_requested_item,
+    get_offline_coordination_task,
+    update_offline_coordination_task,
+)
 from app.clients.finance import (
     create_lab_invoice,
     get_invoice,
@@ -38,11 +48,121 @@ from app.travel_supplier import (
 )
 from shared.commercial_policy import commercial_breakdown
 from shared.database.service import get_db
-from shared.generation_mode import application_ai_enabled
 
 router = APIRouter()
 settings = get_settings()
 logger = logging.getLogger(__name__)
+
+
+def _restore_approval_timestamps(document: dict) -> dict:
+    restored = dict(document)
+    for field in ("created_at", "updated_at", "reviewed_at"):
+        value = restored.get(field)
+        if isinstance(value, str):
+            try:
+                restored[field] = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            except ValueError:
+                pass
+    return restored
+
+
+def _require_internal_token(token: str | None) -> None:
+    expected = settings.INTERNAL_SERVICE_TOKEN
+    if not expected or not token or not hmac.compare_digest(expected, token):
+        raise HTTPException(401, "Valid internal service token required")
+
+
+@router.post("/internal/approvals/ensure-trainer-po")
+async def internal_ensure_trainer_po_approval(
+    payload: dict,
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    """Create a trainer PO approval once without overwriting a human decision."""
+    _require_internal_token(x_internal_service_token)
+    finance_id = str(payload.get("finance_id") or "").strip()
+    if not finance_id.startswith("trainer-po:"):
+        raise HTTPException(422, "A trainer PO finance ID is required")
+    document = payload.get("document")
+    if not isinstance(document, dict) or str(document.get("finance_id") or "") != finance_id:
+        raise HTTPException(422, "A matching approval document is required")
+    document = _restore_approval_timestamps(document)
+    await db["finance_approvals"].update_one(
+        {"finance_id": finance_id}, {"$setOnInsert": document}, upsert=True,
+    )
+    row = await db["finance_approvals"].find_one(
+        {"finance_id": finance_id}, {"_id": 0, "finance_id": 1, "status": 1},
+    ) or {}
+    return {"approval": row}
+
+
+@router.get("/internal/approvals/by-source-email/{source_email_id}")
+async def internal_approval_by_source_email(
+    source_email_id: str,
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    _require_internal_token(x_internal_service_token)
+    row = await db["finance_approvals"].find_one(
+        {"source_email_id": source_email_id},
+        {"_id": 0, "finance_id": 1, "status": 1, "invoice_id": 1},
+    )
+    return {"approval": row or {}}
+
+
+@router.put("/internal/approvals/from-email")
+async def internal_upsert_email_finance_approval(
+    payload: dict,
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    _require_internal_token(x_internal_service_token)
+    fields = payload.get("fields") if isinstance(payload, dict) else None
+    if not isinstance(fields, dict):
+        raise HTTPException(422, "Approval fields are required")
+    allowed = {
+        "finance_id", "source_email_id", "client_email", "client_name", "requirement_id", "trainer_id",
+        "subject", "request_type", "status", "notification_title", "notification_message", "attachment_names",
+        "purchase_order_extraction", "extracted_po_fields", "po_extraction_status", "commercial_breakdown",
+        "commercial_split_required", "commercial_split_error", "updated_at",
+    }
+    if set(fields) - allowed or not fields.get("finance_id") or not fields.get("source_email_id"):
+        raise HTTPException(422, "Invalid email finance approval fields")
+    fields = _restore_approval_timestamps(fields)
+    await db["finance_approvals"].update_one(
+        {"source_email_id": fields["source_email_id"]},
+        {"$set": fields, "$setOnInsert": {"created_at": fields.get("updated_at")}},
+        upsert=True,
+    )
+    row = await db["finance_approvals"].find_one(
+        {"source_email_id": fields["source_email_id"]},
+        {"_id": 0, "finance_id": 1, "source_email_id": 1, "status": 1, "invoice_id": 1},
+    ) or {}
+    return {"approval": row}
+
+
+@router.patch("/internal/approvals/{finance_id}")
+async def internal_patch_finance_approval(
+    finance_id: str,
+    payload: dict,
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    _require_internal_token(x_internal_service_token)
+    fields = payload.get("fields") if isinstance(payload, dict) else None
+    allowed = {
+        "status", "automation_status", "auto_processing_eligible", "auto_processing_blockers",
+        "auto_processing_error", "automation_error", "error", "po_id", "invoice_id", "invoice_status",
+        "email_id", "sent_to", "updated_at", "reviewed_at",
+    }
+    if not isinstance(fields, dict) or not fields or set(fields) - allowed:
+        raise HTTPException(422, "Invalid finance approval update fields")
+    fields = _restore_approval_timestamps(fields)
+    query: dict = {"finance_id": finance_id}
+    if payload.get("unless_invoice_sent"):
+        query["status"] = {"$ne": "invoice_sent"}
+    result = await db["finance_approvals"].update_one(query, {"$set": fields})
+    return {"matched": bool(result.matched_count), "modified": bool(result.modified_count)}
 
 
 class FinanceApproveRequest(BaseModel):
@@ -102,36 +222,24 @@ async def _mark_batch_confirmed_and_pipeline_complete(db, approval: Dict[str, An
     """A received PO that produced an invoice closes the confirmed batch."""
     requirement_id = _clean(approval.get("requirement_id"))
     trainer_id = _clean(approval.get("trainer_id"))
-    try:
-        requirements = db["requirements"]
-        shortlists = db["shortlists"]
-    except Exception:
-        logger.warning("Pipeline completion skipped; requirement collections are unavailable")
-        return
+    shortlists = db["shortlists"]
     if not requirement_id:
         client_email = _clean(approval.get("client_email"))
         if client_email:
-            requirement = await requirements.find_one(
-                {"client_email": {"$regex": f"^{re.escape(client_email)}$", "$options": "i"}},
-                {"_id": 0, "requirement_id": 1, "selected_trainer_id": 1},
-            )
+            requirement = await find_requirement_by_client_email(client_email)
             if requirement:
                 requirement_id = _clean(requirement.get("requirement_id"))
                 trainer_id = trainer_id or _clean(requirement.get("selected_trainer_id"))
     if not requirement_id:
         return
     now = datetime.utcnow()
-    await requirements.update_one(
-        {"requirement_id": requirement_id},
-        {"$set": {
+    await update_requirement_finance_status(requirement_id, {
             "batch_confirmed": True,
             "client_po_received": True,
             "invoice_sent": True,
             "status": "completed",
             "pipeline_status": "completed",
-            "updated_at": now,
-        }},
-    )
+    })
     summary = {
         "pipeline_summary.status": "completed",
         "pipeline_summary.current_stage": "training_confirmed",
@@ -167,9 +275,9 @@ async def _mark_batch_confirmed_and_pipeline_complete(db, approval: Dict[str, An
 @router.get("/approvals")
 async def list_finance_approvals(db: AsyncIOMotorDatabase = Depends(get_db)):
     rows = await db["finance_approvals"].find({}, {"_id": 0}).sort("created_at", -1).to_list(200)
-    travel_booking_tasks = await db["travel_booking_tasks"].find(
-        {"status": {"$in": ["awaiting_finance_approval", "ready_to_book", "booked_pending_cost_review"]}}, {"_id": 0},
-    ).sort("created_at", -1).to_list(100)
+    travel_booking_tasks = await list_booking_tasks(
+        statuses=["awaiting_finance_approval", "ready_to_book", "booked_pending_cost_review"], limit=100,
+    )
     for task in travel_booking_tasks:
         rows.append({
             **task,
@@ -182,13 +290,10 @@ async def list_finance_approvals(db: AsyncIOMotorDatabase = Depends(get_db)):
 
 @router.get("/travel-bookings")
 async def list_travel_bookings(db: AsyncIOMotorDatabase = Depends(get_db)):
-    tasks = await db["travel_booking_tasks"].find({}, {"_id": 0}).sort("created_at", -1).to_list(200)
+    tasks = await list_booking_tasks(limit=200)
     bookings = []
     for task in tasks:
-        requirement = await db["requirements"].find_one(
-            {"requirement_id": task.get("requirement_id")},
-            {"_id": 0, "client_name": 1, "client_company": 1, "client_email": 1},
-        ) or {}
+        requirement = await get_requirement(_clean(task.get("requirement_id")))
         bookings.append({
             **task,
             "client_name": _clean(requirement.get("client_name") or requirement.get("client_company")),
@@ -203,9 +308,7 @@ async def live_flight_quotes(
     payload: LiveFlightQuoteRequest,
     db: AsyncIOMotorDatabase = Depends(get_db),
 ):
-    task = await db["travel_booking_tasks"].find_one(
-        {"booking_task_id": booking_task_id}, {"_id": 0},
-    )
+    task = await get_booking_task(booking_task_id)
     if not task:
         raise HTTPException(404, "Travel booking task not found")
     if not task.get("ticket_required"):
@@ -217,9 +320,7 @@ async def live_flight_quotes(
         return_date=payload.return_date.strip(),
     )
     quotes = [{key: value for key, value in quote.items() if key != "raw_offer"} for quote in raw_quotes]
-    await db["travel_booking_tasks"].update_one(
-        {"booking_task_id": booking_task_id},
-        {"$set": {
+    await update_booking_task(booking_task_id, {
             "live_flight_search": {
                 "origin_iata": payload.origin_iata.strip().upper(),
                 "destination_iata": payload.destination_iata.strip().upper(),
@@ -229,8 +330,7 @@ async def live_flight_quotes(
             },
             "live_supplier_raw_offers": [quote.get("raw_offer") for quote in raw_quotes if quote.get("raw_offer")],
             "updated_at": datetime.utcnow(),
-        }},
-    )
+        })
     return {"success": True, "booking_task_id": booking_task_id, "quotes": quotes}
 
 
@@ -255,9 +355,7 @@ async def sandbox_flight_quotes(
     except TravelSupplierError as exc:
         raise HTTPException(502, str(exc)) from exc
     quotes = [{key: value for key, value in quote.items() if key != "raw_offer"} for quote in raw_quotes]
-    await db["travel_booking_tasks"].update_one(
-        {"booking_task_id": booking_task_id},
-        {"$set": {
+    await update_booking_task(booking_task_id, {
             "live_flight_search": {
                 "supplier": "amadeus_sandbox",
                 "origin_iata": payload.origin_iata.strip().upper(),
@@ -269,8 +367,7 @@ async def sandbox_flight_quotes(
             },
             "live_supplier_raw_offers": [quote.get("raw_offer") for quote in raw_quotes if quote.get("raw_offer")],
             "updated_at": datetime.utcnow(),
-        }},
-    )
+        })
     return {"success": True, "booking_task_id": booking_task_id, "quotes": quotes, "sandbox": True}
 
 
@@ -296,9 +393,7 @@ def _sandbox_guest(index: int = 1) -> Dict[str, str]:
 
 
 async def _authorized_sandbox_task(db, booking_task_id: str, category: str) -> Dict[str, Any]:
-    task = await db["travel_booking_tasks"].find_one(
-        {"booking_task_id": booking_task_id}, {"_id": 0},
-    )
+    task = await get_booking_task(booking_task_id)
     if not task:
         raise HTTPException(404, "Travel booking task not found")
     if (
@@ -341,9 +436,7 @@ async def sandbox_hotel_quotes(
     except TravelSupplierError as exc:
         raise HTTPException(502, str(exc)) from exc
     quotes = [{key: value for key, value in quote.items() if key != "raw_offer"} for quote in raw_quotes]
-    await db["travel_booking_tasks"].update_one(
-        {"booking_task_id": booking_task_id},
-        {"$set": {
+    await update_booking_task(booking_task_id, {
             "sandbox_hotel_search": {
                 "city_code": payload.city_code.strip().upper(),
                 "check_in_date": payload.check_in_date,
@@ -354,8 +447,7 @@ async def sandbox_hotel_quotes(
             },
             "sandbox_hotel_raw_offers": [quote["raw_offer"] for quote in raw_quotes],
             "updated_at": datetime.utcnow(),
-        }},
-    )
+        })
     return {"success": True, "booking_task_id": booking_task_id, "quotes": quotes, "sandbox": True}
 
 
@@ -379,20 +471,7 @@ async def sandbox_book_travel_item(
         raise HTTPException(404, "Selected supplier offer was not found. Refresh the quote before booking.")
 
     booking_path = f"sandbox_bookings.{category}"
-    claimed = await db["travel_booking_tasks"].update_one(
-        {
-            "booking_task_id": booking_task_id,
-            f"{booking_path}.status": {"$nin": ["booking_in_progress", "booked"]},
-        },
-        {"$set": {
-            f"{booking_path}.status": "booking_in_progress",
-            f"{booking_path}.offer_id": payload.offer_id,
-            f"{booking_path}.started_at": datetime.utcnow(),
-            "updated_at": datetime.utcnow(),
-        }},
-    )
-    if not claimed.modified_count:
-        raise HTTPException(409, "A sandbox booking for this item is already in progress or complete.")
+    await claim_booking_task(booking_task_id, category=category, offer_id=payload.offer_id)
 
     try:
         result = (
@@ -406,37 +485,25 @@ async def sandbox_book_travel_item(
         if not result.get("supplier_order_id"):
             raise TravelSupplierError("Amadeus returned no sandbox booking reference.")
     except TravelLiveBookingDisabled as exc:
-        await db["travel_booking_tasks"].update_one(
-            {"booking_task_id": booking_task_id},
-            {"$set": {f"{booking_path}.status": "blocked_live_purchase", f"{booking_path}.error": str(exc), "updated_at": datetime.utcnow()}},
-        )
+        await update_booking_task(booking_task_id, {f"{booking_path}.status": "blocked_live_purchase", f"{booking_path}.error": str(exc)})
         raise HTTPException(403, str(exc)) from exc
     except (TravelSupplierConfigurationError, TravelSupplierError) as exc:
-        await db["travel_booking_tasks"].update_one(
-            {"booking_task_id": booking_task_id},
-            {"$set": {f"{booking_path}.status": "failed", f"{booking_path}.error": str(exc), "updated_at": datetime.utcnow()}},
-        )
+        await update_booking_task(booking_task_id, {f"{booking_path}.status": "failed", f"{booking_path}.error": str(exc)})
         raise HTTPException(502, str(exc)) from exc
 
-    await db["travel_booking_tasks"].update_one(
-        {"booking_task_id": booking_task_id},
-        {"$set": {
+    await update_booking_task(booking_task_id, {
             f"{booking_path}.status": "booked",
             f"{booking_path}.result": result,
             f"{booking_path}.completed_at": datetime.utcnow(),
             "updated_at": datetime.utcnow(),
-        }},
-    )
+        })
     booked_items = {**(task.get("sandbox_bookings") or {}), category: {"status": "booked"}}
     required_items = [
         item for item, required in (("flight", task.get("ticket_required")), ("hotel", task.get("hotel_required")))
         if required
     ]
     all_booked = all((booked_items.get(item) or {}).get("status") == "booked" for item in required_items)
-    await db["travel_booking_tasks"].update_one(
-        {"booking_task_id": booking_task_id},
-        {"$set": {"sandbox_booking_status": "sandbox_booking_complete" if all_booked else "sandbox_booking_partial"}},
-    )
+    await update_booking_task(booking_task_id, {"sandbox_booking_status": "sandbox_booking_complete" if all_booked else "sandbox_booking_partial"})
     return {
         "success": True,
         "booking_task_id": booking_task_id,
@@ -454,9 +521,7 @@ async def get_approval_source_document(finance_id: str, db: AsyncIOMotorDatabase
     )
     if not approval:
         raise HTTPException(404, "Finance approval not found")
-    source = await db["client_emails"].find_one(
-        {"email_id": approval.get("source_email_id")}, {"_id": 0, "attachments": 1},
-    ) or {}
+    source = await get_client_message(str(approval.get("source_email_id") or ""), include_attachments=True) if approval.get("source_email_id") else {}
     for attachment in source.get("attachments") or []:
         filename = str(attachment.get("filename") or "purchase-order.pdf")
         encoded = attachment.get("content_base64") or ""
@@ -491,9 +556,7 @@ async def approve_and_send_trainer_po(finance_id: str, db: AsyncIOMotorDatabase 
     approval = await db["finance_approvals"].find_one({"finance_id": finance_id, "request_type": "trainer_po", "status": {"$in": processable_statuses}}, {"_id": 0})
     if not approval:
         raise HTTPException(404, "Pending trainer PO approval not found")
-    requirement = await db["requirements"].find_one(
-        {"requirement_id": approval.get("requirement_id")}, {"_id": 0},
-    ) or {}
+    requirement = await get_requirement(_clean(approval.get("requirement_id")))
     commercials = commercial_breakdown(requirement)
     if commercials["needs_lab_price"] or commercials["invalid"]:
         raise HTTPException(409, "The training and lab commercial split must be completed before sending the trainer PO")
@@ -543,14 +606,15 @@ async def approve_and_send_trainer_po(finance_id: str, db: AsyncIOMotorDatabase 
         raise HTTPException(502, f"Trainer PO created but could not be sent: {exc}")
     await update_purchase_order(po_id, {"status": "sent", "sent_to": approval.get("trainer_email"), "sent_at": datetime.utcnow()})
     await db["finance_approvals"].update_one({"finance_id": finance_id}, {"$set": {"status": "trainer_po_sent", "po_id": po_id, "total_amount": trainer_amount, "commercial_breakdown": commercials, "reviewed_at": datetime.utcnow(), "updated_at": datetime.utcnow()}})
-    await db["requirements"].update_one({"requirement_id": approval.get("requirement_id")}, {"$set": {"trainer_po_approval_status": "sent", "trainer_po_id": po_id, "updated_at": datetime.utcnow()}})
-    await db["offline_coordination_tasks"].update_one(
-        {"requirement_id": approval.get("requirement_id"), "trainer_id": approval.get("trainer_id")},
-        {"$set": {"status": "pending_completion", "trainer_po_id": po_id, "trainer_po_sent_at": datetime.utcnow(), "updated_at": datetime.utcnow()}},
-    )
-    task = await db["offline_coordination_tasks"].find_one(
-        {"requirement_id": approval.get("requirement_id"), "trainer_id": approval.get("trainer_id")}, {"_id": 0},
-    ) or {}
+    await update_requirement_finance_status(_clean(approval.get("requirement_id")), {
+        "trainer_po_approval_status": "sent", "trainer_po_id": po_id,
+    })
+    requirement_id = _clean(approval.get("requirement_id"))
+    trainer_id = _clean(approval.get("trainer_id"))
+    task = await update_offline_coordination_task(requirement_id, trainer_id, {
+        "status": "pending_completion", "trainer_po_id": po_id,
+        "trainer_po_sent_at": datetime.utcnow(), "updated_at": datetime.utcnow(),
+    })
     if task.get("whatsapp_group_requested"):
         try:
             async with httpx.AsyncClient(timeout=35) as client:
@@ -559,15 +623,14 @@ async def approve_and_send_trainer_po(finance_id: str, db: AsyncIOMotorDatabase 
                 )
             group.raise_for_status()
             group_result = group.json()
-            await db["offline_coordination_tasks"].update_one(
-                {"requirement_id": approval.get("requirement_id"), "trainer_id": approval.get("trainer_id")},
-                {"$set": {"whatsapp_group_creation_result": group_result, "updated_at": datetime.utcnow()}},
-            )
+            await update_offline_coordination_task(requirement_id, trainer_id, {
+                "whatsapp_group_creation_result": group_result, "updated_at": datetime.utcnow(),
+            })
         except Exception as exc:
-            await db["offline_coordination_tasks"].update_one(
-                {"requirement_id": approval.get("requirement_id"), "trainer_id": approval.get("trainer_id")},
-                {"$set": {"whatsapp_group_status": "staff_action_required", "whatsapp_group_error": str(exc)[:500], "updated_at": datetime.utcnow()}},
-            )
+            await update_offline_coordination_task(requirement_id, trainer_id, {
+                "whatsapp_group_status": "staff_action_required", "whatsapp_group_error": str(exc)[:500],
+                "updated_at": datetime.utcnow(),
+            })
     if task:
         await dispatch_offline_bookings(approval["requirement_id"], db)
     return {"success": True, "status": "trainer_po_sent", "po_id": po_id, "sent_to": approval.get("trainer_email")}
@@ -575,10 +638,9 @@ async def approve_and_send_trainer_po(finance_id: str, db: AsyncIOMotorDatabase 
 
 @router.post("/offline-coordination/{requirement_id}/booking-request")
 async def dispatch_offline_bookings(requirement_id: str, db=Depends(get_db)):
-    requirement = await db["requirements"].find_one({"requirement_id": requirement_id}, {"_id": 0}) or {}
+    requirement = await get_requirement(requirement_id)
     trainer_id = requirement.get("selected_trainer_id")
-    task_key = {"requirement_id": requirement_id, "trainer_id": trainer_id}
-    task = await db["offline_coordination_tasks"].find_one(task_key, {"_id": 0}) or {}
+    task = await get_offline_coordination_task(requirement_id, trainer_id)
     if not task or requirement.get("trainer_po_approval_status") != "sent":
         return {"status": "awaiting_trainer_po"}
     logistics = requirement.get("offline_logistics") or {}
@@ -589,8 +651,8 @@ async def dispatch_offline_bookings(requirement_id: str, db=Depends(get_db)):
     categories = [key for key in requested_categories if key == "food"]
     if not requested_categories:
         return {"status": "no_clahan_bookings"}
-    admin = await db["admin_settings"].find_one({"settings_id": "default"}, {"offlineOperations": 1}) or {}
-    agent_email = str((admin.get("offlineOperations") or {}).get("travelAgentEmail") or "").strip()
+    offline_operations = await get_admin_settings_section("offlineOperations")
+    agent_email = str(offline_operations.get("travelAgentEmail") or "").strip()
     update = {
         "logistics_owners": owners,
         "blocked_live_booking_categories": blocked_live_categories,
@@ -625,13 +687,13 @@ async def dispatch_offline_bookings(requirement_id: str, db=Depends(get_db)):
                 response.raise_for_status()
                 if response.json().get("success") is not True:
                     raise ValueError("Travel agent email delivery is not confirmed")
-                await db["offline_coordination_tasks"].update_one(task_key, {"$addToSet": {"booking_requested_items": category}})
+                task = await add_offline_booking_requested_item(requirement_id, trainer_id, category)
         update.update(booking_request_status="sent", travel_agent_email=agent_email, booking_request_error="")
     except (ValueError, httpx.HTTPError) as exc:
         update.update(booking_request_status="failed", booking_request_error=str(exc)[:500])
     if not categories:
         update.update(booking_request_status="sandbox_only", booking_request_error="Live travel/accommodation dispatch is blocked; use the authorized Amadeus sandbox booking flow.")
-    await db["offline_coordination_tasks"].update_one(task_key, {"$set": update})
+    await update_offline_coordination_task(requirement_id, trainer_id, update)
     return {
         "status": update["booking_request_status"],
         "blocked_live_categories": blocked_live_categories,
@@ -648,7 +710,7 @@ async def _send_lab_invoice_for_po(db, finance_id: str, approval: Dict[str, Any]
     requirement_id = _clean(approval.get("requirement_id"))
     commercials = approval.get("commercial_breakdown") or {}
     if not commercials and requirement_id:
-        requirement = await db["requirements"].find_one({"requirement_id": requirement_id}, {"_id": 0}) or {}
+        requirement = await get_requirement(requirement_id)
         commercials = commercial_breakdown(requirement) if requirement else {}
     lab_amount = float(commercials.get("lab_client_amount") or 0)
     if lab_amount <= 0:
@@ -684,9 +746,9 @@ async def _send_lab_invoice_for_po(db, finance_id: str, approval: Dict[str, Any]
             result = {"lab_invoice_status": "failed", "lab_invoice_id": lab_invoice_id, "lab_invoice_error": str(detail)[:500]}
     await db["finance_approvals"].update_one({"finance_id": finance_id}, {"$set": {**result, "updated_at": datetime.utcnow()}})
     if requirement_id:
-        await db["requirements"].update_one({"requirement_id": requirement_id}, {"$set": {
+        await update_requirement_finance_status(requirement_id, {
             "lab_invoice_status": result["lab_invoice_status"], "lab_invoice_id": result.get("lab_invoice_id", ""), "updated_at": datetime.utcnow(),
-        }})
+        })
     return result
 
 
@@ -807,7 +869,7 @@ async def approve_and_send_invoice(finance_id: str, payload: FinanceApproveReque
                 "mail_type": "finance_invoice",
                 "idempotency_key": f"finance-invoice:{invoice_id}:{payload.client_email.strip().lower()}",
                 "attachments": [{"filename": f"{invoice_id}.pdf", "content_base64": base64.b64encode(pdf.content).decode(), "subtype": "pdf"}],
-                "ai_generate": await application_ai_enabled(db),
+                "ai_generate": await get_generation_mode() == "ai",
                 "ai_context": {
                     "workflow": "invoice",
                     "requirement_id": linked_requirement_id,

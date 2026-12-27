@@ -10,15 +10,13 @@ from datetime import datetime, timedelta
 from typing import Optional
 
 import httpx
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import Response
+from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, Field
-from pymongo.errors import DuplicateKeyError
-from shared.database.service import get_db
 from shared.trainer_certifications import extract_certification_requirements
 from app.config import get_settings
 from app.clients.auth import get_user as get_auth_user, patch_user as patch_auth_user
-from app.routes.requirements import _build_shortlist_for_requirement, _normalise_requirement_payload
 from shared.client_communication import client_communication_signal
 
 router = APIRouter()
@@ -29,7 +27,59 @@ SUBSCRIPTION_CURRENCY = 'INR'
 SUBSCRIPTION_DAYS = 365
 
 
-async def _client(user_id: str, db):
+async def _requirement_service_request(method: str, path: str, *, json: dict | None = None):
+    settings = get_settings()
+    if not settings.INTERNAL_SERVICE_TOKEN:
+        raise HTTPException(503, "Client requirements service authentication is not configured")
+    try:
+        async with httpx.AsyncClient(timeout=45) as client:
+            response = await client.request(
+                method,
+                f"{settings.CLIENT_REQUIREMENTS_SERVICE_URL.rstrip('/')}{path}",
+                headers={"X-Internal-Service-Token": settings.INTERNAL_SERVICE_TOKEN},
+                json=jsonable_encoder(json) if json is not None else None,
+            )
+            response.raise_for_status()
+            return response.json()
+    except httpx.HTTPStatusError as exc:
+        detail = "Client requirements service rejected the request"
+        try:
+            detail = str(exc.response.json().get("detail") or detail)
+        except Exception:
+            pass
+        raise HTTPException(exc.response.status_code, detail) from exc
+    except httpx.HTTPError as exc:
+        logger.exception("Client requirements service call failed")
+        raise HTTPException(502, "Client requirements service is unavailable") from exc
+
+
+async def _billing_service_request(method: str, path: str, *, json: dict):
+    settings = get_settings()
+    if not settings.INTERNAL_SERVICE_TOKEN:
+        raise HTTPException(503, "Client billing service authentication is not configured")
+    try:
+        async with httpx.AsyncClient(timeout=30) as client:
+            response = await client.request(
+                method,
+                f"{settings.CLIENT_BILLING_SERVICE_URL.rstrip('/')}{path}",
+                headers={"X-Internal-Service-Token": settings.INTERNAL_SERVICE_TOKEN},
+                json=jsonable_encoder(json),
+            )
+            response.raise_for_status()
+            return response.json()
+    except httpx.HTTPStatusError as exc:
+        detail = "Client billing service rejected the request"
+        try:
+            detail = str(exc.response.json().get("detail") or detail)
+        except Exception:
+            pass
+        raise HTTPException(exc.response.status_code, detail) from exc
+    except httpx.HTTPError as exc:
+        logger.exception("Client billing service call failed")
+        raise HTTPException(502, "Client billing service is unavailable") from exc
+
+
+async def _client(user_id: str):
     if not user_id:
         raise HTTPException(401, 'Sign in required')
     user = await get_auth_user(user_id)
@@ -219,8 +269,8 @@ def parse_client_request_text(text):
 
 
 @router.get('/profile')
-async def client_profile(x_authenticated_user_id: str = Header(default=''), db=Depends(get_db)):
-    user = await _client(x_authenticated_user_id, db)
+async def client_profile(x_authenticated_user_id: str = Header(default='')):
+    user = await _client(x_authenticated_user_id)
     return {'profile': {
         'name': user.get('name', ''), 'email': user.get('email', ''),
         'company': user.get('company', ''), 'phone': user.get('phone', ''),
@@ -230,22 +280,23 @@ async def client_profile(x_authenticated_user_id: str = Header(default=''), db=D
 
 @router.patch('/profile')
 async def update_client_profile(payload: ClientProfileUpdate,
-                                x_authenticated_user_id: str = Header(default=''), db=Depends(get_db)):
-    user = await _client(x_authenticated_user_id, db)
+                                x_authenticated_user_id: str = Header(default='')):
+    user = await _client(x_authenticated_user_id)
     values = {'name': payload.name.strip(), 'company': payload.company.strip(), 'phone': payload.phone.strip()}
     if any(not value for value in values.values()):
         raise HTTPException(400, 'Name, company, and contact phone are required')
     await patch_auth_user(user['user_id'], **{'set': {**values, 'updated_at': datetime.utcnow()}})
-    await db['requirements'].update_many({'client_portal_user_id': user['user_id']}, {'$set': {
-        'client_name': values['name'], 'client_company': values['company'], 'client_phone': values['phone'],
-    }})
+    await _requirement_service_request(
+        'PATCH', f"/api/v1/requirements/internal/client-portal/{user['user_id']}/profile",
+        json={'client_name': values['name'], 'client_company': values['company'], 'client_phone': values['phone']},
+    )
     return {'success': True, 'profile': {**values, 'email': user.get('email', ''),
                                         'email_verified': user.get('client_email_verified') is True}}
 
 
 @router.post('/email-verification/send')
-async def send_client_email_code(x_authenticated_user_id: str = Header(default=''), db=Depends(get_db)):
-    user = await _client(x_authenticated_user_id, db)
+async def send_client_email_code(x_authenticated_user_id: str = Header(default='')):
+    user = await _client(x_authenticated_user_id)
     if user.get('client_email_verified') is True:
         return {'success': True, 'verified': True}
     now = datetime.utcnow()
@@ -280,8 +331,8 @@ async def send_client_email_code(x_authenticated_user_id: str = Header(default='
 
 @router.post('/email-verification/verify')
 async def verify_client_email_code(payload: ClientEmailCode,
-                                   x_authenticated_user_id: str = Header(default=''), db=Depends(get_db)):
-    user = await _client(x_authenticated_user_id, db)
+                                   x_authenticated_user_id: str = Header(default='')):
+    user = await _client(x_authenticated_user_id)
     now = datetime.utcnow()
     expected = hashlib.sha256((user['user_id'] + ':' + payload.code).encode()).hexdigest()
     record = user
@@ -301,8 +352,8 @@ async def verify_client_email_code(payload: ClientEmailCode,
 
 
 @router.get('/subscription')
-async def subscription_status(x_authenticated_user_id: str = Header(default=''), db=Depends(get_db)):
-    user = await _client(x_authenticated_user_id, db)
+async def subscription_status(x_authenticated_user_id: str = Header(default='')):
+    user = await _client(x_authenticated_user_id)
     expiry = user.get('client_subscription_expires_at')
     return {
         'active': _subscription_is_active(user),
@@ -311,22 +362,22 @@ async def subscription_status(x_authenticated_user_id: str = Header(default=''),
         'amount': 999, 'currency': SUBSCRIPTION_CURRENCY,
         # Browser checkout is verified with the signed Razorpay callback and a
         # server-side captured-payment lookup; webhooks are optional fallback.
-        'checkout_enabled': bool(get_settings().RAZORPAY_KEY_ID and get_settings().RAZORPAY_KEY_SECRET),
+        'checkout_enabled': bool(get_settings().RAZORPAY_KEY_ID),
         'requests_unlimited': _subscription_is_active(user),
     }
 
 
 @router.post('/parse-request')
-async def parse_request(payload: ClientRequestText, x_authenticated_user_id: str = Header(default=''), db=Depends(get_db)):
-    await _client(x_authenticated_user_id, db)
+async def parse_request(payload: ClientRequestText, x_authenticated_user_id: str = Header(default='')):
+    await _client(x_authenticated_user_id)
     parsed = parse_client_request_text(payload.text)
     missing = [field for field in ('domain', 'duration_days', 'timeline_start') if not parsed.get(field)]
     return {'success': True, 'parsed': parsed, 'missing_fields': missing}
 
 
 @router.post('/requests', status_code=201)
-async def create_client_request(payload: ClientRequest, x_authenticated_user_id: str = Header(default=''), db=Depends(get_db)):
-    user = await _client(x_authenticated_user_id, db)
+async def create_client_request(payload: ClientRequest, x_authenticated_user_id: str = Header(default='')):
+    user = await _client(x_authenticated_user_id)
     if user.get('client_email_verified') is not True:
         raise HTTPException(403, 'Verify your account email before submitting a client request.')
     if not _subscription_is_active(user):
@@ -335,10 +386,9 @@ async def create_client_request(payload: ClientRequest, x_authenticated_user_id:
     if not domain:
         raise HTTPException(422, 'Add the training domain before submitting this request.')
     skills = payload.required_skills or [domain]
-    now = datetime.utcnow()
     req_id = f"REQ-{uuid.uuid4().hex[:8].upper()}"
     timeline_end = payload.timeline_end
-    data = _normalise_requirement_payload({
+    data = {
         'requirement_id': req_id,
         'title': f'{domain} Trainer', 'technology_needed': domain, 'domain': domain,
         'required_skills': skills, 'preferred_skills': [],
@@ -366,38 +416,43 @@ async def create_client_request(payload: ClientRequest, x_authenticated_user_id:
         'priority': 'medium', 'status': 'active', 'send_emails': False,
         'client_subscription_paid': True, 'client_subscription_expires_at': user['client_subscription_expires_at'],
         'metadata': {'source': 'client_portal', 'client_user_id': user['user_id']},
-    })
+    }
     data.update({'requirement_id': req_id, 'client_portal_user_id': user['user_id'],
-                 'client_portal_source': True, 'client_subscription_paid': True,
-                 'created_at': now, 'updated_at': now})
-    await db['requirements'].insert_one(data)
-    shortlist = await _build_shortlist_for_requirement(db, data)
-    return {'success': True, 'requirement_id': req_id,
-            'matched_count': shortlist.get('total_matched', len(shortlist.get('top_trainers') or [])),
+                 'client_portal_source': True, 'client_subscription_paid': True})
+    created = await _requirement_service_request(
+        'POST', f"/api/v1/requirements/internal/client-portal/{user['user_id']}/requests", json=data,
+    )
+    return {'success': True, 'requirement_id': created.get('requirement_id', req_id),
+            'matched_count': created.get('total_matched', len(created.get('top_trainers_list') or [])),
             'status': 'received'}
 
 
 @router.get('/requests')
-async def list_client_requests(x_authenticated_user_id: str = Header(default=''), db=Depends(get_db)):
-    user = await _client(x_authenticated_user_id, db)
-    cursor = db['requirements'].find({'client_portal_user_id': user['user_id']}, {
-        '_id': 0, 'requirement_id': 1, 'title': 1, 'domain': 1, 'technology_needed': 1,
-        'duration_days': 1, 'timeline_start': 1, 'delivery_mode': 1, 'created_at': 1,
-        'client_selection_status': 1, 'client_portal_stage': 1, 'client_portal_stage_note': 1,
-        'client_portal_stage_updated_at': 1,
-    }).sort('created_at', -1).limit(500)
-    items = [item async for item in cursor]
+async def list_client_requests(x_authenticated_user_id: str = Header(default='')):
+    user = await _client(x_authenticated_user_id)
+    result = await _requirement_service_request(
+        'GET', f"/api/v1/requirements/internal/client-portal/{user['user_id']}/requests?limit=500",
+    )
+    items = result.get('items') or []
     if not items:
         return {'items': []}
 
     requirement_ids = [item['requirement_id'] for item in items if item.get('requirement_id')]
-    shortlist_cursor = db['shortlists'].find({'requirement_id': {'$in': requirement_ids}}, {
-        '_id': 0, 'requirement_id': 1, 'total_matched': 1,
-        'pipeline_summary.status': 1, 'selection_status': 1,
-    })
-    shortlist_by_requirement = {
-        row['requirement_id']: row async for row in shortlist_cursor if row.get('requirement_id')
-    }
+    settings = get_settings()
+    shortlist_by_requirement = {}
+    if requirement_ids and settings.INTERNAL_SERVICE_TOKEN:
+        try:
+            async with httpx.AsyncClient(timeout=20) as client:
+                for offset in range(0, len(requirement_ids), 200):
+                    response = await client.post(
+                        f"{settings.TRAINER_SERVICE_URL.rstrip('/')}/api/v1/shortlists/internal/by-requirements",
+                        headers={'X-Internal-Service-Token': settings.INTERNAL_SERVICE_TOKEN},
+                        json={'requirement_ids': requirement_ids[offset:offset + 200]},
+                    )
+                    response.raise_for_status()
+                    shortlist_by_requirement.update(response.json().get('shortlists') or {})
+        except httpx.HTTPError as exc:
+            raise HTTPException(502, 'Trainer matching data is unavailable') from exc
     for item in items:
         shortlist = shortlist_by_requirement.get(item.get('requirement_id'), {})
         matching_complete = shortlist.get('pipeline_summary', {}).get('status') == 'completed'
@@ -427,25 +482,25 @@ async def list_client_requests(x_authenticated_user_id: str = Header(default='')
 
 
 @router.get('/learning')
-async def client_learning_records(x_authenticated_user_id: str = Header(default=''), db=Depends(get_db)):
+async def client_learning_records(x_authenticated_user_id: str = Header(default='')):
     """Return this client's read-only course gradebook and shared course files."""
-    user = await _client(x_authenticated_user_id, db)
+    user = await _client(x_authenticated_user_id)
     return await _learning_service_request(
         f"/api/v1/trainers/internal/client-portal/{user['user_id']}",
     )
 
 
 @router.get('/learning/submissions/{submission_id}/file')
-async def client_download_assessment(submission_id: str, x_authenticated_user_id: str = Header(default=''), db=Depends(get_db)):
-    user = await _client(x_authenticated_user_id, db)
+async def client_download_assessment(submission_id: str, x_authenticated_user_id: str = Header(default='')):
+    user = await _client(x_authenticated_user_id)
     return await _learning_service_file(
         f"/api/v1/trainers/internal/client-portal/{user['user_id']}/submissions/{submission_id}/file",
     )
 
 
 @router.get('/learning/documents/{document_id}/file')
-async def client_download_learning_document(document_id: str, x_authenticated_user_id: str = Header(default=''), db=Depends(get_db)):
-    user = await _client(x_authenticated_user_id, db)
+async def client_download_learning_document(document_id: str, x_authenticated_user_id: str = Header(default='')):
+    user = await _client(x_authenticated_user_id)
     return await _learning_service_file(
         f"/api/v1/trainers/internal/client-portal/{user['user_id']}/documents/{document_id}/file",
     )
@@ -453,7 +508,7 @@ async def client_download_learning_document(document_id: str, x_authenticated_us
 
 @router.patch('/requests/{requirement_id}/stage')
 async def update_client_request_stage(requirement_id: str, payload: ClientRequestStage,
-                                     x_authenticated_user_id: str = Header(default=''), db=Depends(get_db)):
+                                     x_authenticated_user_id: str = Header(default='')):
     user = await get_auth_user(x_authenticated_user_id)
     if user and user.get('status') != 'active':
         user = None
@@ -463,14 +518,11 @@ async def update_client_request_stage(requirement_id: str, payload: ClientReques
     allowed = {'received', 'matching', 'team_review', 'client_review', 'confirmed', 'closed'}
     if stage not in allowed:
         raise HTTPException(400, 'Choose a valid client tracking stage')
+    request = await _requirement_service_request(
+        'PATCH', f"/api/v1/requirements/internal/client-portal/requests/{requirement_id}/stage",
+        json={'stage': stage, 'note': payload.note.strip(), 'updated_by': user['user_id']},
+    )
     now = datetime.utcnow()
-    result = await db['requirements'].update_one({'requirement_id': requirement_id, 'client_portal_source': True}, {'$set': {
-        'client_portal_stage': stage, 'client_portal_stage_note': payload.note.strip(),
-        'client_portal_stage_updated_at': now, 'client_portal_stage_updated_by': user['user_id'], 'updated_at': now,
-    }})
-    if not result.matched_count:
-        raise HTTPException(404, 'Client portal request not found')
-    request = await db['requirements'].find_one({'requirement_id': requirement_id}, {'client_portal_user_id': 1}) or {}
     client = await get_auth_user(request.get('client_portal_user_id') or '')
     if client and client.get('email'):
         label = {'received': 'Request received', 'matching': 'Finding trainers', 'team_review': 'TrainerSync team review',
@@ -495,91 +547,47 @@ async def update_client_request_stage(requirement_id: str, payload: ClientReques
 
 
 @router.post('/subscription/order')
-async def create_subscription_order(x_authenticated_user_id: str = Header(default=''), db=Depends(get_db)):
-    user = await _client(x_authenticated_user_id, db)
-    settings = get_settings()
-    if not settings.RAZORPAY_KEY_ID or not settings.RAZORPAY_KEY_SECRET:
-        raise HTTPException(503, 'Annual plan checkout is not configured yet.')
+async def create_subscription_order(x_authenticated_user_id: str = Header(default='')):
+    user = await _client(x_authenticated_user_id)
     if _subscription_is_active(user):
         raise HTTPException(409, 'Your client subscription is already active.')
-    receipt = 'sub-' + uuid.uuid4().hex[:24]
-    try:
-        async with httpx.AsyncClient(timeout=15, auth=(settings.RAZORPAY_KEY_ID, settings.RAZORPAY_KEY_SECRET)) as client:
-            response = await client.post('https://api.razorpay.com/v1/orders', json={
-                'amount': SUBSCRIPTION_AMOUNT_PAISE, 'currency': SUBSCRIPTION_CURRENCY, 'receipt': receipt,
-                'notes': {'client_user_id': user['user_id'], 'purpose': 'TrainerSync client one-year unlimited requests'},
-            })
-        response.raise_for_status()
-        order = response.json()
-    except Exception as exc:
-        logger.warning('Razorpay client subscription order creation failed: %s', exc)
-        raise HTTPException(502, 'Could not start annual subscription checkout.')
-    await db['client_subscriptions'].insert_one({
-        'razorpay_order_id': order['id'], 'client_user_id': user['user_id'],
-        'amount': SUBSCRIPTION_AMOUNT_PAISE, 'currency': SUBSCRIPTION_CURRENCY,
-        'status': 'created', 'created_at': datetime.utcnow(),
+    return await _billing_service_request('POST', '/api/v1/client-subscriptions/orders', json={
+        'client_user_id': user['user_id'], 'name': user.get('name') or '', 'email': user.get('email') or '',
     })
-    return {'order_id': order['id'], 'key_id': settings.RAZORPAY_KEY_ID,
-            'amount': SUBSCRIPTION_AMOUNT_PAISE, 'currency': SUBSCRIPTION_CURRENCY,
-            'name': user.get('name') or '', 'email': user.get('email') or ''}
 
 
-async def _activate_subscription(db, payment_order, payment_id):
-    now = datetime.utcnow()
-    await db['client_subscriptions'].update_one(
-        {'razorpay_order_id': payment_order['razorpay_order_id'], 'status': {'$ne': 'captured'}},
-        {'$set': {'status': 'captured', 'razorpay_payment_id': payment_id,
-                  'paid_at': now, 'expires_at': now + timedelta(days=SUBSCRIPTION_DAYS)}},
-    )
-    activated = await db['client_subscriptions'].find_one({'razorpay_order_id': payment_order['razorpay_order_id']}) or payment_order
-    expiry = activated.get('expires_at') or (now + timedelta(days=SUBSCRIPTION_DAYS))
-    started = activated.get('paid_at') or now
-    await patch_auth_user(payment_order['client_user_id'], **{'set': {
-        'client_subscription_status': 'active', 'client_subscription_started_at': started,
-        'client_subscription_expires_at': expiry, 'client_subscription_payment_id': activated.get('razorpay_payment_id') or payment_id,
-        'client_subscription_amount': SUBSCRIPTION_AMOUNT_PAISE, 'updated_at': now,
-    }})
-    return {'success': True, 'active': True, 'expires_at': expiry.isoformat(), 'requests_unlimited': True}
-
-
-async def _verify_captured_payment(db, order_id, payment_id, *, user_id=None):
-    payment_order = await db['client_subscriptions'].find_one({'razorpay_order_id': order_id})
-    if not payment_order or (user_id and payment_order.get('client_user_id') != user_id):
-        raise HTTPException(404, 'Subscription payment order not found')
+async def _activate_trainer_membership(order_id: str, payment_id: str) -> bool:
     settings = get_settings()
+    if not settings.INTERNAL_SERVICE_TOKEN:
+        raise HTTPException(503, 'Trainer membership service access is not configured')
     try:
-        async with httpx.AsyncClient(timeout=12, auth=(settings.RAZORPAY_KEY_ID, settings.RAZORPAY_KEY_SECRET)) as client:
-            response = await client.get(f'https://api.razorpay.com/v1/payments/{payment_id}')
+        async with httpx.AsyncClient(timeout=12) as client:
+            response = await client.post(
+                f"{settings.TRAINER_SERVICE_URL.rstrip('/')}/api/v1/trainer-membership/internal/webhook/captured",
+                headers={'X-Internal-Service-Token': settings.INTERNAL_SERVICE_TOKEN},
+                json={'razorpay_order_id': order_id, 'razorpay_payment_id': payment_id},
+            )
+        if response.status_code == 404:
+            return False
         response.raise_for_status()
-        payment = response.json()
-    except Exception:
-        raise HTTPException(502, 'Payment status could not be verified yet. Please refresh and try again.')
-    if (payment.get('order_id') != order_id or payment.get('amount') != SUBSCRIPTION_AMOUNT_PAISE
-            or payment.get('currency') != SUBSCRIPTION_CURRENCY or payment.get('status') != 'captured'):
-        raise HTTPException(409, 'Payment is not captured for the annual client plan')
-    return await _activate_subscription(db, payment_order, payment_id)
+        return True
+    except httpx.HTTPError as exc:
+        logger.exception('Could not forward captured trainer membership payment')
+        raise HTTPException(503, 'Trainer membership service is unavailable') from exc
 
 
 @router.post('/subscription/verify')
 async def verify_subscription_payment(payload: PaymentVerification,
-                                      x_authenticated_user_id: str = Header(default=''), db=Depends(get_db)):
-    user = await _client(x_authenticated_user_id, db)
-    payment_order = await db['client_subscriptions'].find_one({
-        'razorpay_order_id': payload.razorpay_order_id, 'client_user_id': user['user_id'],
-        'amount': SUBSCRIPTION_AMOUNT_PAISE, 'currency': SUBSCRIPTION_CURRENCY,
+                                      x_authenticated_user_id: str = Header(default='')):
+    user = await _client(x_authenticated_user_id)
+    return await _billing_service_request('POST', '/api/v1/client-subscriptions/verify', json={
+        'client_user_id': user['user_id'], 'razorpay_order_id': payload.razorpay_order_id,
+        'razorpay_payment_id': payload.razorpay_payment_id, 'razorpay_signature': payload.razorpay_signature,
     })
-    if not payment_order:
-        raise HTTPException(404, 'Subscription payment order not found')
-    message = f'{payload.razorpay_order_id}|{payload.razorpay_payment_id}'.encode()
-    expected = hmac.new(get_settings().RAZORPAY_KEY_SECRET.encode(), message, hashlib.sha256).hexdigest()
-    if not hmac.compare_digest(expected, payload.razorpay_signature):
-        raise HTTPException(400, 'Payment signature could not be verified')
-    return await _verify_captured_payment(db, payload.razorpay_order_id,
-                                          payload.razorpay_payment_id, user_id=user['user_id'])
 
 
 @webhook_router.post('/razorpay')
-async def razorpay_webhook(request: Request, db=Depends(get_db)):
+async def razorpay_webhook(request: Request):
     secret = get_settings().RAZORPAY_WEBHOOK_SECRET
     if not secret:
         raise HTTPException(503, 'Razorpay webhook is not configured')
@@ -593,22 +601,14 @@ async def razorpay_webhook(request: Request, db=Depends(get_db)):
     except (ValueError, TypeError):
         raise HTTPException(400, 'Invalid webhook payload')
     event_id = request.headers.get('x-razorpay-event-id', '')
-    if event_id:
-        try:
-            await db['client_portal_webhook_events'].insert_one({'event_id': event_id, 'received_at': datetime.utcnow()})
-        except DuplicateKeyError:
-            pass
     if payload.get('event') == 'payment.captured':
         entity = payload.get('payload', {}).get('payment', {}).get('entity', {})
         if (entity.get('order_id') and entity.get('id') and entity.get('status') == 'captured'
                 and entity.get('currency') == SUBSCRIPTION_CURRENCY):
             if entity.get('amount') == SUBSCRIPTION_AMOUNT_PAISE:
-                payment_order = await db['client_subscriptions'].find_one({'razorpay_order_id': entity['order_id']})
-                if payment_order:
-                    await _activate_subscription(db, payment_order, entity['id'])
+                await _billing_service_request('POST', '/api/v1/client-subscriptions/internal/webhook/captured', json={
+                    'razorpay_order_id': entity['order_id'], 'razorpay_payment_id': entity['id'], 'event_id': event_id,
+                })
             elif entity.get('amount') == 9900:
-                trainer_order = await db['trainer_memberships'].find_one({'razorpay_order_id': entity['order_id']})
-                if trainer_order:
-                    from app.routes.trainer_membership import _activate
-                    await _activate(db, trainer_order, entity['id'])
+                await _activate_trainer_membership(entity['order_id'], entity['id'])
     return {'success': True}

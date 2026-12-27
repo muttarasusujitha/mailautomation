@@ -13,6 +13,8 @@ from motor.motor_asyncio import AsyncIOMotorDatabase
 from pydantic import BaseModel
 
 from app.config import get_settings
+from app.clients.workflow_context import get_generation_mode, get_requirement, get_requirements_by_ids
+from app.clients.email import get_client_message
 from shared.database.service import get_db
 from shared.lab_cost_inputs import validate_lab_cost_inputs
 from app.toc_pdf_template import build_toc_html
@@ -369,8 +371,7 @@ async def list_client_lab_cost_deliveries(db: AsyncIOMotorDatabase = Depends(get
     }
     logs = [doc async for doc in db["email_logs"].find(query, {"_id": 0, "lab_cost_workbooks.content_base64": 0}).sort("sent_at", -1).limit(200)]
     requirement_ids = list({str(doc.get("requirement_id") or "") for doc in logs if doc.get("requirement_id")})
-    requirements = [doc async for doc in db["requirements"].find({"requirement_id": {"$in": requirement_ids}}, {"_id": 0})]
-    by_id = {str(item.get("requirement_id")): item for item in requirements}
+    by_id = await get_requirements_by_ids(requirement_ids)
     standalone = [doc async for doc in db["lab_cost_requests"].find(
         {"requirement_id": {"$in": requirement_ids}},
         {"_id": 0, "requirement_id": 1, "client_name": 1, "client_email": 1,
@@ -421,12 +422,7 @@ async def get_lab_cost_request(requirement_id: str, db=Depends(get_db)):
     if not request:
         raise HTTPException(404, "Lab-cost request not found")
     source_id = request.get("source_email_id")
-    source = await db["client_emails"].find_one(
-        {"email_id": source_id},
-        {"_id": 0, "email_id": 1, "from_name": 1, "from_email": 1, "subject": 1,
-         "body": 1, "clean_body": 1, "raw_body": 1, "classification_body": 1,
-         "received_at": 1, "created_at": 1},
-    ) if source_id else None
+    source = await get_client_message(str(source_id)) if source_id else None
     source = source or {}
     context = request.get("lab_context") or {}
     return {
@@ -1080,7 +1076,7 @@ async def delete_toc_knowledge(key: str, db: AsyncIOMotorDatabase = Depends(get_
 @router.post("/auto-generate")
 async def auto_generate_toc(payload: AutoGenerateRequest, db: AsyncIOMotorDatabase = Depends(get_db)):
     """Auto-generate a TOC from a requirement_id."""
-    req = await db["requirements"].find_one({"requirement_id": payload.requirement_id}, {"_id": 0}) or {}
+    req = await get_requirement(payload.requirement_id)
     domain = payload.domain or req.get("technology_needed") or req.get("job_title") or "Training"
     from shared.requirement_duration import training_duration
     duration_inputs = training_duration(req)
@@ -1098,8 +1094,7 @@ async def auto_generate_toc(payload: AutoGenerateRequest, db: AsyncIOMotorDataba
         or ""
     )
 
-    mode_setting = await db["automation_settings"].find_one({"key": "generation_mode"}, {"_id": 0}) or {}
-    generation_mode = "ai" if str(mode_setting.get("value") or "").strip().lower() == "ai" else "template"
+    generation_mode = await get_generation_mode()
 
     # Delegate to existing /toc/generate using the pipeline-wide AI switch.
     from app.routes.toc import generate_toc, TocRequest
@@ -1209,7 +1204,7 @@ async def generate_toc_pdf(payload: TocIdRequest, db: AsyncIOMotorDatabase = Dep
 @router.get("/lab-cost/agenda/{requirement_id}")
 async def lab_agenda_for_requirement(requirement_id: str, db=Depends(get_db)):
     from shared.lab_cost_inputs import saved_lab_agenda
-    requirement = await db["requirements"].find_one({"requirement_id": requirement_id}, {"_id": 0})
+    requirement = await get_requirement(requirement_id)
     if not requirement:
         raise HTTPException(404, "Requirement not found")
     from shared.requirement_duration import training_duration

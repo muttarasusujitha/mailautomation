@@ -62,12 +62,15 @@ class Settings(BaseSettings):
     GMAIL_PUBSUB_TOPIC: str = ""
     FRONTEND_URL: str = "https://localhost:5173"
     CORE_API_URL: str = "http://core-api:8001"
+    CLIENT_REQUIREMENTS_SERVICE_URL: str = "http://client-requirements-service:8018"
     TRAINER_SERVICE_URL: str = "http://trainer-service:8004"
     CURRICULUM_SERVICE_URL: str = "http://curriculum-service:8011"
     LAB_COST_SERVICE_URL: str = "http://lab-cost-service:8012"
     PURCHASE_ORDER_SERVICE_URL: str = "http://purchase-order-service:8013"
     INVOICE_SERVICE_URL: str = "http://invoice-service:8014"
+    REVIEW_QUEUE_SERVICE_URL: str = "http://human-review-service:8024"
     NOTIFICATION_SERVICE_URL: str = "http://notification-service:8003"
+    AUTH_SERVICE_URL: str = "http://auth-service:8008"
     INTERNAL_SERVICE_TOKEN: str = ""
 
     @field_validator("FROM_EMAIL", mode="before")

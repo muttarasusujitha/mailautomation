@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional
 import httpx
 
 from app.config import get_settings
+from app.clients.admin_settings import get_admin_settings_section
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -67,8 +68,8 @@ def _csv(value: Any) -> List[str]:
 
 
 async def _get_config(db) -> Dict[str, Any]:
-    doc = await db["admin_settings"].find_one({"settings_id": "default"}, {"_id": 0, "twilioCfg": 1}) or {}
-    cfg = doc.get("twilioCfg") or {}
+    del db
+    cfg = await get_admin_settings_section("twilioCfg")
     return {
         "enabled": bool(cfg.get("enabled", True)),
         "provider": (cfg.get("provider") or settings.WHATSAPP_PROVIDER).strip().lower(),

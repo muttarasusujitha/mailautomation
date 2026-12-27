@@ -1,16 +1,12 @@
 """Scheduler configuration — read and write polling/automation schedule."""
-import logging
-from datetime import datetime
-from typing import Any, Dict, Optional
+from typing import Optional
 
-from fastapi import APIRouter, Depends
-from motor.motor_asyncio import AsyncIOMotorDatabase
+from fastapi import APIRouter
 from pydantic import BaseModel
 
-from shared.database.service import get_db
+from app.clients.admin_settings import get_admin_settings, update_scheduler_settings
 
 router = APIRouter()
-logger = logging.getLogger(__name__)
 
 
 class SchedulerConfigUpdate(BaseModel):
@@ -23,11 +19,8 @@ class SchedulerConfigUpdate(BaseModel):
 
 
 @router.get("/config")
-async def get_scheduler_config(db: AsyncIOMotorDatabase = Depends(get_db)):
-    doc = await db["admin_settings"].find_one(
-        {"settings_id": "default"},
-        {"_id": 0, "schedulerCfg": 1, "clientInboxCfg.autoSendEnabled": 1, "autoSendCfg.enabled": 1},
-    ) or {}
+async def get_scheduler_config():
+    doc = await get_admin_settings()
     cfg = doc.get("schedulerCfg") or {}
     auto_send_value = (doc.get("clientInboxCfg") or {}).get("autoSendEnabled")
     if auto_send_value is None:
@@ -50,29 +43,7 @@ async def get_scheduler_config(db: AsyncIOMotorDatabase = Depends(get_db)):
 @router.post("/config")
 async def save_scheduler_config(
     payload: SchedulerConfigUpdate,
-    db: AsyncIOMotorDatabase = Depends(get_db),
 ):
-    now = datetime.utcnow()
-    mapping = {
-        "inbox_poll_interval_minutes": "schedulerCfg.inboxPollIntervalMinutes",
-        "auto_send_enabled": "schedulerCfg.autoSendEnabled",
-        "auto_send_confidence_threshold": "schedulerCfg.autoSendConfidenceThreshold",
-        "followup_days": "schedulerCfg.followupDays",
-        "interview_reminder_hours_before": "schedulerCfg.interviewReminderHoursBefore",
-        "daily_followup_time_utc": "schedulerCfg.dailyFollowupTimeUtc",
-    }
-    update: Dict[str, Any] = {"updated_at": now}
-    for field, mongo_key in mapping.items():
-        val = getattr(payload, field)
-        if val is not None:
-            update[mongo_key] = val
-            if field == "auto_send_enabled":
-                update["clientInboxCfg.autoSendEnabled"] = val
-                update["autoSendCfg.enabled"] = val
-
-    await db["admin_settings"].update_one(
-        {"settings_id": "default"},
-        {"$set": update, "$setOnInsert": {"settings_id": "default", "created_at": now}},
-        upsert=True,
-    )
+    update = payload.model_dump(exclude_none=True)
+    await update_scheduler_settings(update)
     return {"success": True, "message": "Scheduler config saved."}

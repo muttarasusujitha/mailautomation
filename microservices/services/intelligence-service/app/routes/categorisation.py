@@ -7,16 +7,42 @@ import re
 import shutil
 from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
-from motor.motor_asyncio import AsyncIOMotorDatabase
+from fastapi import APIRouter, HTTPException
+import httpx
 from pydantic import BaseModel
 
-from shared.database.service import get_db
 from app.config import get_settings
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
 settings = get_settings()
+
+
+async def _trainer_request(method: str, path: str, *, params: Optional[Dict[str, Any]] = None, payload: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    token = settings.INTERNAL_SERVICE_TOKEN
+    if not token:
+        raise HTTPException(503, "Trainer service authentication is not configured")
+    try:
+        async with httpx.AsyncClient(timeout=25) as client:
+            response = await client.request(
+                method,
+                f"{settings.TRAINER_SERVICE_URL.rstrip('/')}{path}",
+                params=params,
+                json=payload,
+                headers={"X-Internal-Service-Token": token},
+            )
+            response.raise_for_status()
+            return response.json()
+    except httpx.HTTPStatusError as exc:
+        detail = "Trainer service rejected the categorisation request"
+        try:
+            detail = str(exc.response.json().get("detail") or detail)
+        except Exception:
+            pass
+        raise HTTPException(exc.response.status_code, detail) from exc
+    except httpx.HTTPError as exc:
+        logger.exception("Trainer service categorisation request failed")
+        raise HTTPException(502, "Trainer service is unavailable") from exc
 
 SOFTWARE_TECH_DOMAINS = [
     "Software Development", "Frontend Development", "Backend Development",
@@ -81,10 +107,11 @@ class BulkCategoriseRequest(BaseModel):
 
 
 @router.post("/categorise")
-async def categorise_trainer(payload: CategoriseRequest, db: AsyncIOMotorDatabase = Depends(get_db)):
+async def categorise_trainer(payload: CategoriseRequest):
     trainer = payload.trainer
     if not trainer and payload.trainer_id:
-        trainer = await db.trainers.find_one({"trainer_id": payload.trainer_id}, {"_id": 0}) or {}
+        response = await _trainer_request("GET", f"/api/v1/trainers/internal/by-id/{payload.trainer_id}")
+        trainer = response.get("trainer") or {}
     if not trainer:
         raise HTTPException(400, "Provide trainer data or a valid trainer_id")
 
@@ -110,30 +137,28 @@ async def categorise_trainer(payload: CategoriseRequest, db: AsyncIOMotorDatabas
     result["categorisation_model"] = settings.OLLAMA_SONNET_MODEL
 
     if payload.save and payload.trainer_id:
-        from datetime import datetime
-        await db.trainers.update_one(
-            {"trainer_id": payload.trainer_id},
-            {"$set": {**result, "technology_category": result.get("primary_category"), "updated_at": datetime.utcnow()}},
+        await _trainer_request(
+            "PATCH",
+            f"/api/v1/trainers/internal/by-id/{payload.trainer_id}/categorisation",
+            payload=result,
         )
 
     return {"success": True, "trainer_id": payload.trainer_id, "categorisation": result}
 
 
 @router.post("/categorise/bulk")
-async def bulk_categorise(payload: BulkCategoriseRequest, db: AsyncIOMotorDatabase = Depends(get_db)):
-    query = {"$or": [
-        {"primary_category": {"$exists": False}},
-        {"primary_category": None},
-        {"primary_category": ""},
-    ]}
-    cursor = db.trainers.find(query, {"_id": 0}).limit(payload.limit)
-    trainers = [d async for d in cursor]
+async def bulk_categorise(payload: BulkCategoriseRequest):
+    response = await _trainer_request(
+        "GET", "/api/v1/trainers/internal/categorisation-candidates",
+        params={"limit": min(max(payload.limit, 1), 100)},
+    )
+    trainers = response.get("trainers") or []
     processed = succeeded = failed = 0
     for t in trainers:
         processed += 1
         try:
             req = CategoriseRequest(trainer_id=t.get("trainer_id"), trainer=t, save=not payload.dry_run)
-            await categorise_trainer(req, db)
+            await categorise_trainer(req)
             succeeded += 1
         except Exception as e:
             failed += 1

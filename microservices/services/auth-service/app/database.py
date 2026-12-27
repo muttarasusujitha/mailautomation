@@ -7,10 +7,12 @@ AUTH_DATABASE = "auth"
 
 async def init_auth_db():
     settings = get_settings()
+    if not settings.AUTH_MONGODB_URL:
+        raise RuntimeError("AUTH_MONGODB_URL is required; auth-service must not fall back to the shared operational database")
     return await init_named_db(
         AUTH_DATABASE,
         settings,
-        settings.AUTH_MONGODB_URL or settings.MONGODB_URL,
+        settings.AUTH_MONGODB_URL,
         settings.AUTH_MONGODB_DB_NAME,
     )
 

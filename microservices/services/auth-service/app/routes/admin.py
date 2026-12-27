@@ -3,14 +3,17 @@ import logging
 from datetime import datetime
 from typing import Any, Dict, Optional
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from motor.motor_asyncio import AsyncIOMotorDatabase
 from pydantic import BaseModel
 
-from shared.database.service import get_db
+from app.config import get_settings
+from app.database import get_auth_db
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
+settings = get_settings()
 
 REDACTED_SECRET = "***"
 SECRET_FIELDS_BY_CFG = {
@@ -108,7 +111,7 @@ class AdminSettingsUpdate(BaseModel):
 
 
 @router.get("/settings")
-async def get_admin_settings(db: AsyncIOMotorDatabase = Depends(get_db)):
+async def get_admin_settings(db: AsyncIOMotorDatabase = Depends(get_auth_db)):
     """Return global admin configuration (redacts secrets)."""
     doc = await db["admin_settings"].find_one({"settings_id": "default"}, {"_id": 0}) or {}
     doc = _redact_settings(doc)
@@ -118,7 +121,7 @@ async def get_admin_settings(db: AsyncIOMotorDatabase = Depends(get_db)):
 @router.post("/settings")
 async def save_admin_settings(
     payload: AdminSettingsUpdate,
-    db: AsyncIOMotorDatabase = Depends(get_db),
+    db: AsyncIOMotorDatabase = Depends(get_auth_db),
 ):
     """Persist admin configuration to admin_settings collection."""
     now = datetime.utcnow()
@@ -138,7 +141,7 @@ async def save_admin_settings(
 
 
 @router.get("/auto-send/diagnose")
-async def diagnose_auto_send(db: AsyncIOMotorDatabase = Depends(get_db)):
+async def diagnose_auto_send(db: AsyncIOMotorDatabase = Depends(get_auth_db)):
     """Check auto-send configuration and report readiness."""
     doc = await db["admin_settings"].find_one({"settings_id": "default"}, {"_id": 0}) or {}
     email_cfg = doc.get("emailCfg") or {}
@@ -164,17 +167,20 @@ async def diagnose_auto_send(db: AsyncIOMotorDatabase = Depends(get_db)):
     issues = []
     if not smtp_ok:
         issues.append("SMTP credentials not configured")
-    pending_count = await db["client_emails"].count_documents(
-        {
-            "reply_sent": {"$ne": True},
-            "auto_send_eligible": True,
-            "$expr": {"$gte": [{"$ifNull": ["$auto_send_confidence", "$confidence"]}, threshold]},
-            "$or": [
-                {"status": {"$in": ["pending_approval", "pending_review"]}},
-                {"reply_status": {"$in": ["pending_approval", "pending_review"]}},
-            ],
-        }
-    )
+    if not settings.INTERNAL_SERVICE_TOKEN:
+        raise HTTPException(503, "Internal service token is not configured")
+    try:
+        async with httpx.AsyncClient(timeout=8) as client:
+            response = await client.get(
+                settings.EMAIL_SERVICE_URL.rstrip("/") + "/api/v1/emails/internal/diagnostics/pending-auto-send",
+                params={"threshold": threshold},
+                headers={"X-Internal-Service-Token": settings.INTERNAL_SERVICE_TOKEN},
+            )
+            response.raise_for_status()
+            pending_count = int(response.json()["pending_auto_send_count"])
+    except (httpx.HTTPError, KeyError, TypeError, ValueError) as exc:
+        logger.exception("Email service pending auto-send diagnostics request failed")
+        raise HTTPException(503, "Email service diagnostics are unavailable") from exc
     return {
         "success": True,
         "smtp_configured": smtp_ok,
@@ -187,7 +193,7 @@ async def diagnose_auto_send(db: AsyncIOMotorDatabase = Depends(get_db)):
 
 
 @router.post("/email/test")
-async def test_email_config(db: AsyncIOMotorDatabase = Depends(get_db)):
+async def test_email_config(db: AsyncIOMotorDatabase = Depends(get_auth_db)):
     """Send a test email using current SMTP settings."""
     doc = await db["admin_settings"].find_one({"settings_id": "default"}, {"_id": 0}) or {}
     email_cfg = doc.get("emailCfg") or {}
@@ -197,7 +203,7 @@ async def test_email_config(db: AsyncIOMotorDatabase = Depends(get_db)):
 
 
 @router.post("/whatsapp/test")
-async def test_whatsapp_config(db: AsyncIOMotorDatabase = Depends(get_db)):
+async def test_whatsapp_config(db: AsyncIOMotorDatabase = Depends(get_auth_db)):
     """Validate WhatsApp provider credentials in settings."""
     doc = await db["admin_settings"].find_one({"settings_id": "default"}, {"_id": 0}) or {}
     cfg = doc.get("twilioCfg") or {}
@@ -212,7 +218,7 @@ async def test_whatsapp_config(db: AsyncIOMotorDatabase = Depends(get_db)):
 
 
 @router.post("/teams/test")
-async def test_teams_config(db: AsyncIOMotorDatabase = Depends(get_db)):
+async def test_teams_config(db: AsyncIOMotorDatabase = Depends(get_auth_db)):
     """Validate Teams webhook URL."""
     doc = await db["admin_settings"].find_one({"settings_id": "default"}, {"_id": 0}) or {}
     cfg = doc.get("teamsCfg") or {}
@@ -222,7 +228,7 @@ async def test_teams_config(db: AsyncIOMotorDatabase = Depends(get_db)):
 
 
 @router.post("/teams-direct/test")
-async def test_teams_direct_config(db: AsyncIOMotorDatabase = Depends(get_db)):
+async def test_teams_direct_config(db: AsyncIOMotorDatabase = Depends(get_auth_db)):
     """Check Teams Direct (Graph API) credentials."""
     doc = await db["admin_settings"].find_one({"settings_id": "default"}, {"_id": 0}) or {}
     cfg = doc.get("teamsDirectCfg") or {}

@@ -87,16 +87,14 @@ Windows verification does not prove that the Linux fetcher is authenticated.
 If deployment verification fails, stop and complete LinkedIn's required manual
 verification; do not repeatedly retry fetches or report the session as ready.
 
-To add browser support to the installed registry image while retaining its
-other modules, build from the repository root:
+Build the independent LinkedIn image from the repository root:
 
 ```powershell
-docker build -f microservices/services/intelligence-service/Dockerfile.linkedin -t trainersync-intelligence-linkedin:local .
+docker build -f microservices/services/linkedin-service/Dockerfile -t trainersync-linkedin:local .
 ```
 
-Set `INTELLIGENCE_IMAGE=trainersync-intelligence-linkedin:local` and
-`LINKEDIN_BOT_ENABLED=true` in `microservices/.env`, then from `microservices` run
-`docker compose up -d --no-deps intelligence-service`. The dedicated build
+Set `LINKEDIN_BOT_ENABLED=true` in `microservices/.env`, then from `microservices` run
+`docker compose up -d --build linkedin-service`. The dedicated service
 context excludes credentials and browser profiles. Fetching runs headlessly.
 Enable the trainer bot in the application to collect hourly; the account flag
 and the automatic-collection setting are separate controls.

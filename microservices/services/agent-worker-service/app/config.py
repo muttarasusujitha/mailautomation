@@ -23,9 +23,8 @@ class Settings(BaseSettings):
     HOST: str = "0.0.0.0"
     PORT: int = 8010
     AGENT_ROLE: str = ""
-    MONGODB_URL: str = ""
-    MONGODB_DB_NAME: str = "trainersync"
     INTERNAL_SERVICE_TOKEN: str = ""
+    AGENT_CONTROL_SERVICE_URL: str = "http://agent-control-service:8027"
     INTELLIGENCE_SERVICE_URL: str = "http://intelligence-service:8005"
     SCHEDULER_SERVICE_URL: str = "http://scheduler-service:8007"
     CORE_API_URL: str = "http://core-api:8001"

@@ -3,7 +3,8 @@ import hashlib
 import logging
 from urllib.parse import quote
 
-from bson import json_util
+import httpx
+from bson import ObjectId, json_util
 from pymongo import MongoClient
 from pymongo.errors import DuplicateKeyError
 
@@ -30,13 +31,17 @@ BRIEF_FIELDS = (
 CHECKPOINT = "client_requirement_s3_scan"
 
 
-def archive_requirement(record_id, db, s3, bucket, prefix):
+def _archive_record_id(record_id):
+    try:
+        return ObjectId(str(record_id))
+    except Exception:
+        return record_id
+
+
+def archive_requirement_document(doc, db, s3, bucket, prefix):
     index = db.requirement_archives
+    record_id = _archive_record_id(doc.get("_id"))
     previous = index.find_one({"_id": record_id})
-    projection = dict.fromkeys((*BRIEF_FIELDS, "metadata.original_body"), 1)
-    doc = db.requirements.find_one({"_id": record_id}, projection)
-    if doc is None:
-        return False
     brief = {name: doc[name] for name in BRIEF_FIELDS if name in doc}
     metadata = doc.get("metadata") or {}
     if not (brief.get("client_requirement_text") or brief.get("original_body")) and isinstance(metadata, dict):
@@ -44,7 +49,7 @@ def archive_requirement(record_id, db, s3, bucket, prefix):
             brief["original_body"] = metadata["original_body"]
     body = json_util.dumps(brief, sort_keys=True, ensure_ascii=False).encode("utf-8")
     digest = hashlib.sha256(body).hexdigest()
-    identity = quote(str(doc.get("requirement_id") or doc["_id"]), safe="")
+    identity = quote(str(doc.get("requirement_id") or record_id), safe="")
     if identity in {".", ".."}:
         identity = identity.replace(".", "%2E")
     key = f"{prefix}/{identity}/{digest}.json"
@@ -61,6 +66,38 @@ def archive_requirement(record_id, db, s3, bucket, prefix):
         except DuplicateKeyError:
             pass  # A concurrent scan indexed its copy. The next sweep reconciles the current brief.
     return True
+
+
+def archive_requirement(record_id, db, s3, bucket, prefix):
+    """Compatibility helper for local callers; scheduled scans use the owner API."""
+    projection = dict.fromkeys((*BRIEF_FIELDS, "metadata.original_body"), 1)
+    doc = db.requirements.find_one({"_id": record_id}, projection)
+    if doc is None:
+        return False
+    doc["_id"] = record_id
+    return archive_requirement_document(doc, db, s3, bucket, prefix)
+
+
+def _requirement_archive_batch(after_id, limit):
+    settings = get_settings()
+    if not settings.INTERNAL_SERVICE_TOKEN:
+        raise ValueError("INTERNAL_SERVICE_TOKEN is required for requirement archive reads")
+    url = f"{settings.CLIENT_REQUIREMENTS_SERVICE_URL.rstrip('/')}/api/v1/requirements/internal/archive-candidates"
+    try:
+        with httpx.Client(timeout=30) as client:
+            response = client.get(
+                url,
+                params={"after_id": str(after_id or ""), "limit": limit},
+                headers={"X-Internal-Service-Token": settings.INTERNAL_SERVICE_TOKEN},
+            )
+        response.raise_for_status()
+        payload = response.json()
+        items = payload.get("items") if isinstance(payload, dict) else None
+        if not isinstance(items, list):
+            raise ValueError("Client requirements service returned an invalid archive batch")
+        return items
+    except httpx.HTTPError as exc:
+        raise RuntimeError("Client requirements service archive API is unavailable") from exc
 
 
 def archive_email_markdown(record_id, db, s3, bucket, prefix):
@@ -105,27 +142,108 @@ def archive_email_markdown(record_id, db, s3, bucket, prefix):
     return uploaded
 
 
+def _email_markdown_archive_batch(after_id, limit):
+    settings = get_settings()
+    if not settings.INTERNAL_SERVICE_TOKEN:
+        raise ValueError("INTERNAL_SERVICE_TOKEN is required for Markdown archive reads")
+    url = f"{settings.EMAIL_SERVICE_URL.rstrip('/')}/api/v1/internal/scheduler/markdown-archive/candidates"
+    try:
+        with httpx.Client(timeout=30) as client:
+            response = client.get(
+                url,
+                params={"after_id": str(after_id or ""), "limit": limit},
+                headers={"X-Internal-Service-Token": settings.INTERNAL_SERVICE_TOKEN},
+            )
+        response.raise_for_status()
+        payload = response.json()
+        items = payload.get("items") if isinstance(payload, dict) else None
+        if not isinstance(items, list):
+            raise ValueError("Email service returned an invalid Markdown archive batch")
+        return items
+    except httpx.HTTPError as exc:
+        raise RuntimeError("Email service Markdown archive API is unavailable") from exc
+
+
+def archive_email_markdown_document(record_id, doc, db, s3, bucket, prefix):
+    pending = doc.get("markdown_outbox") or {}
+    current = {key: value for key, value in (doc.get("generated_reply") or {}).items()
+               if key in {"markdown", "context_markdown"} and isinstance(value, str) and value}
+    revisions = dict(pending)
+    if current:
+        revisions[markdown_revision(current)] = current
+    uploaded = 0
+    archived_revisions = []
+    current_pointer = None
+    for revision, pair in revisions.items():
+        if not isinstance(pair, dict) or markdown_revision(pair) != revision:
+            raise ValueError("Queued Markdown checksum mismatch")
+        directory = f"{prefix}/emails/{quote(str(record_id), safe='')}/{revision}"
+        files = {key: f"{directory}/{name}.md" for key, name in
+                 (("markdown", "reply"), ("context_markdown", "context")) if key in pair}
+        identity = {"record": str(record_id), "revision": revision}
+        pointer = {"bucket": bucket, "files": files}
+        if not db.email_markdown_archives.find_one({"_id": identity, **pointer}, {"_id": 1}):
+            for field, key in files.items():
+                s3.put_object(Bucket=bucket, Key=key, Body=pair[field].encode("utf-8"),
+                              ContentType="text/markdown; charset=utf-8", ServerSideEncryption="AES256")
+            db.email_markdown_archives.update_one({"_id": identity}, {"$set": pointer}, upsert=True)
+            uploaded += 1
+        archived_revisions.append(revision)
+        if current and revision == markdown_revision(current):
+            current_pointer = {**pointer, "revision": revision}
+
+    settings = get_settings()
+    if not settings.INTERNAL_SERVICE_TOKEN:
+        raise ValueError("INTERNAL_SERVICE_TOKEN is required to finalize Markdown archives")
+    url = f"{settings.EMAIL_SERVICE_URL.rstrip('/')}/api/v1/internal/scheduler/markdown-archive/complete"
+    try:
+        with httpx.Client(timeout=30) as client:
+            response = client.post(
+                url,
+                headers={"X-Internal-Service-Token": settings.INTERNAL_SERVICE_TOKEN},
+                json={
+                    "record_id": str(record_id),
+                    "archived_revisions": archived_revisions,
+                    "current_pointer": current_pointer,
+                },
+            )
+        response.raise_for_status()
+    except httpx.HTTPError as exc:
+        raise RuntimeError("Email service rejected Markdown archive completion") from exc
+    return uploaded
+
+
 def archive_batch(db, s3, bucket, prefix, limit=100, *, markdown=False):
     checkpoint = "client_email_markdown_scan" if markdown else CHECKPOINT
     state = db.scheduler_state.find_one({"_id": checkpoint}) or {}
     after = state.get("after")
-    query = {"_id": {"$gt": after}} if after is not None else {}
-    collection = db.client_emails if markdown else db.requirements
-    archive = archive_email_markdown if markdown else archive_requirement
     if markdown:
-        query["$or"] = [{"generated_reply.markdown": {"$exists": True}},
-                        {"generated_reply.context_markdown": {"$exists": True}},
-                        {"markdown_outbox": {"$exists": True, "$ne": {}}}]
-    batch = list(collection.find(query, {"_id": 1}).sort("_id", 1).limit(limit))
+        batch = _email_markdown_archive_batch(after, limit)
+    else:
+        batch = _requirement_archive_batch(after, limit)
     uploaded = failed = 0
-    for doc in batch:
+    for item in batch:
         try:
-            uploaded += archive(doc["_id"], db, s3, bucket, prefix)
+            if markdown:
+                document = item.get("document") if isinstance(item, dict) else None
+                record_id = item.get("record_id") if isinstance(item, dict) else ""
+                if not isinstance(document, dict) or not record_id:
+                    raise ValueError("Email service returned an invalid Markdown archive record")
+                uploaded += archive_email_markdown_document(record_id, document, db, s3, bucket, prefix)
+            else:
+                document = item.get("document") if isinstance(item, dict) else None
+                if not isinstance(document, dict) or not item.get("record_id"):
+                    raise ValueError("Client requirements service returned an invalid archive record")
+                uploaded += archive_requirement_document(document, db, s3, bucket, prefix)
         except Exception:
             failed += 1
-            logger.exception("Unable to archive %s record %s", checkpoint, doc["_id"])
+            record_id = item.get("record_id") if isinstance(item, dict) else item.get("_id")
+            logger.exception("Unable to archive %s record %s", checkpoint, record_id)
     # Even a permanently failing item must not block other clients' briefs.
-    following = batch[-1]["_id"] if len(batch) == limit else None
+    if len(batch) == limit:
+        following = batch[-1].get("record_id") if markdown else batch[-1].get("record_id")
+    else:
+        following = None
     db.scheduler_state.update_one({"_id": checkpoint}, {"$set": {"after": following}}, upsert=True)
     if failed:
         kind = "Markdown" if markdown else "requirement"

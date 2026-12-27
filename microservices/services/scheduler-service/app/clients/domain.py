@@ -36,7 +36,7 @@ async def _request(method: str, url: str, *, params: dict | None = None, json: d
 async def get_requirement(requirement_id: str) -> dict:
     settings = get_settings()
     result = await _request(
-        "GET", f"{settings.CORE_API_URL.rstrip('/')}/api/v1/requirements/internal/by-id/{requirement_id}"
+        "GET", f"{settings.CLIENT_REQUIREMENTS_SERVICE_URL.rstrip('/')}/api/v1/requirements/internal/by-id/{requirement_id}"
     )
     return result.get("requirement") or {}
 
@@ -300,6 +300,46 @@ async def original_followup_trainer(*, requirement_id: str, recipient: str) -> d
     return await _request(
         "GET", f"{settings.EMAIL_SERVICE_URL.rstrip('/')}/api/v1/internal/scheduler/trainer-followups/original-trainer",
         params={"requirement_id": requirement_id, "recipient": recipient},
+    )
+
+
+async def get_scheduler_settings() -> dict:
+    settings = get_settings()
+    return await _request(
+        "GET", f"{settings.AUTH_SERVICE_URL.rstrip('/')}/api/v1/internal/scheduler-settings",
+    )
+
+
+async def get_gmail_cooldown(*, now, cooldown_hours: int = 6) -> dict:
+    settings = get_settings()
+    return await _request(
+        "GET", f"{settings.EMAIL_SERVICE_URL.rstrip('/')}/api/v1/internal/scheduler/gmail-cooldown",
+        params={"now": now.isoformat(), "cooldown_hours": cooldown_hours},
+    )
+
+
+async def record_gmail_cooldown(*, retry_after, error_message: str, now) -> bool:
+    settings = get_settings()
+    result = await _request(
+        "POST", f"{settings.EMAIL_SERVICE_URL.rstrip('/')}/api/v1/internal/scheduler/gmail-cooldown",
+        json={"retry_after": retry_after.isoformat(), "error_message": error_message[:1000], "now": now.isoformat()},
+    )
+    return bool(result.get("recorded"))
+
+
+async def cleanup_processed_email_logs(*, days_old: int = 90) -> dict:
+    settings = get_settings()
+    return await _request(
+        "POST", f"{settings.EMAIL_SERVICE_URL.rstrip('/')}/api/v1/internal/scheduler/cleanup-logs",
+        json={"days_old": days_old},
+    )
+
+
+async def create_email_test_log(payload: dict) -> dict:
+    settings = get_settings()
+    return await _request(
+        "POST", f"{settings.EMAIL_SERVICE_URL.rstrip('/')}/api/v1/internal/scheduler/test-log",
+        json=payload,
     )
 
 

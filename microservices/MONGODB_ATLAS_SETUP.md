@@ -1,29 +1,65 @@
-# MongoDB Atlas configuration
+# MongoDB Atlas setup for the microservices stack
 
-The microservices Compose stack uses MongoDB Atlas as its only MongoDB server. It does not start a local MongoDB container. Set `MONGODB_ATLAS_URL` in the local `microservices/.env` for development and as a GitHub Actions repository secret for production. Do not put the URI in source control, logs, screenshots, or chat.
+TrainerSync uses one Atlas cluster with separate databases and credentials for each stateful service. The production workflow requires 24 unique Atlas users, each granted `readWrite` only on its matching service database. API-only services and workers receive no MongoDB URI. The broad `MONGODB_ATLAS_URL` is reserved for the one-off migration container; it must not be used as a normal service credential.
 
-## Atlas preparation
+## Service databases
 
-1. Create an Atlas database user for the application. Grant `readWrite` only to the databases the app uses (`trainersync` and `trainersync_auth` by default, plus any database names explicitly configured in GitHub Actions variables). Do not use an Atlas organization or project administrator as the application user.
-2. Add the development machine's outbound IP to the Atlas network access list. Add the production EC2 host's stable outbound IP as well. Avoid `0.0.0.0/0` for production.
-3. Copy the Atlas driver's `mongodb+srv://` connection string, replace its username/password and database options as Atlas instructs, and store it as `MONGODB_ATLAS_URL`.
+Keep each database name in the corresponding GitHub Actions repository variable. The checked-in development defaults are:
 
-## Local Compose
+| Service | Database |
+| --- | --- |
+| auth-service | `trainersync_auth` |
+| automation-service | `automation_service` |
+| journey-service | `journey_service` |
+| email-service | `email_service` |
+| notification-service | `notification_service` |
+| trainer-service | `trainer_service` |
+| resume-evidence-service | `resume_evidence_service` |
+| voice-assistant-service | `voice_assistant_service` |
+| interview-service | `interview_service` |
+| travel-service | `travel_service` |
+| client-requirements-service | `client_requirements_service` |
+| curriculum-service | `curriculum_service` |
+| lab-cost-service | `lab_cost_service` |
+| purchase-order-service | `purchase_order_service` |
+| invoice-service | `invoice_service` |
+| learning-service | `learning_service` |
+| human-review-service | `human_review_service` |
+| client-billing-service | `client_billing_service` |
+| cost-ledger-service | `cost_ledger_service` |
+| agent-control-service | `agent_control_service` |
+| intelligence-service | `intelligence_service` |
+| linkedin-service | `linkedin_service` |
+| scheduler-service | `scheduler_service` |
+| workflow-orchestrator-service | `workflow_orchestrator` |
 
-Add this to `microservices/.env`:
+## Atlas access setup
 
-```dotenv
-MONGODB_ATLAS_URL=mongodb+srv://<app-user>:<url-encoded-password>@<cluster>.mongodb.net/?retryWrites=true&w=majority
-MONGODB_DB_NAME=trainersync
-AUTH_MONGODB_DB_NAME=trainersync_auth
-```
+1. Back up the existing `trainersync` database and record the current production connection and deployment settings for rollback.
+2. Create the 24 service database users listed by the URI secret names below. Use a distinct username for every service and grant each user only `readWrite` on its matching database. Do not grant `readAnyDatabase`, `readWriteAnyDatabase`, or project-owner access.
+3. Create a separate, restricted migration user for the one-off migration job. Store that URI only as the protected `MONGODB_ATLAS_URL` GitHub Actions secret. Do not place it in application-service environments.
+4. Add the production host's stable outbound IP to Atlas Network Access. Avoid `0.0.0.0/0` for production.
+5. Store each service's Atlas SRV URI as its matching GitHub Actions secret. The URI path must be the same database as the matching repository variable. The deploy workflow checks Atlas host shape, database-name match, and distinct usernames without printing URIs. It cannot inspect Atlas role grants, so verify each grant in Atlas.
 
-Then start the stack with `docker compose up -d` from `microservices`. Compose fails before startup if the Atlas URL is missing. Services share the Atlas cluster and use the configured database names; the auth service falls back to the shared Atlas URL if an auth-specific URL is not set.
+Create these GitHub Actions secrets:
 
-## Production deployment
+`AUTH_SERVICE_MONGODB_URL`, `AUTOMATION_SERVICE_MONGODB_URL`, `JOURNEY_SERVICE_MONGODB_URL`, `EMAIL_SERVICE_MONGODB_URL`, `NOTIFICATION_SERVICE_MONGODB_URL`, `TRAINER_SERVICE_MONGODB_URL`, `RESUME_EVIDENCE_SERVICE_MONGODB_URL`, `VOICE_ASSISTANT_SERVICE_MONGODB_URL`, `INTERVIEW_SERVICE_MONGODB_URL`, `TRAVEL_SERVICE_MONGODB_URL`, `CLIENT_REQUIREMENTS_SERVICE_MONGODB_URL`, `CURRICULUM_SERVICE_MONGODB_URL`, `LAB_COST_SERVICE_MONGODB_URL`, `PURCHASE_ORDER_SERVICE_MONGODB_URL`, `INVOICE_SERVICE_MONGODB_URL`, `LEARNING_SERVICE_MONGODB_URL`, `HUMAN_REVIEW_SERVICE_MONGODB_URL`, `CLIENT_BILLING_SERVICE_MONGODB_URL`, `COST_LEDGER_SERVICE_MONGODB_URL`, `AGENT_CONTROL_SERVICE_MONGODB_URL`, `INTELLIGENCE_SERVICE_MONGODB_URL`, `LINKEDIN_SERVICE_MONGODB_URL`, `SCHEDULER_SERVICE_MONGODB_URL`, and `WORKFLOW_ORCHESTRATOR_MONGODB_URL`.
 
-In GitHub repository settings, add the Actions secret `MONGODB_ATLAS_URL`. The deploy workflow accepts only an Atlas `mongodb+srv://` URI under `*.mongodb.net`, then writes the secret into the EC2 runtime `.env` with restrictive file permissions. Keep database names in Actions variables, not in the URI.
+Keep the matching database names in repository variables: `AUTH_MONGODB_DB_NAME`, then `<SERVICE>_MONGODB_DB_NAME` for every other service. Never put connection URIs in source control, logs, screenshots, or chat.
 
-Before the first deployment that points production at Atlas, back up the current database and migrate its existing application collections to Atlas. The deployment changes where services connect; it does not copy local MongoDB data. Keep the old MongoDB volume until Atlas data and application behavior have been verified. Never run `docker compose down -v` during this change. Only after verifying document counts and critical application flows, set the Actions repository variable `MONGODB_ATLAS_MIGRATION_VERIFIED=true`; Stage 4 fails closed until this is set.
+## Migration and cutover
 
-The workflow cannot verify Atlas credentials, IP allowlisting, or data migration from GitHub Actions configuration alone. A deployment will fail if Atlas rejects the connection; the old database volume remains untouched for recovery.
+Creating users and database names does not migrate any records. Keep production on its current settings until each service's collection ownership has been reviewed, cross-domain access has been removed or mediated by owner APIs, and its data copy has been verified.
+
+The domain migration utility defaults to dry-run. For each domain, pause writes, run a reviewed backup and copy, compare the reported source and target IDs, then point only that service at its scoped database. Keep the original `trainersync` data intact for rollback. The LMS-specific procedure and general domain migration command are documented in [`docs/MICROSERVICES_ARCHITECTURE.md`](../docs/MICROSERVICES_ARCHITECTURE.md).
+
+The deploy workflow fails closed until both repository variables are set to `true` after their stated checks:
+
+- `MONGODB_ATLAS_MIGRATION_VERIFIED`: the existing production data is backed up, migrated to Atlas, and verified.
+- `SERVICE_DB_CUTOVER_VERIFIED`: every service domain has a verified copy and the runtime services are using their scoped database credentials.
+
+Do not set either variable merely to make deployment pass. This workspace has not performed the production copy or service cutover. Keep the previous database available until production flows, counts, and rollback behavior are verified.
+
+## Local development
+
+`microservices/.env.example` lists the service URI settings and database names. The compose file supports a shared `MONGODB_ATLAS_URL` fallback for local development only. That fallback is not a production isolation mechanism. For a local deployment that tests database isolation, provide distinct per-service URIs and databases instead.

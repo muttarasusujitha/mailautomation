@@ -16,6 +16,7 @@ from pydantic import BaseModel, PrivateAttr, root_validator
 
 from shared.database.service import get_db
 from app.config import get_settings
+from app.clients.workflow_context import get_generation_mode, get_requirement
 from app.toc_generation_agent import (
     _enrich_programme_pack,
     _normalize_level,
@@ -696,15 +697,9 @@ async def _generate_ai_toc(payload: TocRequest) -> Optional[dict]:
 async def _stored_generation_mode(db: AsyncIOMotorDatabase) -> str:
     """The Dashboard switch is the authority when it has been saved."""
     try:
-        collection = db["automation_settings"]
-        find_one = getattr(collection, "find_one", None)
-        if not find_one:
-            return ""
-        setting = await find_one({"key": "generation_mode"}, {"_id": 0}) or {}
+        return await get_generation_mode()
     except Exception:
         return ""
-    mode = str(setting.get("value") or "").strip().lower()
-    return mode if mode in {"ai", "template"} else ""
 
 
 def _topic_outline(payload: TocRequest) -> Dict[str, Any]:
@@ -826,9 +821,7 @@ async def generate_toc(payload: TocRequest, db: AsyncIOMotorDatabase = Depends(g
     payload.level = resolve_content_level(payload.level, payload.audience_level)
     requirement = {}
     if payload.requirement_id:
-        requirement = await db["requirements"].find_one(
-            {"requirement_id": payload.requirement_id}, {"_id": 0},
-        ) or {}
+        requirement = await get_requirement(payload.requirement_id)
     if not payload.client_email:
         payload.client_email = (
             requirement.get("client_email") or requirement.get("sender") or requirement.get("from_email")
@@ -839,7 +832,7 @@ async def generate_toc(payload: TocRequest, db: AsyncIOMotorDatabase = Depends(g
         from shared.toc_layouts import normalize_client_email
         client_email = normalize_client_email(payload.client_email)
         if not requirement and payload.requirement_id:
-            requirement = await db["requirements"].find_one({"requirement_id": payload.requirement_id}) or {}
+            requirement = await get_requirement(payload.requirement_id)
         if not client_email:
             client_email = normalize_client_email(requirement.get("client_email") or requirement.get("sender") or requirement.get("from_email"))
         pipeline = str(requirement.get("pipeline_page") or requirement.get("pipeline_target") or "").strip().lower()

@@ -6,6 +6,7 @@ from typing import Any, Dict, Optional
 from shared.database.service import get_db
 from app.whatsapp import send_whatsapp, stage_label
 from app.clients.requirements import get_requirement, update_whatsapp_group
+from app.clients.admin_settings import get_admin_settings_section
 
 router = APIRouter()
 
@@ -164,8 +165,7 @@ async def create_offline_training_group(
         }
 
     settings = get_settings()
-    admin = await db["admin_settings"].find_one({"settings_id": "default"}, {"_id": 0, "twilioCfg": 1}) or {}
-    cfg = admin.get("twilioCfg") or {}
+    cfg = await get_admin_settings_section("twilioCfg")
     provider = str(cfg.get("provider") or settings.WHATSAPP_PROVIDER).lower()
     token = cfg.get("metaAccessToken") or settings.META_WHATSAPP_ACCESS_TOKEN
     phone_id = cfg.get("metaPhoneNumberId") or settings.META_WHATSAPP_PHONE_NUMBER_ID

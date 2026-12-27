@@ -5,6 +5,7 @@ import uuid
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from motor.motor_asyncio import AsyncIOMotorDatabase
 from pydantic import BaseModel
@@ -58,19 +59,30 @@ class LogUsageRequest(BaseModel):
 
 
 @router.post("/analyze-reply")
-async def analyze_reply(payload: AnalyzeReplyRequest, db: AsyncIOMotorDatabase = Depends(get_db)):
+async def analyze_reply(payload: AnalyzeReplyRequest):
     sentiment, action = reply_decision(payload.body)
 
     result = {"sentiment": sentiment, "action": action, "email_id": payload.email_id,
               "trainer_id": payload.trainer_id, "from_email": payload.from_email}
 
     if payload.email_id:
-        now = datetime.utcnow()
-        await db["email_logs"].update_one(
-            {"email_id": payload.email_id},
-            {"$set": {"sentiment": sentiment, "action": action, "replied": True,
-                      "reply_analyzed_at": now, "updated_at": now}},
-        )
+        settings = get_settings()
+        if not settings.INTERNAL_SERVICE_TOKEN:
+            raise HTTPException(status_code=503, detail="Email service access is not configured")
+        try:
+            async with httpx.AsyncClient(timeout=15) as client:
+                response = await client.patch(
+                    f"{settings.EMAIL_SERVICE_URL.rstrip('/')}/api/v1/emails/internal/logs/{payload.email_id}/reply-analysis",
+                    headers={"X-Internal-Service-Token": settings.INTERNAL_SERVICE_TOKEN},
+                    json={"sentiment": sentiment, "action": action},
+                )
+            response.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 404:
+                raise HTTPException(status_code=404, detail="Email log not found") from exc
+            raise HTTPException(status_code=503, detail="Email service rejected the reply analysis") from exc
+        except httpx.HTTPError as exc:
+            raise HTTPException(status_code=503, detail="Email service is unavailable") from exc
     return {"success": True, **result}
 
 

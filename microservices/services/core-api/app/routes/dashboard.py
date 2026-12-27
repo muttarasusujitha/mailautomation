@@ -1,87 +1,19 @@
 """Dashboard analytics and stats endpoints."""
 import logging
+import asyncio
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, Query
-from motor.motor_asyncio import AsyncIOMotorDatabase
+from fastapi import APIRouter, Query
 
-from shared.database.service import get_db
-from shared.trainer_identity import count_unique_trainers
 from app.clients.finance import purchase_order_dashboard
+from app.clients import dashboard_summaries
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
-PENDING_CLIENT_STATUSES = ["pending_approval", "pending_review", "needs_manual_review"]
-NEEDS_ATTENTION_QUERY = {"needs_attention": True, "attention_resolved": {"$ne": True}}
-HIDDEN_CLIENT_STATUSES = ["spam", "ignored", "deleted"]
-HIDDEN_CLIENT_CATEGORIES = ["bounce", "system", "system_notification", "newsletter", "marketing", "job_alert"]
-HIDDEN_CLIENT_SENDER_REGEX = (
-    r"noreply|no-reply|donotreply|do-not-reply|postmaster|mailer-daemon|mail delivery subsystem|"
-    r"newsletter|updates-noreply|fraud[-_.]?prevention|security[-_.]?alert|recommendationnc|onlinecourses|@linkedin\.com$|@naukri\.com$|"
-    r"@googlemail\.com$|@alison\.com$|@reliancedigital\.in$|@nptel\.iitm\.ac\.in$"
-)
-OPEN_REQUIREMENT_STATUSES = ["active", "open", "pending", "in_progress"]
 CLOSED_REQUIREMENT_STATUSES = ["closed", "fulfilled", "completed", "cancelled"]
-PIPELINE_TRAINER_STAGES = [
-    "shortlisted",
-    "mail1_sent",
-    "waiting_reply1",
-    "waiting_reply2",
-    "interested",
-    "selected",
-    "toc_requested",
-    "training_confirmed",
-    "po_requested",
-    "client_po_received",
-    "invoice_generated",
-    "invoice_sent",
-]
 
 # ─── helpers ──────────────────────────────────────────────────────────────────
-
-CLIENT_LEAD_FIELDS = (
-    "lead_id",
-    "company_name",
-    "contact_name",
-    "domain",
-    "status",
-    "created_at",
-    "source",
-    "source_url",
-)
-TRAINER_LEAD_FIELDS = (
-    "lead_id",
-    "name",
-    "trainer_name",
-    "domain",
-    "headline",
-    "status",
-    "created_at",
-    "source",
-    "source_url",
-)
-
-
-def _iso(value: Any) -> Any:
-    return value.isoformat() if isinstance(value, datetime) else value
-
-
-def lead_card(doc: Dict[str, Any], fields: tuple) -> Dict[str, Any]:
-    """Compact LinkedIn lead for the dashboard. Full post text stays in the lead record."""
-    card = {field: _iso(doc.get(field)) for field in fields if doc.get(field) not in (None, "")}
-    summary = doc.get("post_text") or doc.get("snippet") or doc.get("headline") or doc.get("notes") or ""
-    if summary:
-        card["summary"] = str(summary).replace("\n", " ").strip()[:180]
-    return card
-
-
-async def recent_lead_cards(db: AsyncIOMotorDatabase, collection: str, fields: tuple, limit: int = 5) -> List[Dict[str, Any]]:
-    cursor = db[collection].find({}, {"_id": 0})
-    cursor = cursor.sort("created_at", -1).limit(limit)
-    docs = await cursor.to_list(length=limit)
-    return [lead_card(doc, fields) for doc in docs]
-
 
 def _safe_pct(a: int, b: int) -> float:
     return round(a * 100 / b, 1) if b else 0.0
@@ -128,20 +60,6 @@ def _range_from_params(preset: str, start_date: Optional[str], end_date: Optiona
     return start, end
 
 
-def _date_range_query(field: str, start: datetime, end: datetime) -> Dict[str, Any]:
-    return {field: {"$gte": start, "$lte": end}}
-
-
-def _event_date_query(field: str, start: datetime, end: datetime) -> Dict[str, Any]:
-    return {
-        "$or": [
-            {field: {"$gte": start, "$lte": end}},
-            {field: {"$exists": False}, "created_at": {"$gte": start, "$lte": end}},
-            {field: None, "created_at": {"$gte": start, "$lte": end}},
-        ],
-    }
-
-
 def _date_bucket(date_value: datetime, start: datetime, end: datetime) -> str:
     if (end - start).days <= 1:
         return date_value.strftime("%d %b")
@@ -149,216 +67,57 @@ def _date_bucket(date_value: datetime, start: datetime, end: datetime) -> str:
     return monday.strftime("%d %b")
 
 
-def _outbound_email_query(extra: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-    return {"direction": {"$ne": "inbound"}, **(extra or {})}
-
-
-async def _reply_thread_count(
-    db: AsyncIOMotorDatabase,
-    inbound_query: Dict[str, Any],
-    outbound_query: Dict[str, Any],
-) -> int:
-    email_logs = db["email_logs"]
-    if not hasattr(email_logs, "distinct"):
-        inbound_count = await email_logs.count_documents(inbound_query)
-        outbound_count = await email_logs.count_documents(outbound_query)
-        return max(inbound_count, outbound_count)
-    inbound_source_ids = await db["email_logs"].distinct(
-        "source_outbound_email_id", inbound_query
-    )
-    replied_outbound_ids = await db["email_logs"].distinct("email_id", outbound_query)
-    return len({
-        str(email_id).strip()
-        for email_id in [*inbound_source_ids, *replied_outbound_ids]
-        if email_id
-    })
-
-
-def _date_recent_query(field: str, since: datetime) -> Dict[str, Any]:
-    return {
-        "$or": [
-            {field: {"$gte": since}},
-            {field: {"$exists": False}, "created_at": {"$gte": since}},
-            {field: None, "created_at": {"$gte": since}},
-        ],
-    }
-
-
-def _client_status_query(statuses: List[str]) -> Dict[str, Any]:
-    return {
-        "$or": [
-            {"status": {"$in": statuses}},
-            {"reply_status": {"$in": statuses}},
-        ],
-    }
-
-
-def _visible_client_request_query(extra: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-    clauses: List[Dict[str, Any]] = [
-        {"deleted": {"$ne": True}},
-        {"status": {"$nin": HIDDEN_CLIENT_STATUSES}},
-        {"reply_status": {"$nin": HIDDEN_CLIENT_STATUSES}},
-        {
-            "$or": [
-                {"status": {"$in": [
-                    "pending_approval", "pending_review", "needs_manual_review", "received", "processed",
-                    "reply_failed", "send_failed", "trainer_email_failed", "trainer_email_missing",
-                    "calendar_failed", "client_email_failed",
-                ]}},
-                {"reply_status": {"$in": [
-                    "pending_approval", "pending_review", "needs_manual_review", "received", "processed",
-                    "reply_failed", "send_failed", "trainer_email_failed", "trainer_email_missing",
-                    "calendar_failed", "client_email_failed",
-                ]}},
-                {"extracted.is_training_request": True},
-                {"requirement_id": {"$exists": True, "$nin": ["", None]}},
-                NEEDS_ATTENTION_QUERY,
-            ]
-        },
-        {
-            "$or": [
-                {"extracted.is_training_request": True},
-                {"extracted.direct_request_language": True},
-                {"requirement_id": {"$exists": True, "$nin": ["", None]}},
-                NEEDS_ATTENTION_QUERY,
-                {
-                    "$and": [
-                        {"reply_status": {"$in": PENDING_CLIENT_STATUSES}},
-                        {"$or": [
-                            {"draft_reply": {"$exists": True, "$nin": ["", None]}},
-                            {"ai_reply": {"$exists": True, "$nin": ["", None]}},
-                            {"generated_reply.body": {"$exists": True, "$nin": ["", None]}},
-                        ]},
-                    ]
-                },
-            ]
-        },
-        {
-            "$nor": [
-                {"from_email": {"$regex": HIDDEN_CLIENT_SENDER_REGEX, "$options": "i"}},
-                {"from_name": {"$regex": HIDDEN_CLIENT_SENDER_REGEX, "$options": "i"}},
-                {"office_mail_category": {"$in": HIDDEN_CLIENT_CATEGORIES}},
-                {"email_classification.scenario": {"$in": HIDDEN_CLIENT_CATEGORIES}},
-                {"email_classification.person_type": {"$in": ["bounce", "system"]}},
-                {"email_classification.scenario": {"$in": ["fraud_security", "legal_notice"]}},
-                {"email_classification.safety_reasons": {"$in": ["fraud_security", "legal_notice"]}},
-                {"email_classification.matched_scenarios": {"$in": ["fraud_security", "legal_notice"]}},
-                {"extracted.is_non_client_email": True},
-            ]
-        },
-    ]
-    if extra:
-        clauses.append(extra)
-    return {"$and": clauses}
-
-
-# ─── /dashboard/stats ─────────────────────────────────────────────────────────
-
 @router.get("/stats")
-async def dashboard_stats(db: AsyncIOMotorDatabase = Depends(get_db)):
+async def dashboard_stats():
     """Quick KPI numbers for the top-of-page dashboard cards."""
     now = datetime.utcnow()
     today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
     week_ago = now - timedelta(days=7)
-    month_ago = now - timedelta(days=30)
+    summaries = await asyncio.gather(
+        dashboard_summaries.requirements_summary(week_ago),
+        dashboard_summaries.trainer_summary(week_ago),
+        dashboard_summaries.resume_summary(week_ago),
+        dashboard_summaries.client_lead_summary(today_start),
+        dashboard_summaries.trainer_lead_summary(week_ago),
+        dashboard_summaries.email_summary(week_ago, today_start),
+        dashboard_summaries.whatsapp_summary(),
+    )
+    requirement, trainer, resume, client_lead, trainer_lead, email, whatsapp = summaries
 
-    # Requirements
-    total_req = await db["requirements"].count_documents({})
-    active_req = await db["requirements"].count_documents({"status": {"$in": ["active", "open", "pending"]}})
-    closed_req = await db["requirements"].count_documents({"status": {"$in": ["closed", "fulfilled", "completed"]}})
-    new_req_week = await db["requirements"].count_documents({"created_at": {"$gte": week_ago}})
-
-    # Trainers
-    # Count people, not resume/import rows. Reprocessed copies of the same
-    # person share an email, phone, or LinkedIn identity and must not inflate
-    # the trainer total. Keep unverified LinkedIn leads and upload records in
-    # their own metrics below.
-    total_trainers = await count_unique_trainers(db["trainers"])
-    confirmed_trainers = await count_unique_trainers(db["trainers"], {"status": "confirmed"})
-    uploaded_resume_records = await db["resume_uploads"].count_documents({})
-    trainer_leads = await db["trainer_profile_leads"].count_documents({})
-    recent_trainer_leads = await recent_lead_cards(db, "trainer_profile_leads", TRAINER_LEAD_FIELDS)
-    new_confirmed_trainers_week = await count_unique_trainers(
-        db["trainers"],
-        {"status": "confirmed", "created_at": {"$gte": week_ago}},
+    total_req = int(requirement.get("requirements_total", 0))
+    status_counts = requirement.get("requirements_by_status", {})
+    active_req = sum(int(status_counts.get(status, 0)) for status in ["active", "open", "pending"])
+    closed_req = sum(int(status_counts.get(status, 0)) for status in CLOSED_REQUIREMENT_STATUSES)
+    selected_count = int(requirement.get("requirements_selected", 0))
+    new_req_week = int(requirement.get("requirements_since", 0))
+    total_trainers = int(trainer.get("total", 0))
+    confirmed_trainers = int(trainer.get("confirmed", 0))
+    uploaded_resume_records = int(resume.get("total", 0))
+    trainer_leads = int(trainer_lead.get("total", 0))
+    recent_trainer_leads = trainer_lead.get("recent", [])
+    new_trainers_week = max(
+        int(trainer.get("confirmed_since", 0)), int(resume.get("since", 0)), int(trainer_lead.get("since", 0)),
     )
-    new_uploaded_resumes_week = await db["resume_uploads"].count_documents({"created_at": {"$gte": week_ago}})
-    new_trainer_leads_week = await db["trainer_profile_leads"].count_documents({"created_at": {"$gte": week_ago}})
-    new_trainers_week = max(new_confirmed_trainers_week, new_uploaded_resumes_week, new_trainer_leads_week)
-
-    # Emails
-    # Some legacy send logs have no direction field, while inbound logs are
-    # explicitly marked as inbound. Count all non-inbound sent rows.
-    sent_email_query = _outbound_email_query({"status": "sent"})
-    total_emails_sent = await db["email_logs"].count_documents(sent_email_query)
-    emails_this_week = await db["email_logs"].count_documents(
-        _outbound_email_query({"status": "sent", **_date_recent_query("sent_at", week_ago)})
-    )
-    failed_emails = await db["email_logs"].count_documents(
-        _outbound_email_query({"status": "failed"})
-    )
-    inbound_reply_query = {
-        "direction": "inbound",
-        "source_outbound_email_id": {"$exists": True, "$nin": ["", None]},
-    }
-    # The inbox poller stores received messages as inbound rows. Count unique
-    # linked outreach threads so existing replies appear even when older
-    # outbound rows were never stamped with reply_received.
-    total_replies = await _reply_thread_count(
-        db,
-        inbound_reply_query,
-        _outbound_email_query({"reply_received": True}),
-    )
-    replies_this_week = await _reply_thread_count(
-        db,
-        {**inbound_reply_query, **_date_recent_query("received_at", week_ago)},
-        _outbound_email_query({
-            "reply_received": True,
-            **_date_recent_query("reply_received_at", week_ago),
-        }),
-    )
-
-    # Client inbox
-    total_client_requests = await db["client_emails"].count_documents(_visible_client_request_query())
-    client_requests_today = await db["client_emails"].count_documents(
-        _visible_client_request_query({"created_at": {"$gte": today_start}})
-    )
-    # Automatic replies no longer wait for approval; emails answered with a
-    # neutral acknowledgment (or a blocked PO) are flagged needs_attention.
-    client_needs_attention = await db["client_emails"].count_documents(
-        _visible_client_request_query(NEEDS_ATTENTION_QUERY)
-    )
-    client_pending = await db["client_emails"].count_documents(
-        _visible_client_request_query({"$or": [_client_status_query(PENDING_CLIENT_STATUSES), NEEDS_ATTENTION_QUERY]})
-    )
-    client_requirements_created = await db["client_emails"].count_documents(
-        _visible_client_request_query({"requirement_id": {"$exists": True, "$nin": ["", None]}})
-    )
-    inbox_pending = await db["client_emails"].count_documents(
-        _visible_client_request_query({"processed": {"$ne": True}})
-    )
-    linkedin_client_requests = await db["client_leads"].count_documents({})
-    linkedin_client_today = await db["client_leads"].count_documents({"created_at": {"$gte": today_start}})
-    recent_client_leads = await recent_lead_cards(db, "client_leads", CLIENT_LEAD_FIELDS)
-
-    # Shortlists
-    total_shortlists = await db["shortlists"].count_documents({})
-    selected_count = await db["requirements"].count_documents({
-        "selected_trainer_id": {"$exists": True, "$ne": ""},
-    })
-
-    # WhatsApp
-    wa_success_statuses = ["queued", "sent", "delivered", "read"]
-    wa_sent = await db["whatsapp_logs"].count_documents({"status": {"$in": wa_success_statuses}})
-    wa_failed = await db["whatsapp_logs"].count_documents({"status": {"$in": ["failed", "undelivered"]}})
-    wa_skipped = await db["whatsapp_logs"].count_documents({"status": "skipped"})
-    wa_total = await db["whatsapp_logs"].count_documents({})
-    wa_replies = await db["whatsapp_logs"].count_documents({
-        "$or": [
-            {"direction": "inbound"},
-            {"status": "received"},
-        ],
-    })
+    total_emails_sent = int(email.get("sent_total", 0))
+    emails_this_week = int(email.get("sent_since", 0))
+    failed_emails = int(email.get("failed", 0))
+    total_replies = int(email.get("replies_total", 0))
+    replies_this_week = int(email.get("replies_since", 0))
+    total_client_requests = int(email.get("client_requests_total", 0))
+    client_requests_today = int(email.get("client_requests_today", 0))
+    client_needs_attention = int(email.get("client_needs_attention", 0))
+    client_pending = int(email.get("client_pending", 0))
+    client_requirements_created = int(email.get("client_requirements_created", 0))
+    inbox_pending = int(email.get("inbox_pending", 0))
+    linkedin_client_requests = int(client_lead.get("total", 0))
+    linkedin_client_today = int(client_lead.get("since", 0))
+    recent_client_leads = client_lead.get("recent", [])
+    total_shortlists = int(trainer.get("shortlists_total", 0))
+    wa_sent = int(whatsapp.get("sent", 0))
+    wa_failed = int(whatsapp.get("failed", 0))
+    wa_skipped = int(whatsapp.get("skipped", 0))
+    wa_total = int(whatsapp.get("total", 0))
+    wa_replies = int(whatsapp.get("replies", 0))
 
     return {
         "success": True,
@@ -436,168 +195,48 @@ async def dashboard_analytics(
     preset: str = Query("month"),
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
-    db: AsyncIOMotorDatabase = Depends(get_db),
 ):
     """Time-series analytics for the dashboard charts."""
     now = datetime.utcnow()
     start, end = _range_from_params(preset, start_date, end_date)
     since = start
-    inbound_reply_query = {
-        "direction": "inbound",
-        "source_outbound_email_id": {"$exists": True, "$nin": ["", None]},
-    }
-
-    # Requirements over time — daily bucket
-    pipeline_req: List[Dict[str, Any]] = [
-        {"$match": {"created_at": {"$gte": start, "$lte": end}}},
-        {"$group": {
-            "_id": {
-                "year": {"$year": "$created_at"},
-                "month": {"$month": "$created_at"},
-                "day": {"$dayOfMonth": "$created_at"},
-            },
-            "count": {"$sum": 1},
-        }},
-        {"$sort": {"_id.year": 1, "_id.month": 1, "_id.day": 1}},
-    ]
-    req_series = [
-        {
-            "date": f"{r['_id']['year']}-{r['_id']['month']:02d}-{r['_id']['day']:02d}",
-            "requirements": r["count"],
-        }
-        async for r in db["requirements"].aggregate(pipeline_req)
-    ]
-
-    # Emails sent over time
-    pipeline_email: List[Dict[str, Any]] = [
-        {"$match": _outbound_email_query({"status": "sent", **_event_date_query("sent_at", start, end)})},
-        {"$addFields": {"bucket_date": {"$ifNull": ["$sent_at", "$created_at"]}}},
-        {"$group": {
-            "_id": {
-                "year": {"$year": "$bucket_date"},
-                "month": {"$month": "$bucket_date"},
-                "day": {"$dayOfMonth": "$bucket_date"},
-            },
-            "count": {"$sum": 1},
-        }},
-        {"$sort": {"_id.year": 1, "_id.month": 1, "_id.day": 1}},
-    ]
-    email_series = [
-        {
-            "date": f"{r['_id']['year']}-{r['_id']['month']:02d}-{r['_id']['day']:02d}",
-            "emails_sent": r["count"],
-        }
-        async for r in db["email_logs"].aggregate(pipeline_email)
-    ]
-
-    inbound_replies_in_range = {
-        **inbound_reply_query,
-        **_event_date_query("received_at", start, end),
-    }
-    flagged_replies_in_range = _outbound_email_query({
-        "reply_received": True,
-        **_event_date_query("reply_received_at", start, end),
-    })
-    pipeline_replies: List[Dict[str, Any]] = [
-        {"$match": {"$or": [inbound_replies_in_range, flagged_replies_in_range]}},
-        {"$addFields": {
-            "reply_thread_id": {
-                "$cond": [
-                    {"$eq": ["$direction", "inbound"]},
-                    "$source_outbound_email_id",
-                    "$email_id",
-                ]
-            },
-            "bucket_date": {
-                "$cond": [
-                    {"$eq": ["$direction", "inbound"]},
-                    {"$ifNull": ["$received_at", "$created_at"]},
-                    {"$ifNull": ["$reply_received_at", "$created_at"]},
-                ]
-            },
-        }},
-        {"$group": {"_id": "$reply_thread_id", "bucket_date": {"$min": "$bucket_date"}}},
-        {"$group": {
-            "_id": {
-                "year": {"$year": "$bucket_date"},
-                "month": {"$month": "$bucket_date"},
-                "day": {"$dayOfMonth": "$bucket_date"},
-            },
-            "count": {"$sum": 1},
-        }},
-        {"$sort": {"_id.year": 1, "_id.month": 1, "_id.day": 1}},
-    ]
-    reply_series = [
-        {
-            "date": f"{r['_id']['year']}-{r['_id']['month']:02d}-{r['_id']['day']:02d}",
-            "replies": r["count"],
-        }
-        async for r in db["email_logs"].aggregate(pipeline_replies)
-    ]
-
-    # Requirements by status
-    status_pipeline: List[Dict[str, Any]] = [
-        {"$group": {"_id": "$status", "count": {"$sum": 1}}},
-        {"$sort": {"count": -1}},
-    ]
-    req_by_status = {
-        r["_id"]: r["count"]
-        async for r in db["requirements"].aggregate(status_pipeline)
-    }
-
-    # Trainer pipeline stages
-    pipeline_stages: List[Dict[str, Any]] = [
-        {"$unwind": "$top_trainers"},
-        {"$group": {"_id": "$top_trainers.pipeline_status", "count": {"$sum": 1}}},
-        {"$sort": {"count": -1}},
-    ]
-    trainer_stages = {
-        r["_id"]: r["count"]
-        async for r in db["shortlists"].aggregate(pipeline_stages)
-        if r["_id"]
-    }
-
-    open_query = {
-        "$or": [
-            {"status": {"$in": OPEN_REQUIREMENT_STATUSES}},
-            {"status": {"$exists": False}},
-            {"status": None},
-            {"status": ""},
-        ]
-    }
-    closed_query = {
-        "$or": [
-            {"status": {"$in": CLOSED_REQUIREMENT_STATUSES}},
-            {"client_po_status": {"$in": ["received", "invoice_generated", "invoice_sent"]}},
-            {"invoice_status": {"$in": ["generated", "sent"]}},
-            {"client_po_requested": True},
-        ]
-    }
-    total_open = await db["requirements"].count_documents(open_query)
-    total_closed = await db["requirements"].count_documents(closed_query)
-    total_in_pipeline = await db["shortlists"].count_documents({
-        "top_trainers.pipeline_status": {"$in": PIPELINE_TRAINER_STAGES}
-    })
-
+    month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     po_summary = await purchase_order_dashboard(month_start, now)
     po_docs = po_summary.get("purchase_orders", [])
     po_req_ids = [doc.get("requirement_id") for doc in po_docs if doc.get("requirement_id")]
-    req_by_id = {
-        doc.get("requirement_id"): doc
-        for doc in await db["requirements"].find(
-            {"requirement_id": {"$in": po_req_ids}},
-            {"_id": 0, "requirement_id": 1, "created_at": 1},
-        ).to_list(10000)
-    }
+    requirement_analytics, trainer_analytics, email_analytics, whatsapp_analytics, ai_usage, expense_summary = await asyncio.gather(
+        dashboard_summaries.requirements_analytics(start, end, po_req_ids),
+        dashboard_summaries.trainer_analytics(),
+        dashboard_summaries.email_analytics(start, end),
+        dashboard_summaries.whatsapp_analytics(start, end),
+        dashboard_summaries.ai_usage_logs(start, end),
+        dashboard_summaries.expense_logs(start, end),
+    )
+    requirement_docs = requirement_analytics.get("items", [])
+    req_series_counts: Dict[str, int] = {}
+    for document in requirement_docs:
+        created_at = _as_datetime(document.get("created_at"))
+        if isinstance(created_at, datetime) and start <= created_at <= end:
+            day = created_at.strftime("%Y-%m-%d")
+            req_series_counts[day] = req_series_counts.get(day, 0) + 1
+    req_series = [{"date": day, "requirements": count} for day, count in sorted(req_series_counts.items())]
+    email_series = email_analytics.get("emails_over_time", [])
+    reply_series = email_analytics.get("email_replies_over_time", [])
+    reply_rate_trend = email_analytics.get("reply_rate_trend", [])
+    req_by_status = requirement_analytics.get("by_status", {})
+    trainer_stages = trainer_analytics.get("stages", {})
+    total_open = int(requirement_analytics.get("total_open", 0))
+    total_closed = int(requirement_analytics.get("total_closed", 0))
+    total_in_pipeline = int(trainer_analytics.get("total_in_pipeline", 0))
+    req_by_id = {doc.get("requirement_id"): doc for doc in requirement_docs if doc.get("requirement_id")}
     close_days = []
     for po in po_docs:
-        po_date = po.get("created_at") or po.get("updated_at")
-        req_date = req_by_id.get(po.get("requirement_id"), {}).get("created_at")
+        po_date = _as_datetime(po.get("created_at") or po.get("updated_at"))
+        req_date = _as_datetime(req_by_id.get(po.get("requirement_id"), {}).get("created_at"))
         if isinstance(po_date, datetime) and isinstance(req_date, datetime) and po_date >= req_date:
             close_days.append((po_date - req_date).total_seconds() / 86400)
     average_days_to_close = round(sum(close_days) / len(close_days), 1) if close_days else 0.0
 
-    month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     po_month_docs = po_summary.get("monthly_purchase_orders", [])
     po_month = {
         "count": len(po_month_docs),
@@ -605,18 +244,15 @@ async def dashboard_analytics(
         "currency": "INR",
     }
 
-    requirement_docs = await db["requirements"].find(
-        {"$or": [_date_range_query("created_at", start, end), _date_range_query("updated_at", start, end)]},
-        {"_id": 0, "created_at": 1, "updated_at": 1, "status": 1, "technology_needed": 1, "domain": 1, "title": 1},
-    ).to_list(10000)
+
     weekly_map: Dict[str, Dict[str, Any]] = {}
     categories: Dict[str, int] = {}
     for doc in requirement_docs:
-        created_at = doc.get("created_at")
+        created_at = _as_datetime(doc.get("created_at"))
         if isinstance(created_at, datetime) and start <= created_at <= end:
             bucket = _date_bucket(created_at, start, end)
             weekly_map.setdefault(bucket, {"week": bucket, "opened": 0, "closed": 0})["opened"] += 1
-        updated_at = doc.get("updated_at")
+        updated_at = _as_datetime(doc.get("updated_at"))
         status = (doc.get("status") or "").lower()
         if status in CLOSED_REQUIREMENT_STATUSES and isinstance(updated_at, datetime) and start <= updated_at <= end:
             bucket = _date_bucket(updated_at, start, end)
@@ -633,11 +269,10 @@ async def dashboard_analytics(
         for key, value in trainer_stages.items()
     ]
 
-    wa_query = _event_date_query("sent_at", start, end)
-    wa_total = await db["whatsapp_logs"].count_documents(wa_query)
-    wa_delivered = await db["whatsapp_logs"].count_documents({"$and": [wa_query, {"status": {"$in": ["delivered", "read"]}}]})
-    wa_sent = await db["whatsapp_logs"].count_documents({"$and": [wa_query, {"status": {"$in": ["queued", "sent"]}}]})
-    wa_failed = await db["whatsapp_logs"].count_documents({"$and": [wa_query, {"status": {"$in": ["failed", "undelivered"]}}]})
+    wa_total = int(whatsapp_analytics.get("total", 0))
+    wa_delivered = int(whatsapp_analytics.get("delivered", 0))
+    wa_sent = int(whatsapp_analytics.get("sent", 0))
+    wa_failed = int(whatsapp_analytics.get("failed", 0))
     whatsapp = {
         "total": wa_total,
         "sent": wa_sent,
@@ -645,23 +280,8 @@ async def dashboard_analytics(
         "failed": wa_failed,
         "delivery_rate": _safe_pct(wa_delivered, wa_total),
     }
-
-    reply_rate_trend = []
-    for offset in range(3, -1, -1):
-        wk_end = end - timedelta(days=offset * 7)
-        wk_start = wk_end - timedelta(days=6)
-        sent_q = _outbound_email_query({"status": "sent", **_event_date_query("sent_at", wk_start, wk_end)})
-        reply_inbound_q = {**inbound_reply_query, **_event_date_query("received_at", wk_start, wk_end)}
-        reply_outbound_q = _outbound_email_query({
-            "reply_received": True,
-            **_event_date_query("reply_received_at", wk_start, wk_end),
-        })
-        sent = await db["email_logs"].count_documents(sent_q)
-        replies = await _reply_thread_count(db, reply_inbound_q, reply_outbound_q)
-        reply_rate_trend.append({"week": wk_start.strftime("%d %b"), "sent": sent, "reply_rate": _safe_pct(replies, sent)})
-
-    expense_logs = await db["expense_logs"].find(_date_range_query("created_at", start, end), {"_id": 0}).to_list(10000)
-    ai_logs = await db["ai_usage_logs"].find(_date_range_query("created_at", start, end), {"_id": 0}).to_list(10000)
+    expense_logs = expense_summary.get("items", [])
+    ai_logs = ai_usage.get("items", [])
     buckets = {"whatsapp": 0.0, "teams": 0.0, "gemini": 0.0, "storage": 0.0}
     counts = {"whatsapp": wa_total, "teams": 0, "gemini": len(ai_logs), "storage": 0}
     weekly_expenses: Dict[str, Dict[str, Any]] = {}
@@ -678,7 +298,7 @@ async def dashboard_analytics(
             bucket_key = "storage"
         buckets[bucket_key] += amount
         counts[bucket_key] += 1
-        created_at = doc.get("created_at")
+        created_at = _as_datetime(doc.get("created_at"))
         if isinstance(created_at, datetime):
             week = _date_bucket(created_at, start, end)
             row = weekly_expenses.setdefault(week, {"week": week, "whatsapp": 0, "teams": 0, "gemini": 0, "storage": 0})
@@ -686,7 +306,7 @@ async def dashboard_analytics(
     for doc in ai_logs:
         amount = _safe_float(doc.get("cost_inr") or doc.get("amount_inr"))
         buckets["gemini"] += amount
-        created_at = doc.get("created_at")
+        created_at = _as_datetime(doc.get("created_at"))
         if amount and isinstance(created_at, datetime):
             week = _date_bucket(created_at, start, end)
             row = weekly_expenses.setdefault(week, {"week": week, "whatsapp": 0, "teams": 0, "gemini": 0, "storage": 0})

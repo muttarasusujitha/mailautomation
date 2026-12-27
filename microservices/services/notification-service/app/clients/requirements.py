@@ -12,7 +12,7 @@ async def get_requirement(requirement_id: str) -> dict:
     try:
         async with httpx.AsyncClient(timeout=15) as client:
             response = await client.get(
-                f"{settings.CORE_API_URL.rstrip('/')}/api/v1/requirements/internal/by-id/{requirement_id}",
+                f"{settings.CLIENT_REQUIREMENTS_SERVICE_URL.rstrip('/')}/api/v1/requirements/internal/by-id/{requirement_id}",
                 headers={"X-Internal-Service-Token": settings.INTERNAL_SERVICE_TOKEN},
             )
         response.raise_for_status()
@@ -49,7 +49,7 @@ async def update_whatsapp_group(
     try:
         async with httpx.AsyncClient(timeout=15) as client:
             response = await client.patch(
-                f"{settings.CORE_API_URL.rstrip('/')}/api/v1/requirements/internal/by-id/"
+                f"{settings.CLIENT_REQUIREMENTS_SERVICE_URL.rstrip('/')}/api/v1/requirements/internal/by-id/"
                 f"{requirement_id}/whatsapp-group",
                 headers={"X-Internal-Service-Token": settings.INTERNAL_SERVICE_TOKEN},
                 json=payload,
