@@ -187,8 +187,9 @@ def test_start_notice_reclaims_stale_claim(monkeypatch):
         {**base, "email_id": "E-LIVE", "trainer_email": "live@example.com",
          "meet_start_notice_claimed_at": now - timedelta(seconds=30)},
     ]
-    monkeypatch.setattr(meet_start_notices, "due_meet_start_notices", AsyncMock(return_value=[docs[0]]))
-    claim = AsyncMock(return_value=True)
+    monkeypatch.setattr(meet_start_notices, "due_meet_start_notices", AsyncMock(return_value=docs))
+    async def claim(email_id, **_kwargs):
+        return email_id == "E-STALE"
     monkeypatch.setattr(meet_start_notices, "claim_meet_start_notice", claim)
     completed = AsyncMock(return_value=True)
     monkeypatch.setattr(meet_start_notices, "complete_meet_start_notice", completed)
@@ -199,7 +200,7 @@ def test_start_notice_reclaims_stale_claim(monkeypatch):
 
     assert [item["to"] for item in sends] == ["stale@example.com"]
     assert result["sent"] == 1 and result["skipped"] == 1
-    claim.assert_awaited_once()
+    assert completed.await_count == 1
     assert completed.await_args.kwargs["success"] is True
 
 
@@ -343,8 +344,10 @@ def test_no_show_notice_only_within_an_hour_of_start(monkeypatch):
 
 def test_no_show_notice_failures_stop_after_max_attempts(monkeypatch):
     docs = [_no_show_log("FAILING", 15)]
-    monkeypatch.setattr(no_show_notices, "due_no_show_notices", AsyncMock(return_value=docs))
     attempt = 0
+    async def due(**_kwargs):
+        return docs if attempt < no_show_notices.NO_SHOW_NOTICE_MAX_ATTEMPTS else []
+    monkeypatch.setattr(no_show_notices, "due_no_show_notices", due)
     async def claim(**_kwargs):
         nonlocal attempt
         attempt += 1

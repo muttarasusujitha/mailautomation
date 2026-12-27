@@ -13,6 +13,7 @@ from app.tasks import reminders, interview_reminders
 @pytest.mark.parametrize('success', [False, True])
 def test_followup_requires_confirmed_delivery_and_has_stable_key(monkeypatch, second, success):
     candidate = {'email_id': 'E1', 'recipient': 'trainer@example.com', 'requirement_id': 'R1', 'trainer_id': 'T1'}
+    monkeypatch.setattr(reminders, 'get_db', lambda: {})
     monkeypatch.setattr(reminders, 'due_trainer_followups', AsyncMock(return_value=[candidate]))
     monkeypatch.setattr(reminders, 'claim_trainer_followup', AsyncMock(return_value=True))
     monkeypatch.setattr(reminders, 'complete_trainer_followup', AsyncMock(return_value=None))
@@ -59,6 +60,7 @@ def test_concurrent_meeting_reminder_workers_send_once(monkeypatch):
 
 
 def test_second_followup_stops_on_original_reply(monkeypatch):
+    monkeypatch.setattr(reminders, 'get_db', lambda: {})
     monkeypatch.setattr(reminders, 'due_trainer_followups', AsyncMock(return_value=[
         {'email_id': 'F1', 'requirement_id': 'R1', 'recipient': 'trainer@example.com'},
     ]))

@@ -1,7 +1,7 @@
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 import httpx
@@ -31,7 +31,10 @@ def in_process_finance_service_contracts(monkeypatch):
         if key not in states:
             states[key] = {}
             for name in ("purchase_orders", "invoices"):
-                collection = db.get(name) if hasattr(db, "get") else None
+                try:
+                    collection = db[name]
+                except (KeyError, TypeError):
+                    collection = None
                 states[key][name] = getattr(collection, "rows", [])
         state = states[key]
 
@@ -144,11 +147,7 @@ def in_process_finance_service_contracts(monkeypatch):
     original_generate_invoice = purchase_orders.generate_invoice_from_po
 
     async def generate_invoice(po_id, payload, db):
-        async def requirement(requirement_id):
-            collection = db["requirements"]
-            return await collection.find_one({"requirement_id": requirement_id}) or {}
-
-        monkeypatch.setattr(purchase_orders, "get_requirement", requirement)
+        monkeypatch.setattr(purchase_orders, "update_requirement_finance_status", AsyncMock(return_value=None))
         return await original_generate_invoice(po_id, payload, db)
 
     monkeypatch.setattr(purchase_orders, "generate_invoice_from_po", generate_invoice)
