@@ -60,7 +60,7 @@ def mail_transport(monkeypatch, fail_lab_send=False):
         if "/documents/" in request.url.path:
             return httpx.Response(200, content=b"%PDF-test")
         body = json.loads(request.content)
-        if fail_lab_send and body["idempotency_key"].startswith("invoice:"):
+        if fail_lab_send and body["idempotency_key"].startswith("invoice:INV-LAB-"):
             return httpx.Response(500, json={"detail": "SMTP down"})
         sent.append(body)
         return httpx.Response(200, json={"success": True, "email_id": f"MAIL-{len(sent)}"})

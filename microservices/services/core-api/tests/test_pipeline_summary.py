@@ -23,6 +23,8 @@ def pipeline_client(monkeypatch):
     }
     timeline = AsyncMock(return_value={"messages": [{"body": "Previous conversation"}], "last_preview": "Previous conversation"})
     monkeypatch.setattr(client_pipeline, "_client_timeline", timeline)
+    monkeypatch.setattr(client_pipeline, "purchase_order_for_requirement", AsyncMock(return_value=db["purchase_orders"].find_one.return_value))
+    monkeypatch.setattr(client_pipeline, "invoice_for_requirement", AsyncMock(return_value=db["invoices"].find_one.return_value))
     app = FastAPI()
     app.include_router(client_pipeline.router, prefix="/client-pipeline")
     app.dependency_overrides[get_db] = lambda: db

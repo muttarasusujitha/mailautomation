@@ -1,5 +1,6 @@
 import sys
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
@@ -14,6 +15,7 @@ from app.routes.inbox_actions import (
     _normalise_item_status,
     _load_reply_workflow_context,
 )
+from app.routes import inbox_actions
 from app.routes.inbox import _is_lab_cost_only_inquiry
 
 
@@ -225,7 +227,7 @@ def test_every_declared_client_feature_has_a_deterministic_grounding_reply():
         assert "Clahan Technologies" in reply["body"], scenario
 
 
-def test_workflow_context_loads_toc_profile_po_invoice_and_document_state():
+def test_workflow_context_loads_toc_profile_po_invoice_and_document_state(monkeypatch):
     import asyncio
 
     db = FakeDb({
@@ -238,6 +240,11 @@ def test_workflow_context_loads_toc_profile_po_invoice_and_document_state():
         "purchase_orders": FakeCollection({"po_id": "PO-1", "status": "sent"}),
         "invoices": FakeCollection({"invoice_id": "INV-1", "invoice_number": "INV-001", "status": "sent"}),
     })
+    monkeypatch.setattr(inbox_actions, "get_requirement", AsyncMock(return_value=db["requirements"].document))
+    monkeypatch.setattr(inbox_actions, "get_shortlist", AsyncMock(return_value=db["shortlists"].document))
+    monkeypatch.setattr(inbox_actions, "get_toc_by_requirement", AsyncMock(return_value=db["toc_generations"].document))
+    monkeypatch.setattr(inbox_actions, "get_purchase_order_by_requirement", AsyncMock(return_value=db["purchase_orders"].document))
+    monkeypatch.setattr(inbox_actions, "get_invoice_by_requirement", AsyncMock(return_value=db["invoices"].document))
 
     context = asyncio.run(_load_reply_workflow_context(
         db,
@@ -256,7 +263,7 @@ def test_workflow_context_loads_toc_profile_po_invoice_and_document_state():
     assert features["documents_and_pdfs"]["generation_available"] is True
 
 
-def test_workflow_context_exposes_company_scope_and_goals_for_personalized_replies():
+def test_workflow_context_exposes_company_scope_and_goals_for_personalized_replies(monkeypatch):
     import asyncio
 
     db = FakeDb({
@@ -274,6 +281,11 @@ def test_workflow_context_exposes_company_scope_and_goals_for_personalized_repli
         "purchase_orders": FakeCollection({}),
         "invoices": FakeCollection({}),
     })
+    monkeypatch.setattr(inbox_actions, "get_requirement", AsyncMock(return_value=db["requirements"].document))
+    monkeypatch.setattr(inbox_actions, "get_shortlist", AsyncMock(return_value=db["shortlists"].document))
+    monkeypatch.setattr(inbox_actions, "get_toc_by_requirement", AsyncMock(return_value={}))
+    monkeypatch.setattr(inbox_actions, "get_purchase_order_by_requirement", AsyncMock(return_value={}))
+    monkeypatch.setattr(inbox_actions, "get_invoice_by_requirement", AsyncMock(return_value={}))
     context = asyncio.run(_load_reply_workflow_context(
         db,
         {"requirement_id": "REQ-1", "from_name": "Mira"},

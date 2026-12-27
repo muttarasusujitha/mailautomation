@@ -79,6 +79,12 @@ def test_mail1_retry_targets_only_the_claimed_trainer(monkeypatch):
     monkeypatch.setattr(reminders, "get_db", lambda: {"shortlists": Shortlists(), "requirements": Requirements()})
     monkeypatch.setattr(reminders, "_mail1_automation_enabled", AsyncMock(return_value=True))
     monkeypatch.setattr(reminders, "_gmail_quota_cooldown_active", AsyncMock(return_value={}))
+    monkeypatch.setattr(reminders, "mail1_retry_candidates", AsyncMock(return_value=[
+        {"requirement_id": "REQ-1", "top_trainers": [{"trainer_id": "TRN-1"}]},
+    ]))
+    monkeypatch.setattr(reminders, "get_requirement", AsyncMock(return_value={"client_email": "client@example.com"}))
+    monkeypatch.setattr(reminders, "claim_mail1_retry", AsyncMock(return_value="CLAIM-1"))
+    monkeypatch.setattr(reminders, "release_mail1_retry", AsyncMock(return_value=None))
     monkeypatch.setattr(reminders.httpx, "AsyncClient", Client)
 
     result = asyncio.run(reminders._do_retry_failed_mail1())
@@ -121,6 +127,9 @@ def test_first_followup_skips_reply_received_and_posts_trainer_id(monkeypatch):
 
     monkeypatch.setattr(reminders, "get_db", lambda: {"email_logs": EmailLogs()})
     _patch_followup_switches(monkeypatch)
+    monkeypatch.setattr(reminders, "due_trainer_followups", AsyncMock(return_value=[logs[1]]))
+    monkeypatch.setattr(reminders, "claim_trainer_followup", AsyncMock(return_value=True))
+    monkeypatch.setattr(reminders, "complete_trainer_followup", AsyncMock(return_value=None))
     monkeypatch.setattr(reminders.httpx, "post", post)
 
     result = asyncio.run(reminders._do_followup_reminders())
@@ -158,12 +167,18 @@ def test_second_followup_stops_when_original_has_reply_received(monkeypatch):
     collection = _followup2_db({"trainer_id": "TRN-1", "trainer_name": "Asha", "reply_received": True})
     monkeypatch.setattr(reminders, "get_db", lambda: {"email_logs": collection})
     _patch_followup_switches(monkeypatch)
+    monkeypatch.setattr(reminders, "due_trainer_followups", AsyncMock(return_value=[{
+        "email_id": "F1", "requirement_id": "REQ-1", "recipient": "trainer@example.com",
+    }]))
+    monkeypatch.setattr(reminders, "original_followup_reply_exists", AsyncMock(return_value=True))
+    claim = AsyncMock(return_value=True)
+    monkeypatch.setattr(reminders, "claim_trainer_followup", claim)
     monkeypatch.setattr(reminders.httpx, "post", lambda *a, **k: (_ for _ in ()).throw(AssertionError("sent")))
 
     result = asyncio.run(reminders._do_followup2_reminders())
 
     assert result == {"sent": 0, "failed": 0}
-    collection.find_one_and_update.assert_not_awaited()
+    claim.assert_not_awaited()
 
 
 def test_second_followup_posts_trainer_id_from_original_mail1(monkeypatch):
@@ -178,6 +193,13 @@ def test_second_followup_posts_trainer_id_from_original_mail1(monkeypatch):
 
     monkeypatch.setattr(reminders, "get_db", lambda: {"email_logs": collection})
     _patch_followup_switches(monkeypatch)
+    monkeypatch.setattr(reminders, "due_trainer_followups", AsyncMock(return_value=[{
+        "email_id": "F1", "requirement_id": "REQ-1", "recipient": "trainer@example.com",
+    }]))
+    monkeypatch.setattr(reminders, "original_followup_reply_exists", AsyncMock(return_value=False))
+    monkeypatch.setattr(reminders, "original_followup_trainer", AsyncMock(return_value={"trainer_id": "TRN-1", "trainer_name": "Asha"}))
+    monkeypatch.setattr(reminders, "claim_trainer_followup", AsyncMock(return_value=True))
+    monkeypatch.setattr(reminders, "complete_trainer_followup", AsyncMock(return_value=None))
     monkeypatch.setattr(reminders.httpx, "post", post)
 
     result = asyncio.run(reminders._do_followup2_reminders())
@@ -203,6 +225,13 @@ def test_second_followup_uses_its_own_final_template(monkeypatch):
 
     monkeypatch.setattr(reminders, "get_db", lambda: {"email_logs": collection})
     _patch_followup_switches(monkeypatch)
+    monkeypatch.setattr(reminders, "due_trainer_followups", AsyncMock(return_value=[{
+        "email_id": "F1", "requirement_id": "REQ-1", "recipient": "trainer@example.com",
+    }]))
+    monkeypatch.setattr(reminders, "original_followup_reply_exists", AsyncMock(return_value=False))
+    monkeypatch.setattr(reminders, "original_followup_trainer", AsyncMock(return_value={"trainer_id": "TRN-1", "trainer_name": "Asha"}))
+    monkeypatch.setattr(reminders, "claim_trainer_followup", AsyncMock(return_value=True))
+    monkeypatch.setattr(reminders, "complete_trainer_followup", AsyncMock(return_value=None))
     monkeypatch.setattr(reminders.httpx, "post", post)
 
     asyncio.run(reminders._do_followup2_reminders())
@@ -250,13 +279,19 @@ def test_start_notice_skips_interview_being_rescheduled(monkeypatch):
         sends.append(kwargs["json"]["to"])
         return httpx.Response(200, json={"success": True})
 
-    monkeypatch.setattr(meet_start_notices, "get_db", lambda: db)
+    monkeypatch.setattr(meet_start_notices, "due_meet_start_notices", AsyncMock(return_value=logs))
+    monkeypatch.setattr(meet_start_notices, "get_shortlist", AsyncMock(side_effect=lambda req_id: {
+        "top_trainers": [trainers["TRN-1" if req_id == "REQ-1" else "TRN-2"]],
+    }))
+    claims = AsyncMock(return_value=True)
+    monkeypatch.setattr(meet_start_notices, "claim_meet_start_notice", claims)
+    monkeypatch.setattr(meet_start_notices, "complete_meet_start_notice", AsyncMock(return_value=True))
     monkeypatch.setattr(meet_start_notices.httpx, "post", post)
 
     result = asyncio.run(meet_start_notices._send_start_notices())
 
     assert sends == ["normal@example.com"]
-    assert claimed == ["EML-NORMAL"]
+    claims.assert_awaited_once()
     assert result["sent"] == 1
     assert result["skipped"] == 1
 
@@ -276,19 +311,16 @@ def test_followups_only_consider_recent_outreach(monkeypatch):
     # every unanswered Mail 1 ever sent as soon as the fix deploys.
     queries = []
 
-    class EmailLogs:
-        def find(self, query):
-            queries.append(query)
-            return Cursor([])
-
-    monkeypatch.setattr(reminders, "get_db", lambda: {"email_logs": EmailLogs()})
+    monkeypatch.setattr(reminders, "get_db", lambda: {})
     _patch_followup_switches(monkeypatch)
+    due = AsyncMock(return_value=[])
+    monkeypatch.setattr(reminders, "due_trainer_followups", due)
     asyncio.run(reminders._do_followup_reminders())
     asyncio.run(reminders._do_followup2_reminders())
 
     now = datetime.utcnow()
-    assert len(queries) == 2
-    for query in queries:
-        oldest = query["sent_at"]["$gte"]
+    assert [call.kwargs["stage"] for call in due.await_args_list] == ["first", "second"]
+    for call in due.await_args_list:
+        oldest = call.kwargs["oldest_after"]
         assert timedelta(days=reminders.FOLLOWUP_MAX_AGE_DAYS) - timedelta(minutes=1) < now - oldest
         assert now - oldest < timedelta(days=reminders.FOLLOWUP_MAX_AGE_DAYS) + timedelta(minutes=1)

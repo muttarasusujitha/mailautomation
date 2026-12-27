@@ -1,5 +1,6 @@
 import asyncio
 from datetime import datetime, timedelta
+from unittest.mock import AsyncMock
 
 from app.tasks import no_show_notices
 
@@ -35,7 +36,14 @@ def test_no_show_notice_is_ten_minutes_after_start_and_only_reaches_missing_trai
         "interview_link": "https://meet.google.com/example", "technology": "DevOps",
     }
     emails = Collection([log])
-    monkeypatch.setattr(no_show_notices, "get_db", lambda: {"email_logs": emails, "shortlists": Collection([])})
+    monkeypatch.setattr(no_show_notices, "due_no_show_notices", AsyncMock(return_value=[log]))
+    monkeypatch.setattr(no_show_notices, "claim_no_show_notice", AsyncMock(return_value={"no_show_notice_attempts": 0}))
+    completed = AsyncMock(return_value=True)
+    monkeypatch.setattr(no_show_notices, "complete_no_show_notice", completed)
+    monkeypatch.setattr(no_show_notices, "get_requirement", AsyncMock(return_value={}))
+    suppressed = AsyncMock(return_value=None)
+    monkeypatch.setattr(no_show_notices, "suppress_no_show_followups", suppressed)
+    monkeypatch.setattr(no_show_notices, "mark_interview_no_show", AsyncMock(return_value=None))
     sent = []
 
     class Response:
@@ -49,7 +57,7 @@ def test_no_show_notice_is_ten_minutes_after_start_and_only_reaches_missing_trai
     assert {item["to"] for item in sent} == {"trainer@example.com"}
     assert all("10 minutes ago" in item["body"] for item in sent)
     assert all(item["mail_type"] == "meet_no_show_notice" for item in sent)
-    assert any(update.get("$set", {}).get("followup_suppressed") is True for _, update in emails.updates)
+    assert completed.await_args.kwargs["updates"]["followup_suppressed"] is True
 
 
 def test_joined_trainer_gets_no_alert_when_only_client_is_missing(monkeypatch):
@@ -65,8 +73,10 @@ def test_joined_trainer_gets_no_alert_when_only_client_is_missing(monkeypatch):
         "client_attendance_identity_available": True, "client_joined": False,
         "interview_link": "https://meet.google.com/example", "technology": "DevOps",
     }
-    emails = Collection([log])
-    monkeypatch.setattr(no_show_notices, "get_db", lambda: {"email_logs": emails, "shortlists": Collection([])})
+    monkeypatch.setattr(no_show_notices, "due_no_show_notices", AsyncMock(return_value=[log]))
+    monkeypatch.setattr(no_show_notices, "claim_no_show_notice", AsyncMock(return_value={"no_show_notice_attempts": 0}))
+    completed = AsyncMock(return_value=True)
+    monkeypatch.setattr(no_show_notices, "complete_no_show_notice", completed)
     monkeypatch.setattr(no_show_notices.httpx, "post", lambda *_args, **_kwargs: (_ for _ in ()).throw(
         AssertionError("no email should be sent when the trainer joined")
     ))
@@ -75,4 +85,4 @@ def test_joined_trainer_gets_no_alert_when_only_client_is_missing(monkeypatch):
 
     assert result["sent"] == 0
     assert result["skipped"] == 1
-    assert emails.updates[-1][1]["$set"]["no_show_check_result"] == "client_missing_trainer_joined"
+    assert completed.await_args.kwargs["updates"]["no_show_check_result"] == "client_missing_trainer_joined"
