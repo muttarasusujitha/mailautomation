@@ -25,7 +25,7 @@ def curriculum_catalog_snapshot():
 def in_process_finance_service_contracts(monkeypatch):
     """Back finance-service HTTP clients with each test's in-memory collections."""
     from app.config import get_settings
-    from app.routes import finance_approvals, invoices, purchase_orders
+    from app.routes import finance_approvals, invoices, purchase_orders, shortlists
     from app.clients import workflow_context
 
     # Service-to-service adapters must pass their auth guard in unit tests;
@@ -96,6 +96,11 @@ def in_process_finance_service_contracts(monkeypatch):
 
     async def empty_list(*_args, **_kwargs):
         return []
+
+    # Email timelines belong to email-service. Keep route tests away from an
+    # unconfigured internal HTTP call unless a test exercises that boundary.
+    monkeypatch.setattr(shortlists, "get_requirement_email_timeline", empty_list)
+    monkeypatch.setattr(shortlists, "get_trainer_email_timeline", empty_list)
 
     async def template_mode(*_args, **_kwargs):
         return "template"
