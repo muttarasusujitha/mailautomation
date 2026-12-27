@@ -353,7 +353,10 @@ def test_no_show_notice_failures_stop_after_max_attempts(monkeypatch):
         attempt += 1
         return {"no_show_notice_attempts": attempt - 1}
     monkeypatch.setattr(no_show_notices, "claim_no_show_notice", claim)
-    monkeypatch.setattr(no_show_notices, "complete_no_show_notice", AsyncMock(return_value=True))
+    async def complete(**kwargs):
+        docs[0].update(kwargs["updates"])
+        return True
+    monkeypatch.setattr(no_show_notices, "complete_no_show_notice", complete)
     monkeypatch.setattr(no_show_notices, "get_requirement", AsyncMock(return_value={}))
     monkeypatch.setattr(no_show_notices, "suppress_no_show_followups", AsyncMock(return_value=None))
     monkeypatch.setattr(no_show_notices, "mark_interview_no_show", AsyncMock(return_value=None))
