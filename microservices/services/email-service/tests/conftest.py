@@ -1,3 +1,4 @@
+import inspect
 import sys
 
 import pytest
@@ -18,6 +19,61 @@ def mock_cross_service_reads(request, monkeypatch):
     from app.routes import inbox, inbox_actions
     from app.clients import workflow_context
 
+    def caller_db(collection_names):
+        frame = inspect.currentframe().f_back
+        while frame:
+            db = frame.f_locals.get("db")
+            if db is not None:
+                for name in collection_names:
+                    try:
+                        db[name]
+                        return db
+                    except (KeyError, TypeError, AttributeError):
+                        continue
+            frame = frame.f_back
+        return None
+
+    async def find_local(collection_name, query):
+        db = caller_db((collection_name,))
+        if db is None:
+            return {}
+        try:
+            return await db[collection_name].find_one(query) or {}
+        except (AttributeError, TypeError):
+            return {}
+
+    async def get_requirement(requirement_id):
+        return await find_local("requirements", {"requirement_id": requirement_id})
+
+    async def get_requirement_by_source_email(email_id):
+        return await find_local("requirements", {"source_email_id": email_id})
+
+    async def find_requirement_reply_match(client_email, technology):
+        return await find_local("requirements", {
+            "client_email": client_email, "technology_needed": technology,
+        })
+
+    async def get_deleted_requirement_identity(**identity):
+        return await find_local("deleted_requirement_identities", identity)
+
+    async def get_requirement_by_client_email(email):
+        return await find_local("requirements", {"client_email": email})
+
+    async def get_shortlist(requirement_id):
+        return await find_local("shortlists", {"requirement_id": requirement_id})
+
+    async def get_trainer(trainer_id):
+        return await find_local("trainers", {"trainer_id": trainer_id})
+
+    async def get_active_slot_context_by_trainer_email(email):
+        db = caller_db(("shortlists",))
+        if db is None:
+            return {}
+        try:
+            return await db["shortlists"].find_one({"trainer_email": email}) or {}
+        except (AttributeError, TypeError):
+            return {}
+
     async def empty(*_args, **_kwargs):
         return {}
 
@@ -25,19 +81,22 @@ def mock_cross_service_reads(request, monkeypatch):
         return ""
 
     monkeypatch.setattr(recipient_guard, "recipient_error", recipient_allowed)
-    monkeypatch.setattr(inbox, "get_requirement", empty)
     monkeypatch.setattr(inbox, "get_invoice_by_finance", empty)
     monkeypatch.setattr(inbox, "upsert_invoice", empty)
     monkeypatch.setattr(inbox, "upsert_purchase_order", empty)
-    monkeypatch.setattr(inbox_actions, "get_requirement", empty)
-    monkeypatch.setattr(inbox_actions, "get_shortlist", empty)
-    monkeypatch.setattr(inbox_actions, "get_trainer", empty)
     monkeypatch.setattr(inbox_actions, "get_invoice_by_requirement", empty)
     monkeypatch.setattr(inbox_actions, "get_purchase_order_by_requirement", empty)
     monkeypatch.setattr(inbox_actions, "get_toc_by_requirement", empty)
 
     async def generation_mode(*_args, **_kwargs):
-        return "template"
+        db = caller_db(("automation_settings",))
+        if db is None:
+            return "template"
+        try:
+            setting = await db["automation_settings"].find_one({}) or {}
+            return str(setting.get("value") or setting.get("generation_mode") or "template").lower()
+        except (AttributeError, TypeError):
+            return "template"
 
     async def successful_update(*_args, **_kwargs):
         return True
@@ -46,14 +105,14 @@ def mock_cross_service_reads(request, monkeypatch):
         return True, "reserved", []
 
     defaults = {
-        "get_requirement": empty,
-        "get_requirement_by_source_email": empty,
-        "find_requirement_reply_match": empty,
-        "get_deleted_requirement_identity": empty,
-        "get_requirement_by_client_email": empty,
-        "get_shortlist": empty,
-        "get_active_slot_context_by_trainer_email": empty,
-        "get_trainer": empty,
+        "get_requirement": get_requirement,
+        "get_requirement_by_source_email": get_requirement_by_source_email,
+        "find_requirement_reply_match": find_requirement_reply_match,
+        "get_deleted_requirement_identity": get_deleted_requirement_identity,
+        "get_requirement_by_client_email": get_requirement_by_client_email,
+        "get_shortlist": get_shortlist,
+        "get_active_slot_context_by_trainer_email": get_active_slot_context_by_trainer_email,
+        "get_trainer": get_trainer,
         "get_generation_mode": generation_mode,
         "update_requirement_finance_status": successful_update,
         "update_requirement_email_workflow_state": successful_update,
