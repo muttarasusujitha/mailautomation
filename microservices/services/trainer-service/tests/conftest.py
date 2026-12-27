@@ -107,6 +107,16 @@ def in_process_finance_service_contracts(monkeypatch):
 
     monkeypatch.setattr(shortlists, "get_delivery_status", empty_delivery_status)
 
+    async def empty_upload_page(*_args, **_kwargs):
+        return {"uploads": []}
+
+    async def no_resume_file(*_args, **_kwargs):
+        return b"", "application/octet-stream", ""
+
+    monkeypatch.setattr(shortlists, "request_resume_evidence", empty_upload_page)
+    monkeypatch.setattr(shortlists, "download_resume_file", no_resume_file)
+    monkeypatch.setattr(shortlists, "get_client_messages_for_trainer", empty_list)
+
     async def template_mode(*_args, **_kwargs):
         return "template"
 
