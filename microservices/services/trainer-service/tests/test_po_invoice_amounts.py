@@ -1,7 +1,6 @@
 import asyncio
 
-from app.routes.purchase_orders import InvoiceGenerateRequest, generate_invoice_from_po
-from app.routes.invoices import LabInvoiceRequest, generate_lab_invoice
+from app.routes import purchase_orders, invoices
 from shared.document_amounts import offline_expense_items
 
 
@@ -41,7 +40,7 @@ def test_invoice_uses_day_rate_and_duration_when_the_total_is_blank():
         "requirements": _Collection(),
     }
 
-    result = asyncio.run(generate_invoice_from_po("PO-1", InvoiceGenerateRequest(gst_rate=18), db))
+    result = asyncio.run(purchase_orders.generate_invoice_from_po("PO-1", purchase_orders.InvoiceGenerateRequest(gst_rate=18), db))
     invoice = result["invoice"]
 
     assert invoice["total_amount"] == 25000
@@ -61,7 +60,7 @@ def test_saved_invoice_recomputes_stale_amount_and_inherits_zero_tax():
     db = {'purchase_orders': _Collection({'po_id': 'PO-2', 'gst_rate': 0,
           'items': [{'description': 'Training', 'quantity': 3, 'rate': 100, 'amount': 9000}]}),
           'invoices': _Collection(), 'requirements': _Collection()}
-    result = asyncio.run(generate_invoice_from_po('PO-2', InvoiceGenerateRequest(), db))
+    result = asyncio.run(purchase_orders.generate_invoice_from_po('PO-2', purchase_orders.InvoiceGenerateRequest(), db))
     saved = db['invoices'].inserted[0]
     assert result['invoice']['commercials']['grand_total'] == 300
     assert saved['items'][0]['amount'] == 300
@@ -69,12 +68,11 @@ def test_saved_invoice_recomputes_stale_amount_and_inherits_zero_tax():
 
 
 def test_po_persists_calculated_total_not_submitted_total():
-    from app.routes.purchase_orders import generate_purchase_order, POGenerateRequest
     db = {'requirements': _Collection({'requirement_id': 'REQ-1'}),
           'trainers': _Collection({'trainer_id': 'T-1', 'name': 'Trainer'}),
           'purchase_orders': _Collection()}
-    payload = POGenerateRequest(requirement_id='REQ-1', trainer_id='T-1', gst_rate=0,
+    payload = purchase_orders.POGenerateRequest(requirement_id='REQ-1', trainer_id='T-1', gst_rate=0,
         total_amount=9000, items=[{'description': 'Training', 'quantity': 2, 'rate': 100, 'amount': 9000}])
-    result = asyncio.run(generate_purchase_order(payload, db))
+    result = asyncio.run(purchase_orders.generate_purchase_order(payload, db))
     assert result['purchase_order']['total_amount'] == 200
     assert db['purchase_orders'].inserted[0]['items'][0]['amount'] == 200

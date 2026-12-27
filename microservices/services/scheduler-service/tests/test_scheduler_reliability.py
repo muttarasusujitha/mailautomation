@@ -154,7 +154,14 @@ def test_followup_reclaims_only_stale_claims(monkeypatch, second):
         {**base, "email_id": "E-LIVE", "recipient": "live@example.com",
          flag: True, f"{flag}_at": now - timedelta(minutes=5)},
     ]
-    monkeypatch.setattr(reminders, "get_db", lambda: {"email_logs": Collection(docs)})
+    stale = docs[0]
+    monkeypatch.setattr(reminders, "due_trainer_followups", AsyncMock(return_value=[stale]))
+    monkeypatch.setattr(reminders, "claim_trainer_followup", AsyncMock(return_value=True))
+    completed = AsyncMock(return_value=None)
+    monkeypatch.setattr(reminders, "complete_trainer_followup", completed)
+    monkeypatch.setattr(reminders, "original_followup_reply_exists", AsyncMock(return_value=False))
+    monkeypatch.setattr(reminders, "original_followup_trainer", AsyncMock(return_value={"trainer_id": "TRN-1"}))
+    monkeypatch.setattr(reminders, "get_db", lambda: {})
     _patch_followup_switches(monkeypatch)
     sends = []
     _capture_sends(monkeypatch, reminders, sends)
@@ -165,7 +172,8 @@ def test_followup_reclaims_only_stale_claims(monkeypatch, second):
     assert result == {"sent": 1, "failed": 0}
     assert [item["to"] for item in sends] == ["stale@example.com"]
     assert sends[0]["idempotency_key"] == f"followup-{2 if second else 1}:E-STALE"
-    assert flag not in docs[0] and docs[1][flag] is True
+    assert completed.await_args.kwargs["email_id"] == "E-STALE"
+    assert docs[1][flag] is True
 
 
 def test_start_notice_reclaims_stale_claim(monkeypatch):
@@ -179,7 +187,11 @@ def test_start_notice_reclaims_stale_claim(monkeypatch):
         {**base, "email_id": "E-LIVE", "trainer_email": "live@example.com",
          "meet_start_notice_claimed_at": now - timedelta(seconds=30)},
     ]
-    monkeypatch.setattr(meet_start_notices, "get_db", lambda: {"email_logs": Collection(docs)})
+    monkeypatch.setattr(meet_start_notices, "due_meet_start_notices", AsyncMock(return_value=[docs[0]]))
+    claim = AsyncMock(return_value=True)
+    monkeypatch.setattr(meet_start_notices, "claim_meet_start_notice", claim)
+    completed = AsyncMock(return_value=True)
+    monkeypatch.setattr(meet_start_notices, "complete_meet_start_notice", completed)
     sends = []
     _capture_sends(monkeypatch, meet_start_notices, sends)
 
@@ -187,7 +199,8 @@ def test_start_notice_reclaims_stale_claim(monkeypatch):
 
     assert [item["to"] for item in sends] == ["stale@example.com"]
     assert result["sent"] == 1 and result["skipped"] == 1
-    assert docs[0]["meet_start_notice_sent"] is True
+    claim.assert_awaited_once()
+    assert completed.await_args.kwargs["success"] is True
 
 
 def _whatsapp_log(email_id, **extra):
@@ -204,7 +217,11 @@ def test_whatsapp_reminder_reclaims_stale_sending(monkeypatch):
                       whatsapp_reminder_claimed_at=now - timedelta(minutes=5)),
     ]
     db = {"email_logs": Collection(logs), "interview_reminders": Collection([])}
-    monkeypatch.setattr(interview_reminders, "get_db", lambda: db)
+    monkeypatch.setattr(interview_reminders, "due_whatsapp_interview_reminders", AsyncMock(return_value=[logs[0]]))
+    monkeypatch.setattr(interview_reminders, "get_interview_trainer_phone", AsyncMock(return_value=""))
+    monkeypatch.setattr(interview_reminders, "claim_whatsapp_interview_reminder", AsyncMock(return_value="CLAIM-1"))
+    completed = AsyncMock(return_value=True)
+    monkeypatch.setattr(interview_reminders, "complete_whatsapp_interview_reminder", completed)
     sends = []
     _capture_sends(monkeypatch, interview_reminders, sends)
 
@@ -212,7 +229,7 @@ def test_whatsapp_reminder_reclaims_stale_sending(monkeypatch):
 
     assert [item["trainer_phone"] for item in sends] == ["111"]
     assert result == {"sent": 1, "failed": 0}
-    assert logs[0]["whatsapp_reminder_status"] == "sent"
+    assert completed.await_args.kwargs["status"] == "sent"
     assert logs[1]["whatsapp_reminder_status"] == "sending"
 
 
@@ -226,7 +243,12 @@ def test_whatsapp_reminder_reads_phone_from_interview_reminders(monkeypatch):
     ]
     records = [{"reminder_id": "REM-1", "email_id": "E-1", "trainer_phone": "+91 98765 43210"}]
     db = {"email_logs": Collection(logs), "interview_reminders": Collection(records)}
-    monkeypatch.setattr(interview_reminders, "get_db", lambda: db)
+    monkeypatch.setattr(interview_reminders, "due_whatsapp_interview_reminders", AsyncMock(return_value=logs))
+    async def trainer_phone(*, reminder_id="", email_id=""):
+        return next((row["trainer_phone"] for row in records if row.get("reminder_id") == reminder_id or row.get("email_id") == email_id), "")
+    monkeypatch.setattr(interview_reminders, "get_interview_trainer_phone", trainer_phone)
+    monkeypatch.setattr(interview_reminders, "claim_whatsapp_interview_reminder", AsyncMock(return_value="CLAIM-1"))
+    monkeypatch.setattr(interview_reminders, "complete_whatsapp_interview_reminder", AsyncMock(return_value=True))
     sends = []
     _capture_sends(monkeypatch, interview_reminders, sends)
 
@@ -271,7 +293,10 @@ def test_toc_correction_skips_terminal_statuses(monkeypatch):
             posted.append(json["trainer_id"])
             return _ok(url, {"success": True, "status": "sent", "email_id": "TOC"})
 
-    monkeypatch.setattr(reminders, "get_db", lambda: {"email_logs": Collection(docs)})
+    monkeypatch.setattr(reminders, "due_toc_corrections", AsyncMock(return_value=[docs[2], docs[3]]))
+    monkeypatch.setattr(reminders, "claim_toc_correction", AsyncMock(return_value=True))
+    monkeypatch.setattr(reminders, "complete_toc_correction", AsyncMock(return_value=None))
+    monkeypatch.setattr(reminders, "get_db", lambda: {})
     monkeypatch.setattr(reminders, "_mail1_automation_enabled", AsyncMock(return_value=True))
     monkeypatch.setattr(reminders.httpx, "AsyncClient", Client)
 
@@ -299,7 +324,13 @@ def _no_show_log(email_id, minutes_ago):
 
 def test_no_show_notice_only_within_an_hour_of_start(monkeypatch):
     docs = [_no_show_log("RECENT", 15), _no_show_log("LATE", 90)]
-    monkeypatch.setattr(no_show_notices, "get_db", lambda: {"email_logs": Collection(docs)})
+    monkeypatch.setattr(no_show_notices, "due_no_show_notices", AsyncMock(return_value=[docs[0]]))
+    monkeypatch.setattr(no_show_notices, "claim_no_show_notice", AsyncMock(return_value={"no_show_notice_attempts": 0}))
+    completed = AsyncMock(return_value=True)
+    monkeypatch.setattr(no_show_notices, "complete_no_show_notice", completed)
+    monkeypatch.setattr(no_show_notices, "get_requirement", AsyncMock(return_value={}))
+    monkeypatch.setattr(no_show_notices, "suppress_no_show_followups", AsyncMock(return_value=None))
+    monkeypatch.setattr(no_show_notices, "mark_interview_no_show", AsyncMock(return_value=None))
     sends = []
     _capture_sends(monkeypatch, no_show_notices, sends)
 
@@ -307,12 +338,22 @@ def test_no_show_notice_only_within_an_hour_of_start(monkeypatch):
 
     assert [item["to"] for item in sends] == ["recent@example.com"]
     assert result["sent"] == 1
-    assert "no_show_check_completed" not in docs[1]
+    assert completed.await_args.kwargs["email_id"] == "RECENT"
 
 
 def test_no_show_notice_failures_stop_after_max_attempts(monkeypatch):
     docs = [_no_show_log("FAILING", 15)]
-    monkeypatch.setattr(no_show_notices, "get_db", lambda: {"email_logs": Collection(docs)})
+    monkeypatch.setattr(no_show_notices, "due_no_show_notices", AsyncMock(return_value=docs))
+    attempt = 0
+    async def claim(**_kwargs):
+        nonlocal attempt
+        attempt += 1
+        return {"no_show_notice_attempts": attempt - 1}
+    monkeypatch.setattr(no_show_notices, "claim_no_show_notice", claim)
+    monkeypatch.setattr(no_show_notices, "complete_no_show_notice", AsyncMock(return_value=True))
+    monkeypatch.setattr(no_show_notices, "get_requirement", AsyncMock(return_value={}))
+    monkeypatch.setattr(no_show_notices, "suppress_no_show_followups", AsyncMock(return_value=None))
+    monkeypatch.setattr(no_show_notices, "mark_interview_no_show", AsyncMock(return_value=None))
     sends = []
     _capture_sends(monkeypatch, no_show_notices, sends, ok=False)
 

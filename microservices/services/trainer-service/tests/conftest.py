@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import pytest
+import httpx
 
 from shared import curriculum_catalog
 
@@ -16,3 +17,138 @@ def curriculum_catalog_snapshot():
     client.get_object.side_effect = lambda **kwargs: {"Body": BytesIO(archive.read_bytes())}
     with patch.object(curriculum_catalog, "boto3", SimpleNamespace(client=Mock(return_value=client))):
         yield
+
+
+@pytest.fixture(autouse=True)
+def in_process_finance_service_contracts(monkeypatch):
+    """Back finance-service HTTP clients with each test's in-memory collections."""
+    from app.routes import finance_approvals, invoices, purchase_orders
+
+    states = {}
+
+    def bind(db):
+        key = id(db)
+        if key not in states:
+            states[key] = {}
+            for name in ("purchase_orders", "invoices"):
+                collection = db.get(name) if hasattr(db, "get") else None
+                states[key][name] = getattr(collection, "rows", [])
+        state = states[key]
+
+        def by_id(collection, field, value):
+            return next((row for row in state[collection] if str(row.get(field) or "") == str(value)), {})
+
+        def save(collection, field, document):
+            row = by_id(collection, field, document.get(field))
+            if row:
+                row.update(document)
+            else:
+                state[collection].append(dict(document))
+            return by_id(collection, field, document.get(field))
+
+        async def get_po_by_finance(finance_id):
+            return next((row for row in state["purchase_orders"] if row.get("source_finance_id") == finance_id), {})
+
+        async def get_invoice_by_finance(finance_id):
+            return next((row for row in state["invoices"] if row.get("source_finance_id") == finance_id and row.get("invoice_kind") != "lab"), {})
+
+        async def create_lab_invoice(requirement_id, *, lab_amount, gst_rate, due_date):
+            invoice = {
+                "invoice_id": f"INV-LAB-{requirement_id}", "requirement_id": requirement_id,
+                "invoice_kind": "lab", "total_amount": lab_amount, "gst_rate": gst_rate,
+                "due_date": due_date, "status": "draft",
+            }
+            return {"invoice": save("invoices", "invoice_id", invoice)}
+
+        async def update_invoice(invoice_id, updates):
+            invoice = by_id("invoices", "invoice_id", invoice_id)
+            invoice.update(updates)
+            return {"invoice": invoice}
+
+        async def update_purchase_order(po_id, updates):
+            po = by_id("purchase_orders", "po_id", po_id)
+            po.update(updates)
+            return {"purchase_order": po}
+
+        async def upsert_invoice(document):
+            return {"invoice": save("invoices", "invoice_id", document)}
+
+        async def upsert_purchase_order(document):
+            return {"purchase_order": save("purchase_orders", "po_id", document)}
+
+        async def get_invoice(invoice_id):
+            return by_id("invoices", "invoice_id", invoice_id)
+
+        async def send_invoice(invoice_id, _to_email):
+            invoice = by_id("invoices", "invoice_id", invoice_id)
+            async with httpx.AsyncClient(timeout=30) as client:
+                response = await client.post(
+                    "http://email-service/api/v1/email/send",
+                    json={
+                        "to": _to_email,
+                        "mail_type": "invoice",
+                        "idempotency_key": f"invoice:{invoice_id}:{_to_email.strip().lower()}",
+                    },
+                )
+            response.raise_for_status()
+            result = response.json()
+            if result.get("success") is not True:
+                raise RuntimeError("Email service did not confirm invoice delivery")
+            invoice["status"] = "sent"
+            return {**result, "invoice": invoice}
+
+        for name, value in {
+            "get_purchase_order_by_finance": get_po_by_finance,
+            "get_invoice_by_finance": get_invoice_by_finance,
+            "get_invoice": get_invoice,
+            "create_lab_invoice": create_lab_invoice,
+            "update_invoice": update_invoice,
+            "update_purchase_order": update_purchase_order,
+            "upsert_invoice": upsert_invoice,
+            "upsert_purchase_order": upsert_purchase_order,
+            "send_invoice": send_invoice,
+        }.items():
+            monkeypatch.setattr(finance_approvals, name, value)
+
+    original_approve = finance_approvals.approve_and_send_invoice
+    original_trainer_po = finance_approvals.approve_and_send_trainer_po
+
+    async def approve(finance_id, payload, db):
+        bind(db)
+        return await original_approve(finance_id, payload, db)
+
+    async def trainer_po(finance_id, db):
+        bind(db)
+        return await original_trainer_po(finance_id, db)
+
+    monkeypatch.setattr(finance_approvals, "approve_and_send_invoice", approve)
+    monkeypatch.setattr(finance_approvals, "approve_and_send_trainer_po", trainer_po)
+
+    original_generate_po = purchase_orders.generate_purchase_order
+
+    async def generate_po(payload, db):
+        async def requirement(requirement_id):
+            collection = db["requirements"]
+            return await collection.find_one({"requirement_id": requirement_id}) or {}
+
+        async def trainer(trainer_id):
+            collection = db["trainers"]
+            return await collection.find_one({"trainer_id": trainer_id}) or {}
+
+        monkeypatch.setattr(purchase_orders, "get_requirement", requirement)
+        monkeypatch.setattr(purchase_orders, "get_trainer", trainer)
+        return await original_generate_po(payload, db)
+
+    monkeypatch.setattr(purchase_orders, "generate_purchase_order", generate_po)
+
+    original_generate_invoice = purchase_orders.generate_invoice_from_po
+
+    async def generate_invoice(po_id, payload, db):
+        async def requirement(requirement_id):
+            collection = db["requirements"]
+            return await collection.find_one({"requirement_id": requirement_id}) or {}
+
+        monkeypatch.setattr(purchase_orders, "get_requirement", requirement)
+        return await original_generate_invoice(po_id, payload, db)
+
+    monkeypatch.setattr(purchase_orders, "generate_invoice_from_po", generate_invoice)

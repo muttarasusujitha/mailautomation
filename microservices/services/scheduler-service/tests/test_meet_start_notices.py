@@ -1,5 +1,6 @@
 import asyncio
 from datetime import datetime, timedelta
+from unittest.mock import AsyncMock
 
 from app.tasks import meet_start_notices
 from app.tasks.meet_start_notices import (
@@ -140,25 +141,10 @@ def test_dry_run_previews_due_notices_without_delivery_or_database_writes(monkey
             except StopIteration:
                 raise StopAsyncIteration
 
-    class EmailLogs:
-        def find(self, query):
-            return Cursor()
-
-        async def find_one_and_update(self, *args, **kwargs):
-            raise AssertionError("dry run attempted to claim a log")
-
-        async def update_one(self, *args, **kwargs):
-            raise AssertionError("dry run attempted to update a log")
-
-    class Database:
-        def __getitem__(self, collection):
-            assert collection == "email_logs"
-            return EmailLogs()
-
     def fail_delivery(*args, **kwargs):
         raise AssertionError("dry run attempted to deliver an email")
 
-    monkeypatch.setattr(meet_start_notices, "get_db", lambda: Database())
+    monkeypatch.setattr(meet_start_notices, "due_meet_start_notices", AsyncMock(return_value=[log]))
     monkeypatch.setattr(meet_start_notices.httpx, "post", fail_delivery)
 
     result = asyncio.run(meet_start_notices._send_start_notices(dry_run=True))
