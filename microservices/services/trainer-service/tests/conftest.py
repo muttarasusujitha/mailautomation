@@ -22,7 +22,7 @@ def curriculum_catalog_snapshot():
 
 
 @pytest.fixture(autouse=True)
-def in_process_finance_service_contracts(monkeypatch):
+def in_process_finance_service_contracts(request, monkeypatch):
     """Back finance-service HTTP clients with each test's in-memory collections."""
     from app.config import get_settings
     from app.routes import finance_approvals, invoices, interview_reminders, purchase_orders, shortlists
@@ -85,12 +85,12 @@ def in_process_finance_service_contracts(monkeypatch):
     async def generation_mode(*_args, **_kwargs):
         db = caller_db(("automation_settings",))
         if db is None:
-            return "template"
+            return "" if request.module.__name__.endswith("test_toc_generation_modes") else "template"
         try:
             setting = await db["automation_settings"].find_one({}) or {}
             return str(setting.get("value") or setting.get("generation_mode") or "template").lower()
         except (AttributeError, TypeError):
-            return "template"
+            return "" if request.module.__name__.endswith("test_toc_generation_modes") else "template"
 
     async def empty(*_args, **_kwargs):
         return {}
@@ -129,10 +129,18 @@ def in_process_finance_service_contracts(monkeypatch):
 
     monkeypatch.setattr(shortlists, "get_admin_settings_section", empty_admin_settings)
 
-    async def empty_curriculum_request(path, payload=None, params=None):
-        return {"technologies": []} if path == "required-technologies" else {"items": []}
+    async def local_curriculum_request(path, payload=None, params=None):
+        if path == "required-technologies":
+            return {"technologies": []}
+        if path == "generate" and isinstance(payload, dict):
+            from app.routes import toc
+            db = caller_db(("automation_settings",))
+            if db is not None:
+                result = await toc.generate_toc(toc.TocRequest(**payload), db)
+                return result if isinstance(result, dict) else {}
+        return {"items": []}
 
-    monkeypatch.setattr(shortlists, "_curriculum_request", empty_curriculum_request)
+    monkeypatch.setattr(shortlists, "_curriculum_request", local_curriculum_request)
 
     async def get_booking_task(booking_task_id):
         db = caller_db(("travel_booking_tasks",))
