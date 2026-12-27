@@ -129,6 +129,11 @@ def in_process_finance_service_contracts(monkeypatch):
 
     monkeypatch.setattr(shortlists, "get_admin_settings_section", empty_admin_settings)
 
+    async def empty_curriculum_request(path, payload=None, params=None):
+        return {"technologies": []} if path == "required-technologies" else {"items": []}
+
+    monkeypatch.setattr(shortlists, "_curriculum_request", empty_curriculum_request)
+
     async def get_booking_task(booking_task_id):
         db = caller_db(("travel_booking_tasks",))
         if db is None:
