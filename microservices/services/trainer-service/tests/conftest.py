@@ -131,6 +131,14 @@ def in_process_finance_service_contracts(request, monkeypatch):
                 payload = frame.f_locals.get("payload")
                 trainer_id = trainer_id or str(getattr(payload, "trainer_id", "") or "")
                 frame = frame.f_back
+            if not trainer_id:
+                try:
+                    shortlist = await db["shortlists"].find_one({}) or {}
+                    trainers = shortlist.get("top_trainers") or []
+                    if trainers:
+                        trainer_id = str(trainers[0].get("trainer_id") or "")
+                except (AttributeError, TypeError, KeyError):
+                    pass
             row.setdefault("direction", "outbound")
             row.setdefault("status", "sent")
             row.setdefault("mail_type", "client_slots" if "send_client_slots" in caller_names else "mail1")
