@@ -102,6 +102,11 @@ def in_process_finance_service_contracts(monkeypatch):
     monkeypatch.setattr(shortlists, "get_requirement_email_timeline", empty_list)
     monkeypatch.setattr(shortlists, "get_trainer_email_timeline", empty_list)
 
+    async def empty_delivery_status(*_args, **_kwargs):
+        return {}
+
+    monkeypatch.setattr(shortlists, "get_delivery_status", empty_delivery_status)
+
     async def template_mode(*_args, **_kwargs):
         return "template"
 
