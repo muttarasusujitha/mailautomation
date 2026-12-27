@@ -3541,7 +3541,10 @@ async def _build_toc(requirement: Dict[str, Any], trainer: Dict[str, Any], db: A
         # Keep the client's ordering visible: domain first, then explicitly
         # requested topics, followed by any supporting topics inferred for a
         # coherent curriculum.
-        topics = domain_topics + explicit_topics + detected_topics
+        # The domain itself may contain meaningful scope (for example,
+        # "DevOps including AWS and Azure"). Keep those client-stated topics
+        # even when the curriculum service has no extracted technology list.
+        topics = _client_topic_phrases(domain) + domain_topics + explicit_topics + detected_topics
         for key in ("skills", "required_skills", "requested_topics"):
             value = requirement.get(key)
             topics.extend(value if isinstance(value, list) else [value] if value else [])

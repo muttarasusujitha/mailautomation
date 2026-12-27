@@ -739,7 +739,7 @@ async def _domain_terms(value: str) -> List[str]:
     return _unique_list(terms)
 
 
-async def _domain_search_clauses(value: str) -> List[Dict[str, Any]]:
+async def _domain_search_clauses(db: AsyncIOMotorDatabase, value: str) -> List[Dict[str, Any]]:
     fields = [
         "technology_category", "primary_category", "category", "domain",
         "secondary_categories", "skills", "technologies",
@@ -1214,7 +1214,7 @@ async def list_trainers(
             _regex_clause("category", category),
         ])
     if domain:
-        _append_or(query, await _domain_search_clauses(domain))
+        _append_or(query, await _domain_search_clauses(db, domain))
     if industry:
         _append_or(query, [
             _regex_clause("industry_focus", industry),
@@ -1356,7 +1356,7 @@ async def semantic_trainer_search(
             if term
         ]
     if domain:
-        _append_or(candidate_query, await _domain_search_clauses(domain))
+        _append_or(candidate_query, await _domain_search_clauses(db, domain))
     if category:
         _append_or(candidate_query, [
             _regex_clause(field, category)
