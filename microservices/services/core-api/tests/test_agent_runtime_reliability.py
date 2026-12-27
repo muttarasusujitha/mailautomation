@@ -146,6 +146,7 @@ def test_llm_backlog_is_filtered_to_the_worker_role_and_skips_backed_off_rows():
 
 
 def test_unusable_llm_result_is_persisted_with_backoff(monkeypatch):
+    monkeypatch.setattr(runtime, "_requirements_service_request", AsyncMock(return_value={"generation_mode": "ai"}))
     async def wording(decisions):
         return {}
 
@@ -178,11 +179,19 @@ def test_booking_executor_is_imported_from_the_shared_package():
         decision="Execute booking", action="execute_booking_with_phonepe", confidence=0.95,
     )
     result = asyncio.run(runtime._execute_booking_with_phonepe({"travel_booking_tasks": Tasks()}, candidate))
-    # executor_not_available would mean the import failed.
-    assert result["status"] == "task_not_found"
+    # Booking is held for the finance approval gate before any provider call.
+    assert result["status"] == "pending_payment_approval"
 
 
-def test_trainer_activation_decision_is_deduplicated_across_runs():
+def test_trainer_activation_decision_is_deduplicated_across_runs(monkeypatch):
+    async def resume_upload(*args, **kwargs):
+        return {"upload": {"upload_id": "UP-1", "extracted_data": {"name": "Asha", "skills": ["Docker"]}}}
+
+    async def trainer_state(*args, **kwargs):
+        return {"trainer": {}}
+
+    monkeypatch.setattr(runtime, "_resume_evidence_service_request", resume_upload)
+    monkeypatch.setattr(runtime, "_trainer_service_request", trainer_state)
     class Lookup:
         def __init__(self, result):
             self.result = result
@@ -194,9 +203,8 @@ def test_trainer_activation_decision_is_deduplicated_across_runs():
         "owner_user_id": "U-1", "resume_upload_id": "UP-1", "status": "pending_review",
         "profile_name": "Asha", "email": "asha@example.com", "domains": ["DevOps"], "skills": ["Docker"],
     }
-    planning_db = {"resume_uploads": Lookup({"upload_id": "UP-1"}), "trainers": Lookup(None)}
-    first = asyncio.run(runtime._trainer_application_decision(planning_db, profile))
-    second = asyncio.run(runtime._trainer_application_decision(planning_db, profile))
+    first = asyncio.run(runtime._trainer_application_decision(profile))
+    second = asyncio.run(runtime._trainer_application_decision(profile))
     assert first.action == "activate_trainer_profile"
     assert first.metadata == second.metadata
 

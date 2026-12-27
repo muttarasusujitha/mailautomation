@@ -1,5 +1,6 @@
 from io import BytesIO
 from pathlib import Path
+import sys
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -23,6 +24,41 @@ def curriculum_catalog_snapshot():
 def in_process_finance_service_contracts(monkeypatch):
     """Back finance-service HTTP clients with each test's in-memory collections."""
     from app.routes import finance_approvals, invoices, purchase_orders
+    from app.clients import workflow_context
+
+    async def empty(*_args, **_kwargs):
+        return {}
+
+    async def empty_list(*_args, **_kwargs):
+        return []
+
+    async def template_mode(*_args, **_kwargs):
+        return "template"
+
+    async def successful_update(*_args, **_kwargs):
+        return None
+
+    service_fakes = {
+        "get_requirement": empty,
+        "find_requirement_by_client_email": empty,
+        "get_selected_requirement_rows": empty_list,
+        "get_requirements_by_ids": empty,
+        "get_trainer": empty,
+        "get_learning_requirement_options": empty_list,
+        "get_learning_requirement_option": empty,
+        "get_generation_mode": template_mode,
+        "get_curriculum_domain_terms": empty_list,
+        "update_requirement_finance_status": successful_update,
+    }
+    # Service clients are HTTP adapters in production. Unit tests replace their
+    # imported references with deterministic local responses.
+    for module in tuple(sys.modules.values()):
+        if not module or not getattr(module, "__name__", "").startswith("app."):
+            continue
+        for name, fake in service_fakes.items():
+            original = getattr(workflow_context, name)
+            if getattr(module, name, None) is original:
+                monkeypatch.setattr(module, name, fake)
 
     states = {}
 

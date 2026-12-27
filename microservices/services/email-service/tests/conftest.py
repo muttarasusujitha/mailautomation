@@ -1,3 +1,5 @@
+import sys
+
 import pytest
 
 
@@ -9,6 +11,7 @@ def mock_cross_service_reads(request, monkeypatch):
 
     from app import recipient_guard
     from app.routes import inbox, inbox_actions
+    from app.clients import workflow_context
 
     async def empty(*_args, **_kwargs):
         return {}
@@ -27,3 +30,39 @@ def mock_cross_service_reads(request, monkeypatch):
     monkeypatch.setattr(inbox_actions, "get_invoice_by_requirement", empty)
     monkeypatch.setattr(inbox_actions, "get_purchase_order_by_requirement", empty)
     monkeypatch.setattr(inbox_actions, "get_toc_by_requirement", empty)
+
+    async def generation_mode(*_args, **_kwargs):
+        return "template"
+
+    async def successful_update(*_args, **_kwargs):
+        return True
+
+    async def reservation(*_args, **_kwargs):
+        return True, "reserved", []
+
+    defaults = {
+        "get_requirement": empty,
+        "get_requirement_by_source_email": empty,
+        "find_requirement_reply_match": empty,
+        "get_deleted_requirement_identity": empty,
+        "get_requirement_by_client_email": empty,
+        "get_shortlist": empty,
+        "get_active_slot_context_by_trainer_email": empty,
+        "get_trainer": empty,
+        "get_generation_mode": generation_mode,
+        "update_requirement_finance_status": successful_update,
+        "update_requirement_email_workflow_state": successful_update,
+        "update_shortlist_trainer_state": successful_update,
+        "restore_deleted_source_identity": successful_update,
+        "claim_client_schedule_delivery": successful_update,
+        "sync_availability_reservations": reservation,
+    }
+    # Routes import these clients directly. Replace each imported reference so
+    # unit tests use service-boundary fakes rather than attempting live HTTP.
+    for module in tuple(sys.modules.values()):
+        if not module or not getattr(module, "__name__", "").startswith("app."):
+            continue
+        for name, fake in defaults.items():
+            original = getattr(workflow_context, name)
+            if getattr(module, name, None) is original:
+                monkeypatch.setattr(module, name, fake)

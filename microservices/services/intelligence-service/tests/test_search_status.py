@@ -7,6 +7,7 @@ from urllib.parse import quote
 
 import httpx
 import pytest
+from fastapi import HTTPException
 
 from app.clients.public_search import engine_sources, search_public_many
 from app.clients.search_runs import failure_summary, merge_sources, search_succeeded
@@ -111,7 +112,7 @@ class FakeClient:
         return False
 
     async def post(self, url, **kwargs):
-        self.calls.append((url, kwargs.get('json')))
+        self.calls.append((url, kwargs))
         result = self.handler(url, kwargs.get('json'))
         if isinstance(result, Exception):
             raise result
@@ -122,48 +123,40 @@ def response(status, payload=None, url='http://test'):
     return httpx.Response(status, json=payload if payload is not None else {}, request=httpx.Request('POST', url))
 
 
-def free_search(settings, **patches):
+def free_search(settings, remote_payload, *, status=200):
     from app.routes import free_search as module
     if not hasattr(settings, 'LINKEDIN_SERVICE_URL'):
         settings.LINKEDIN_SERVICE_URL = 'http://linkedin-service:8016'
+    if not hasattr(settings, 'INTERNAL_SERVICE_TOKEN'):
+        settings.INTERNAL_SERVICE_TOKEN = 'test-internal-token'
     payload = module.FreeSearchRequest(domain='Python', query='Python', max_results=20, include_domains=['linkedin.com'])
-    with patch.object(module, 'get_settings', return_value=settings):
-        return asyncio.run(module.free_search_trainers(payload))
+    client = FakeClient(lambda url, body: response(status, remote_payload, url))
+    with patch.object(module, 'get_settings', return_value=settings), patch.object(module.httpx, 'AsyncClient', client):
+        result = asyncio.run(module.free_search_trainers(payload))
+    return result, client
 
 
-def test_free_search_without_a_key_reports_tavily_and_the_engines():
-    async def fake_many(queries, limit, allowed_domains=None, report=None):
-        report['duckduckgo'] = {'attempts': 1, 'found': 0, 'challenged': 1, 'refused': 0, 'timeouts': 0, 'urls': []}
-        report['bing'] = {'attempts': 1, 'found': 0, 'challenged': 0, 'refused': 1, 'timeouts': 0, 'urls': []}
-        return [], 1
-
-    with patch('app.clients.public_search.search_public_many', side_effect=fake_many):
-        result = free_search(SimpleNamespace(TAVILY_API_KEY=''))
-    sources = by_source(result['sources'])
-    assert sources['tavily']['status'] == 'not_configured'
-    assert sources['duckduckgo']['status'] == sources['bing']['status'] == 'blocked'
-    assert result['found'] == 0 and result['success'] is False
+def test_free_search_proxy_forwards_the_query_and_returns_linkedin_result_unchanged():
+    remote = {'success': True, 'found': 1, 'profiles': [{'slug': 'ravi'}]}
+    result, client = free_search(SimpleNamespace(), remote)
+    url, request = client.calls[0]
+    assert url == 'http://linkedin-service:8016/api/v1/intelligence/trainers/search'
+    assert request['json']['query'] == 'Python'
+    assert request['headers']['X-Internal-Service-Token'] == 'test-internal-token'
+    assert result == remote
 
 
-def test_free_search_reports_a_tavily_rate_limit():
-    settings = SimpleNamespace(TAVILY_API_KEY='key', TAVILY_API_URL='https://api.tavily.com', TAVILY_SEARCH_DEPTH='basic')
-    client = FakeClient(lambda url, body: response(429, {'detail': 'limit'}, url))
-    with patch('httpx.AsyncClient', client):
-        result = free_search(settings)
-    tavily = by_source(result['sources'])['tavily']
-    assert tavily['status'] == 'blocked' and 'HTTP 429' in tavily['reason']
-    assert result['success'] is False
+def test_free_search_proxy_maps_linkedin_failure_to_service_unavailable():
+    with pytest.raises(HTTPException) as error:
+        free_search(SimpleNamespace(), {'detail': 'limit'}, status=429)
+    assert error.value.status_code == 503
 
 
 def test_free_search_credits_tavily_with_kept_profiles():
-    settings = SimpleNamespace(TAVILY_API_KEY='key', TAVILY_API_URL='https://api.tavily.com', TAVILY_SEARCH_DEPTH='basic')
-    year = datetime.utcnow().year
-    rows = {'results': [{'url': 'https://www.linkedin.com/in/ravi', 'title': f'Python corporate trainer {year}',
-                         'content': 'Python trainer, present'}]}
-    with patch('httpx.AsyncClient', FakeClient(lambda url, body: response(200, rows, url))):
-        result = free_search(settings)
-    assert result['found'] == 1 and 'result_url' not in result['profiles'][0]
-    assert by_source(result['sources'])['tavily']['status'] == 'ok'
+    remote = {'success': True, 'found': 1, 'sources': [{'source': 'tavily', 'status': 'ok'}]}
+    result, client = free_search(SimpleNamespace(), remote)
+    assert len(client.calls) == 1
+    assert result == remote
 
 
 def trainer_search_public(db, client, **fields):

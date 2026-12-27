@@ -21,7 +21,8 @@ def _collection(count=0, docs=None):
     )
 
 
-def test_dashboard_includes_linkedin_client_requirements_and_trainers():
+def test_dashboard_includes_linkedin_client_requirements_and_trainers(monkeypatch):
+    from app.clients import dashboard_summaries
     created = datetime(2026, 10, 6, 8, 0, 0)
     db = {
         "requirements": _collection(0),
@@ -56,6 +57,13 @@ def test_dashboard_includes_linkedin_client_requirements_and_trainers():
     app = FastAPI()
     app.include_router(dashboard.router, prefix="/dashboard")
     app.dependency_overrides[get_db] = lambda: db
+    monkeypatch.setattr(dashboard_summaries, "requirements_summary", AsyncMock(return_value={}))
+    monkeypatch.setattr(dashboard_summaries, "trainer_summary", AsyncMock(return_value={"total": 1, "confirmed": 1}))
+    monkeypatch.setattr(dashboard_summaries, "resume_summary", AsyncMock(return_value={}))
+    monkeypatch.setattr(dashboard_summaries, "client_lead_summary", AsyncMock(return_value={"total": 3, "recent": [{"domain": "Python", "summary": "Looking for a Python trainer for a five day batch."}]}))
+    monkeypatch.setattr(dashboard_summaries, "trainer_lead_summary", AsyncMock(return_value={"total": 2, "recent": [{"name": "Ravi Kumar", "created_at": created.isoformat()}]}))
+    monkeypatch.setattr(dashboard_summaries, "email_summary", AsyncMock(return_value={"client_requests_total": 1}))
+    monkeypatch.setattr(dashboard_summaries, "whatsapp_summary", AsyncMock(return_value={}))
 
     response = TestClient(app).get("/dashboard/stats")
 

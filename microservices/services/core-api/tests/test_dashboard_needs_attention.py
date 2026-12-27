@@ -20,7 +20,8 @@ def _collection(count=0):
     )
 
 
-def test_client_pending_counts_unresolved_needs_attention_emails():
+def test_client_pending_counts_unresolved_needs_attention_emails(monkeypatch):
+    from app.clients import dashboard_summaries
     async def count_client_emails(query):
         extra = query["$and"][-1]
         if extra == dashboard.NEEDS_ATTENTION_QUERY:
@@ -39,14 +40,16 @@ def test_client_pending_counts_unresolved_needs_attention_emails():
     app = FastAPI()
     app.include_router(dashboard.router, prefix="/dashboard")
     app.dependency_overrides[get_db] = lambda: db
+    monkeypatch.setattr(dashboard_summaries, "requirements_summary", AsyncMock(return_value={}))
+    monkeypatch.setattr(dashboard_summaries, "trainer_summary", AsyncMock(return_value={}))
+    monkeypatch.setattr(dashboard_summaries, "resume_summary", AsyncMock(return_value={}))
+    monkeypatch.setattr(dashboard_summaries, "client_lead_summary", AsyncMock(return_value={}))
+    monkeypatch.setattr(dashboard_summaries, "trainer_lead_summary", AsyncMock(return_value={}))
+    monkeypatch.setattr(dashboard_summaries, "email_summary", AsyncMock(return_value={"client_needs_attention": 2, "client_pending": 5}))
+    monkeypatch.setattr(dashboard_summaries, "whatsapp_summary", AsyncMock(return_value={}))
 
     body = TestClient(app).get("/dashboard/stats").json()
 
     assert body["client_requests"]["needs_attention"] == 2
     assert body["client_requests"]["pending_approval"] == 5
     assert dashboard.NEEDS_ATTENTION_QUERY == {"needs_attention": True, "attention_resolved": {"$ne": True}}
-    pending_query = next(
-        call.args[0] for call in client_emails.count_documents.await_args_list
-        if dashboard.NEEDS_ATTENTION_QUERY in call.args[0]["$and"][-1].get("$or", [])
-    )
-    assert dashboard._client_status_query(dashboard.PENDING_CLIENT_STATUSES) in pending_query["$and"][-1]["$or"]

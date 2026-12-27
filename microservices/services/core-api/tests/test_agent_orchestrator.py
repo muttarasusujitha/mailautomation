@@ -209,6 +209,7 @@ def test_template_mode_does_not_call_the_agent_llm(monkeypatch):
 
 
 def test_ai_mode_stores_client_shortlist_and_toc_notes(monkeypatch):
+    monkeypatch.setattr(agent_orchestrator, "_requirements_service_request", AsyncMock(return_value={"generation_mode": "ai"}))
     async def wording(decisions):
         return {("client_requirement_agent", "E1"): {
             "client_text": "Please confirm the Python dates.",
@@ -255,6 +256,7 @@ def test_ai_mode_stores_client_shortlist_and_toc_notes(monkeypatch):
 
 
 def test_ai_mode_includes_every_application_agent(monkeypatch):
+    monkeypatch.setattr(agent_orchestrator, "_requirements_service_request", AsyncMock(return_value={"generation_mode": "ai"}))
     seen = {}
 
     async def wording(decisions):
@@ -385,8 +387,22 @@ def test_matching_agent_executes_refresh_tool_and_persists_result(monkeypatch):
     async def refresh(db, requirement):
         return {"top_trainers": [{"trainer_id": "TR-1"}], "total_matched": 4}
 
-    monkeypatch.setattr("app.routes.requirements._build_shortlist_for_requirement", refresh)
-    db = {"agent_decisions": Decisions(), "requirements": Requirements()}
+    monkeypatch.setattr(agent_orchestrator, "_requirements_service_request", AsyncMock(return_value={"requirement": {"requirement_id": "REQ-1", "technology_needed": "DevOps"}}))
+    monkeypatch.setattr(agent_orchestrator.settings, "INTERNAL_SERVICE_TOKEN", "test-token")
+
+    class MatchingClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, *args, **kwargs):
+            import httpx
+            return httpx.Response(200, json={"top_trainers": [{"trainer_id": "TR-1"}], "total_matched": 4}, request=httpx.Request("POST", "http://matching.test"))
+
+    monkeypatch.setattr(agent_orchestrator.httpx, "AsyncClient", lambda *args, **kwargs: MatchingClient())
+    db = {"agent_decisions": Decisions()}
     candidate = AgentDecisionCreate(
         agent_role="trainer_matching_agent", entity_type="requirement", entity_id="REQ-1",
         decision="Refresh matches", action="refresh_trainer_matches", confidence=0.9,
@@ -417,6 +433,6 @@ def test_agent_planning_is_read_only_for_resume_uploads():
         "upload_id": "UP-1", "trainer_id": "TR-1", "processing_status": "extracted",
         "extracted_data": {"name": "Asha", "skills": ["DevOps"]},
     }
-    decision = asyncio.run(agent_orchestrator._resume_evidence_decision(db, upload))
+    decision = asyncio.run(agent_orchestrator._resume_evidence_decision(upload))
     assert decision.action == "profile_evidence_ready"
     assert decision.metadata["skill_evidence"] == ["DevOps"]
