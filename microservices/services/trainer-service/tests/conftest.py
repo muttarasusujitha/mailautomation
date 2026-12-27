@@ -117,6 +117,11 @@ def in_process_finance_service_contracts(monkeypatch):
     monkeypatch.setattr(shortlists, "download_resume_file", no_resume_file)
     monkeypatch.setattr(shortlists, "get_client_messages_for_trainer", empty_list)
 
+    async def empty_admin_settings(*_args, **_kwargs):
+        return {}
+
+    monkeypatch.setattr(shortlists, "get_admin_settings_section", empty_admin_settings)
+
     async def template_mode(*_args, **_kwargs):
         return "template"
 
