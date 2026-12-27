@@ -125,6 +125,7 @@ def mock_cross_service_reads(request, monkeypatch):
         return ""
 
     monkeypatch.setattr(recipient_guard, "recipient_error", recipient_allowed)
+    monkeypatch.setattr(inbox, "get_admin_settings", empty)
     monkeypatch.setattr(inbox, "get_invoice_by_finance", empty)
     monkeypatch.setattr(inbox, "upsert_invoice", empty)
     monkeypatch.setattr(inbox, "upsert_purchase_order", empty)
@@ -136,6 +137,20 @@ def mock_cross_service_reads(request, monkeypatch):
     monkeypatch.setattr(inbox, "patch_logistics_query", patch_logistics_query)
     monkeypatch.setattr(inbox, "patch_matching_logistics_query", patch_matching_logistics_query)
     monkeypatch.setattr(inbox, "record_initial_logistics_query", record_initial_logistics_query)
+
+    async def empty_finance(*_args, **_kwargs):
+        return {}
+
+    async def successful_finance_update(*_args, **_kwargs):
+        return None
+
+    for name, fake in {
+        "ensure_trainer_po_approval": empty_finance,
+        "get_finance_approval_by_source_email": empty_finance,
+        "upsert_email_finance_approval": empty_finance,
+        "patch_finance_approval": successful_finance_update,
+    }.items():
+        monkeypatch.setattr(inbox, name, fake)
 
     async def generation_mode(*_args, **_kwargs):
         db = caller_db(("automation_settings",))
