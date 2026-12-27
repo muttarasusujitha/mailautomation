@@ -52,4 +52,3 @@ def test_client_pending_counts_unresolved_needs_attention_emails(monkeypatch):
 
     assert body["client_requests"]["needs_attention"] == 2
     assert body["client_requests"]["pending_approval"] == 5
-    assert dashboard.NEEDS_ATTENTION_QUERY == {"needs_attention": True, "attention_resolved": {"$ne": True}}

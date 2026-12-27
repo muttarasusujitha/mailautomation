@@ -57,12 +57,12 @@ def mock_cross_service_reads(request, monkeypatch):
         "claim_client_schedule_delivery": successful_update,
         "sync_availability_reservations": reservation,
     }
+    originals = {name: getattr(workflow_context, name) for name in defaults}
     # Routes import these clients directly. Replace each imported reference so
     # unit tests use service-boundary fakes rather than attempting live HTTP.
     for module in tuple(sys.modules.values()):
         if not module or not getattr(module, "__name__", "").startswith("app."):
             continue
         for name, fake in defaults.items():
-            original = getattr(workflow_context, name)
-            if getattr(module, name, None) is original:
+            if getattr(module, name, None) is originals[name]:
                 monkeypatch.setattr(module, name, fake)

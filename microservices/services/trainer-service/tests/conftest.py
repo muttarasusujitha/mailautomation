@@ -50,14 +50,14 @@ def in_process_finance_service_contracts(monkeypatch):
         "get_curriculum_domain_terms": empty_list,
         "update_requirement_finance_status": successful_update,
     }
+    originals = {name: getattr(workflow_context, name) for name in service_fakes}
     # Service clients are HTTP adapters in production. Unit tests replace their
     # imported references with deterministic local responses.
     for module in tuple(sys.modules.values()):
         if not module or not getattr(module, "__name__", "").startswith("app."):
             continue
         for name, fake in service_fakes.items():
-            original = getattr(workflow_context, name)
-            if getattr(module, name, None) is original:
+            if getattr(module, name, None) is originals[name]:
                 monkeypatch.setattr(module, name, fake)
 
     states = {}

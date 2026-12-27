@@ -50,6 +50,9 @@ class FakeEmailService:
         self.posts.append({"url": url, "json": json})
         return self.response
 
+    async def request(self, method, url, json=None, **kwargs):
+        return await self.post(url, json=json, **kwargs)
+
 
 def _client(monkeypatch, *, email_logs=None, shortlists=None, response=None, trainer=TRAINER):
     db = {
