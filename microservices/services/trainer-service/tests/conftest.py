@@ -25,7 +25,8 @@ def curriculum_catalog_snapshot():
 def in_process_finance_service_contracts(monkeypatch):
     """Back finance-service HTTP clients with each test's in-memory collections."""
     from app.config import get_settings
-    from app.routes import finance_approvals, invoices, purchase_orders, shortlists
+    from app.routes import finance_approvals, invoices, interview_reminders, purchase_orders, shortlists
+    from app.clients import finance as finance_client
     from app.clients import workflow_context
 
     # Service-to-service adapters must pass their auth guard in unit tests;
@@ -102,10 +103,16 @@ def in_process_finance_service_contracts(monkeypatch):
     monkeypatch.setattr(shortlists, "get_requirement_email_timeline", empty_list)
     monkeypatch.setattr(shortlists, "get_trainer_email_timeline", empty_list)
 
-    async def empty_delivery_status(*_args, **_kwargs):
-        return {}
+    async def get_delivery_status(_idempotency_key):
+        db = caller_db(("email_logs",))
+        if db is None:
+            return {}
+        try:
+            return await db["email_logs"].find_one({}) or {}
+        except (AttributeError, TypeError):
+            return {}
 
-    monkeypatch.setattr(shortlists, "get_delivery_status", empty_delivery_status)
+    monkeypatch.setattr(shortlists, "get_delivery_status", get_delivery_status)
 
     async def empty_upload_page(*_args, **_kwargs):
         return {"uploads": []}
@@ -121,6 +128,88 @@ def in_process_finance_service_contracts(monkeypatch):
         return {}
 
     monkeypatch.setattr(shortlists, "get_admin_settings_section", empty_admin_settings)
+
+    async def get_booking_task(booking_task_id):
+        db = caller_db(("travel_booking_tasks",))
+        if db is None:
+            return {}
+        try:
+            return await db["travel_booking_tasks"].find_one({"booking_task_id": booking_task_id}) or {}
+        except (AttributeError, TypeError):
+            return {}
+
+    async def create_booking_task(fields):
+        db = caller_db(("travel_booking_tasks",))
+        if db is None:
+            return {}, False
+        document = dict(fields)
+        try:
+            await db["travel_booking_tasks"].insert_one(document)
+            return document, True
+        except (AttributeError, TypeError):
+            return document, False
+
+    async def update_booking_task(booking_task_id, fields):
+        db = caller_db(("travel_booking_tasks",))
+        if db is None:
+            return None
+        await db["travel_booking_tasks"].update_one(
+            {"booking_task_id": booking_task_id}, {"$set": fields},
+        )
+        return None
+
+    async def list_booking_tasks(*, statuses=None, limit=200):
+        db = caller_db(("travel_booking_tasks",))
+        if db is None:
+            return []
+        try:
+            cursor = db["travel_booking_tasks"].find({})
+            try:
+                return await cursor.to_list(length=limit)
+            except TypeError:
+                return await cursor.to_list(limit)
+        except (AttributeError, TypeError):
+            return []
+
+    monkeypatch.setattr(shortlists, "create_booking_task", create_booking_task)
+    monkeypatch.setattr(shortlists, "get_booking_task", get_booking_task)
+    monkeypatch.setattr(shortlists, "update_booking_task", update_booking_task)
+    monkeypatch.setattr(finance_approvals, "list_booking_tasks", list_booking_tasks)
+    monkeypatch.setattr(finance_approvals, "get_booking_task", get_booking_task)
+    monkeypatch.setattr(finance_approvals, "update_booking_task", update_booking_task)
+
+    async def get_purchase_order(po_id):
+        db = caller_db(("purchase_orders",))
+        if db is None:
+            return {}
+        try:
+            return await db["purchase_orders"].find_one({"po_id": po_id}) or {}
+        except (AttributeError, TypeError):
+            return {}
+
+    monkeypatch.setattr(finance_client, "get_purchase_order", get_purchase_order)
+
+    async def update_email_schedule(reminder_id, fields):
+        db = caller_db(("email_logs",))
+        if db is None:
+            return False
+        try:
+            result = await db["email_logs"].update_one(
+                {"reminder_id": reminder_id}, {"$set": fields},
+            )
+            return bool(getattr(result, "matched_count", 1))
+        except (AttributeError, TypeError):
+            return False
+
+    async def update_delivery_log(email_id, fields):
+        db = caller_db(("email_logs",))
+        if db is None:
+            return None
+        await db["email_logs"].update_one({"email_id": email_id}, {"$set": fields})
+        return None
+
+    monkeypatch.setattr(interview_reminders, "update_interview_schedule", update_email_schedule)
+    monkeypatch.setattr(interview_reminders, "update_delivery_log", update_delivery_log)
 
     async def template_mode(*_args, **_kwargs):
         return "template"
