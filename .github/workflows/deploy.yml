@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       stage4_only:
-        description: Run only the EC2 deployment stage using an already-published image
+        description: Skip builds and deploy an already-published image to EC2
         required: true
         type: boolean
         default: true
@@ -387,9 +387,11 @@ jobs:
   deploy-ec2:
     name: Stage 4 - Deploy to EC2
     if: >-
-      ${{ always() && github.ref == 'refs/heads/main' &&
-      ((github.event_name == 'workflow_dispatch' && inputs.stage4_only) ||
-      (github.event_name == 'push' && needs.docker-build-push.result == 'success')) }}
+      ${{ always() &&
+      ((github.event_name == 'workflow_dispatch' && inputs.stage4_only &&
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/codex/full-microservice-boundaries')) ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      needs.docker-build-push.result == 'success')) }}
     needs: docker-build-push
     runs-on: self-hosted
     permissions:
