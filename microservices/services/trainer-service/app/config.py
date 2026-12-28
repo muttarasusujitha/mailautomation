@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     NOTIFICATION_SERVICE_URL: str = "http://notification-service:8003"
     CORE_API_URL: str = "http://core-api:8001"
     CLIENT_REQUIREMENTS_SERVICE_URL: str = "http://client-requirements-service:8018"
+    CURRICULUM_SERVICE_URL: str = "http://curriculum-service:8011"
     TRAVEL_SERVICE_URL: str = "http://travel-service:8017"
     TRAINER_SERVICE_URL: str = "http://trainer-service:8004"
     LAB_COST_SERVICE_URL: str = "http://lab-cost-service:8012"

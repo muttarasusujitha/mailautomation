@@ -1,6 +1,7 @@
 """Private client for travel-service owned booking tasks."""
 import httpx
 from fastapi import HTTPException
+from fastapi.encoders import jsonable_encoder
 
 from app.config import get_settings
 
@@ -16,7 +17,10 @@ async def _request(method: str, path: str, *, params: dict | None = None, json: 
     url = f"{get_settings().TRAVEL_SERVICE_URL.rstrip('/')}/api/v1/travel/internal{path}"
     try:
         async with httpx.AsyncClient(timeout=20) as client:
-            response = await client.request(method, url, headers=_headers(), params=params, json=json)
+            response = await client.request(
+                method, url, headers=_headers(), params=params,
+                json=jsonable_encoder(json) if json is not None else None,
+            )
         response.raise_for_status()
         result = response.json()
         if not isinstance(result, dict):

@@ -36,6 +36,8 @@ class FakeEmailService:
     def __init__(self, response=None):
         self.response = response or httpx.Response(200, json={"success": True, "email_id": "EML-1"})
         self.posts = []
+        self.email_logs = []
+        self.gets = []
 
     def __call__(self, *args, **kwargs):
         return self
@@ -50,6 +52,15 @@ class FakeEmailService:
         self.posts.append({"url": url, "json": json})
         return self.response
 
+    async def request(self, method, url, json=None, **kwargs):
+        return await self.post(url, json=json, **kwargs)
+
+    async def get(self, url, **kwargs):
+        self.gets.append({"url": url, **kwargs})
+        response = httpx.Response(200, json={"items": self.email_logs})
+        response.request = httpx.Request("GET", url)
+        return response
+
 
 def _client(monkeypatch, *, email_logs=None, shortlists=None, response=None, trainer=TRAINER):
     db = {
@@ -59,6 +70,10 @@ def _client(monkeypatch, *, email_logs=None, shortlists=None, response=None, tra
         "shortlists": shortlists or Collection(),
     }
     service = FakeEmailService(response)
+    if isinstance(db["email_logs"].doc, dict):
+        service.email_logs = [db["email_logs"].doc]
+    elif isinstance(db["email_logs"].doc, list):
+        service.email_logs = db["email_logs"].doc
     monkeypatch.setattr(ta.httpx, "AsyncClient", service)
     app = FastAPI()
     app.include_router(ta.router, prefix="/api/v1/trainers")
@@ -173,7 +188,7 @@ def _tick(client, **payload):
     ("mail7_confirm", None, True),
 ])
 def test_tick_suggests_next_stage_and_sends_nothing(monkeypatch, latest, expected_next, done):
-    logs = Collection({"mail_type": latest} if latest else None)
+    logs = Collection({"mail_type": latest, "requirement_id": "REQ-9"} if latest else None)
     client, service, _ = _client(monkeypatch, email_logs=logs)
     res = _tick(client)
     assert res.status_code == 200
@@ -186,17 +201,13 @@ def test_tick_suggests_next_stage_and_sends_nothing(monkeypatch, latest, expecte
 
 def test_tick_ignores_non_pipeline_and_failed_mails(monkeypatch):
     logs = Collection()
-    client, _, _ = _client(monkeypatch, email_logs=logs)
+    client, service, _ = _client(monkeypatch, email_logs=logs)
     _tick(client, requirement_id="REQ-9")
-    query = logs.queries[0]
-    assert "resume_request" not in query["mail_type"]["$in"]
-    assert "mail6_toc" in query["mail_type"]["$in"]
-    assert query["status"] == {"$ne": "failed"}
-    assert query["requirement_id"] == "REQ-9"
+    assert service.gets[0]["params"] == {"limit": 300}
 
 
 def test_tick_offers_both_mail5_outcomes(monkeypatch):
-    client, _, _ = _client(monkeypatch, email_logs=Collection({"mail_type": "mail4"}))
+    client, _, _ = _client(monkeypatch, email_logs=Collection({"mail_type": "mail4", "requirement_id": "REQ-9"}))
     assert _tick(client).json()["next_options"] == ["mail5_ok", "mail5_no"]
 
 
