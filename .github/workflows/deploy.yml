@@ -591,6 +591,41 @@ jobs:
             SCHEDULER_SERVICE_MONGODB_URL:SCHEDULER_SERVICE_MONGODB_DB_NAME
             WORKFLOW_ORCHESTRATOR_MONGODB_URL:WORKFLOW_ORCHESTRATOR_MONGODB_DB_NAME
           )
+          normalize_mongodb_uri() {
+            MONGODB_URI="$1" python3 - <<'PY'
+          import os
+          import sys
+          from urllib.parse import quote_plus, unquote
+
+          raw = os.environ["MONGODB_URI"]
+          prefix = "mongodb+srv://"
+          if not raw.startswith(prefix) or "@" not in raw[len(prefix):]:
+              print("expected an Atlas SRV URI with username and password", file=sys.stderr)
+              sys.exit(1)
+          userinfo, host_and_path = raw[len(prefix):].rsplit("@", 1)
+          username, separator, password = userinfo.partition(":")
+          if not separator or not username:
+              print("expected username and password in Atlas URI", file=sys.stderr)
+              sys.exit(1)
+          username = quote_plus(unquote(username))
+          password = quote_plus(unquote(password))
+          print(f"{prefix}{username}:{password}@{host_and_path}", end="")
+          PY
+          }
+          mongo_uri_keys=(MONGODB_ATLAS_URL)
+          for spec in "${mongo_uri_specs[@]}"; do
+            mongo_uri_keys+=("${spec%%:*}")
+          done
+          for key in "${mongo_uri_keys[@]}"; do
+            raw="${!key:-}"
+            [[ -z "$raw" ]] && continue
+            if ! normalized="$(normalize_mongodb_uri "$raw")"; then
+              echo "$key must be an Atlas SRV URI with a username and password." >&2
+              exit 1
+            fi
+            printf -v "$key" '%s' "$normalized"
+            export "$key"
+          done
           MONGO_URI_SPECS="$(printf '%s\n' "${mongo_uri_specs[@]}")" python3 - <<'PY'
           import os, sys
           from urllib.parse import unquote, urlsplit
