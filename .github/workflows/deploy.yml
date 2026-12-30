@@ -1006,6 +1006,7 @@ jobs:
                   output = output.replace(value, "[REDACTED]")
           output = re.sub(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", "[REDACTED_EMAIL]", output)
           print(output, end="")
+          PY
             echo "Automation service health state:"
             docker inspect --format '{{json .State}}' ts-automation-service 2>/dev/null || true
             docker inspect --format '{{json .State.Health}}' ts-automation-service 2>/dev/null || true
@@ -1027,8 +1028,9 @@ jobs:
               "[REDACTED_ATLAS_URI]",
               output,
           )
+          print(output, end="")
           PY
-          PY
+          
             echo "Document service health state:"
             docker inspect --format '{{json .State.Health}}' ts-document-service 2>/dev/null || true
             echo "Document service startup logs (last 120 lines; Atlas URI redacted):"
