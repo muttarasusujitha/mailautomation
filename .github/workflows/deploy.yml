@@ -1116,6 +1116,34 @@ jobs:
               output = output.replace(atlas_uri, "[REDACTED_ATLAS_URI]")
           print(output, end="")
           PY
+            echo "Trainer service health state:"
+            docker inspect --format '{{json .State}}' ts-trainer-service 2>/dev/null || true
+            docker inspect --format '{{json .State.Health}}' ts-trainer-service 2>/dev/null || true
+            echo "Trainer service startup logs (last 120 lines; MongoDB URI redacted):"
+            python3 - <<'PY'
+          import os
+          import re
+          import subprocess
+
+          result = subprocess.run(
+              ["docker", "logs", "--tail", "120", "ts-trainer-service"],
+              text=True,
+              stdout=subprocess.PIPE,
+              stderr=subprocess.STDOUT,
+              check=False,
+          )
+          output = result.stdout or "(no trainer-service logs available)\n"
+          for key, value in os.environ.items():
+              if value and any(marker in key.upper() for marker in ("PASSWORD", "SECRET", "TOKEN", "PRIVATE_KEY", "MONGODB")):
+                  output = output.replace(value, "[REDACTED]")
+          output = re.sub(
+              r"mongodb(?:\+srv)?://[^@\s]+@[^/\s]+(?:/[^\s?]*)?(?:\?[^\s]*)?",
+              "[REDACTED_MONGODB_URI]",
+              output,
+          )
+          output = re.sub(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", "[REDACTED_EMAIL]", output)
+          print(output, end="")
+          PY
             echo "Invoice service health state:"
             docker inspect --format '{{json .State}}' ts-invoice-service 2>/dev/null || true
             docker inspect --format '{{json .State.Health}}' ts-invoice-service 2>/dev/null || true
